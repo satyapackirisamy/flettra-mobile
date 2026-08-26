@@ -108,14 +108,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       firstDate: first,
       lastDate: DateTime.now().add(const Duration(days: 365)),
       builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(
-            primary: context.c.brand,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: context.c.ink,
-          ),
-        ),
+        data: Theme.of(context).copyWith(colorScheme: _pickerColorScheme(context)),
         child: child!,
       ),
     );
@@ -124,14 +117,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         context: context,
         initialTime: TimeOfDay.fromDateTime(initial),
         builder: (context, child) => Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: context.c.brand,
-              onPrimary: Colors.white,
-              surface: Colors.white,
-              onSurface: context.c.ink,
-            ),
-          ),
+          data: Theme.of(context).copyWith(colorScheme: _pickerColorScheme(context)),
           child: child!,
         ),
       );
@@ -148,6 +134,25 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         });
       }
     }
+  }
+
+  /// Colour scheme for the date/time picker dialogs.
+  ///
+  /// This used to hard-code a light [ColorScheme] with `onSurface:
+  /// context.c.ink` — fine in light mode, but in the app's dark theme
+  /// `ink` is near-white, so it rendered near-white text on the
+  /// hard-coded white surface. Build the scheme from the app's own
+  /// tokens for whichever brightness is active so text always contrasts
+  /// with its surface.
+  ColorScheme _pickerColorScheme(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final base = isDark ? ColorScheme.dark() : ColorScheme.light();
+    return base.copyWith(
+      primary: context.c.brand,
+      onPrimary: context.c.onBrand,
+      surface: context.c.surfaceRaised,
+      onSurface: context.c.ink,
+    );
   }
 
   int get _calculatedDuration {

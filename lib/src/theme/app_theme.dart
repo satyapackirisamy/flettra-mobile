@@ -269,6 +269,145 @@ abstract final class AppTheme {
         ),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
+      // ── Components Material renders from its own defaults ────────────────
+      //
+      // Anything not themed here falls back to Material's stock light colours,
+      // which on the Nightshift canvas means a white panel with invisible text.
+      // The date picker was the first one hit; these are the rest.
+
+      datePickerTheme: DatePickerThemeData(
+        backgroundColor: c.surfaceRaised,
+        surfaceTintColor: Colors.transparent,
+        headerBackgroundColor: c.surfaceRaised,
+        headerForegroundColor: c.ink2,
+        dividerColor: c.rule,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sheet),
+        ),
+        headerHeadlineStyle: AppTypography.display.copyWith(color: c.ink),
+        weekdayStyle: AppTypography.footnote.copyWith(color: c.ink3),
+        dayStyle: AppTypography.body,
+        dayForegroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.onBrand : c.ink),
+        dayBackgroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.brand : Colors.transparent),
+        todayForegroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.onBrand : c.brand),
+        todayBorder: BorderSide(color: c.brand),
+        yearForegroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.onBrand : c.ink),
+        yearBackgroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.brand : Colors.transparent),
+        cancelButtonStyle:
+            TextButton.styleFrom(foregroundColor: c.ink2),
+        confirmButtonStyle:
+            TextButton.styleFrom(foregroundColor: c.brand),
+      ),
+
+      timePickerTheme: TimePickerThemeData(
+        backgroundColor: c.surfaceRaised,
+        dialBackgroundColor: c.surfaceSunken,
+        dialHandColor: c.brand,
+        // These three take a plain Color in this Flutter version, not a
+        // WidgetStateProperty.
+        dialTextColor: c.ink,
+        hourMinuteColor: c.surfaceSunken,
+        hourMinuteTextColor: c.ink,
+        dayPeriodColor: c.brandWash,
+        dayPeriodTextColor: c.brand,
+        entryModeIconColor: c.ink2,
+        helpTextStyle: AppTypography.footnote.copyWith(color: c.ink3),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sheet),
+        ),
+      ),
+
+      popupMenuTheme: PopupMenuThemeData(
+        color: c.surfaceRaised,
+        surfaceTintColor: Colors.transparent,
+        textStyle: AppTypography.body.copyWith(color: c.ink),
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.cardR,
+          side: BorderSide(color: c.rule),
+        ),
+      ),
+
+      dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: AppTypography.body.copyWith(color: c.ink),
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(c.surfaceRaised),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
+      ),
+
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(c.surfaceRaised),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
+      ),
+
+      searchViewTheme: SearchViewThemeData(
+        backgroundColor: c.surface,
+        surfaceTintColor: Colors.transparent,
+        dividerColor: c.rule,
+        headerHintStyle: AppTypography.body.copyWith(color: c.ink3),
+        headerTextStyle: AppTypography.body.copyWith(color: c.ink),
+      ),
+
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: c.ink,
+          borderRadius: AppRadius.chipR,
+        ),
+        textStyle: AppTypography.footnote.copyWith(color: c.surface),
+      ),
+
+      sliderTheme: SliderThemeData(
+        activeTrackColor: c.brand,
+        inactiveTrackColor: c.rule,
+        thumbColor: c.brand,
+        overlayColor: c.brand.withValues(alpha: 0.14),
+        valueIndicatorColor: c.ink,
+        valueIndicatorTextStyle:
+            AppTypography.footnote.copyWith(color: c.surface),
+      ),
+
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.selected) ? c.brand : Colors.transparent),
+        checkColor: WidgetStatePropertyAll(c.onBrand),
+        side: BorderSide(color: c.rule, width: 1.5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.xxs + 1),
+        ),
+      ),
+
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+            (st) => st.contains(WidgetState.selected) ? c.brand : c.ink3),
+      ),
+
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          backgroundColor: c.surfaceSunken,
+          foregroundColor: c.ink2,
+          selectedBackgroundColor: c.brand,
+          selectedForegroundColor: c.onBrand,
+          side: BorderSide(color: c.rule),
+          textStyle: AppTypography.callout,
+        ),
+      ),
+
+      expansionTileTheme: ExpansionTileThemeData(
+        backgroundColor: c.surfaceRaised,
+        collapsedBackgroundColor: c.surfaceRaised,
+        textColor: c.brand,
+        collapsedTextColor: c.ink,
+        iconColor: c.brand,
+        collapsedIconColor: c.ink3,
+      ),
+
       splashFactory: InkSparkle.splashFactory,
     );
   }
