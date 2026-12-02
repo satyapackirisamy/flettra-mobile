@@ -65,44 +65,92 @@ class _MainScreenState extends State<MainScreen> {
   Widget build(BuildContext context) {
     final c = context.c;
     final showFab = _currentIndex != 4;
+    // Only Home is built to scroll underneath the dock. The other tabs keep
+    // their full height above it, so nothing of theirs ends up hidden.
+    final floating = _currentIndex == 0;
 
     return Scaffold(
       backgroundColor: c.surface,
+      extendBody: floating,
       // Deliberately a plain IndexedStack. Wrapping it in an AnimatedSwitcher
       // to cross-fade tab changes requires giving the subtree a new key per
       // index, which throws away every tab's State — scroll position and
       // already-loaded data included — so each tab switch would re-fetch. The
       // motion lives in the tab bar and in each screen's own entrance instead.
       body: IndexedStack(index: _currentIndex, children: _pages),
-      floatingActionButton: showFab
-          ? CommonFab(
-              onPostCreated: () {
-                setState(() => _currentIndex = 1);
-                _timelineKey.currentState?.refresh();
-              },
-              onRideCreated: () => _rideListKey.currentState?.refresh(),
-            )
-          : null,
-      bottomNavigationBar: _buildNavBar(c),
+      bottomNavigationBar: _buildDock(c, showFab: showFab, floating: floating),
     );
   }
 
-  /// A hairline above the bar, not a blurred shadow, and the height comes from
-  /// the safe area rather than a hardcoded 72.
-  Widget _buildNavBar(FlettraColors c) {
-    return Container(
+  /// The tab bar as a floating pill, with the create button docked beside it.
+  ///
+  /// The button used to be a Scaffold FAB hovering over the bottom-right of
+  /// every list, which meant it always covered something. Sitting in the same
+  /// row as the tabs it covers nothing, and is still one thumb-reach away.
+  Widget _buildDock(FlettraColors c,
+      {required bool showFab, required bool floating}) {
+    return DecoratedBox(
+      // Floating over Home, the list fades into the canvas beneath the dock so
+      // half-covered rows do not show around its edges. On the other tabs it
+      // is a solid band in their own background colour.
       decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.rule, width: 0.5)),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: floating
+              ? [
+                  c.surfaceSunken.withValues(alpha: 0),
+                  c.surfaceSunken.withValues(alpha: 0.94),
+                ]
+              : [c.surface, c.surface],
+          stops: const [0, 0.5],
+        ),
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 56,
+        minimum: const EdgeInsets.only(bottom: AppSpacing.sm),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm + 2, AppSpacing.xs, AppSpacing.sm + 2, 0),
           child: Row(
             children: [
-              for (var i = 0; i < _tabs.length; i++)
-                Expanded(child: _buildNavBtn(i, _tabs[i], c)),
+              Expanded(
+                child: Container(
+                  height: 62,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppSpacing.xxs + 2),
+                  decoration: BoxDecoration(
+                    // Opaque, so rows passing underneath do not ghost through.
+                    color: c.surfaceRaised,
+                    borderRadius: AppRadius.pillR,
+                    border: Border.all(color: c.rule),
+                    // This one genuinely floats, so it gets the shadow that
+                    // list rows are not allowed.
+                    boxShadow: [
+                      BoxShadow(
+                          color: c.scrim.withValues(alpha: 0.14),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10)),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _tabs.length; i++)
+                        Expanded(child: _buildNavBtn(i, _tabs[i], c)),
+                    ],
+                  ),
+                ),
+              ),
+              if (showFab) ...[
+                const SizedBox(width: AppSpacing.xs),
+                CommonFab(
+                  onPostCreated: () {
+                    setState(() => _currentIndex = 1);
+                    _timelineKey.currentState?.refresh();
+                  },
+                  onRideCreated: () => _rideListKey.currentState?.refresh(),
+                ),
+              ],
             ],
           ),
         ),
@@ -118,7 +166,6 @@ class _MainScreenState extends State<MainScreen> {
   /// with no transition at all.
   Widget _buildNavBtn(int index, _Tab tab, FlettraColors c) {
     final selected = _currentIndex == index;
-    final color = selected ? c.brand : c.ink3;
 
     return Semantics(
       selected: selected,
@@ -134,27 +181,29 @@ class _MainScreenState extends State<MainScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            AnimatedScale(
-              scale: selected ? 1.12 : 1.0,
+            // The active tab is marked by a soft pill behind its icon, which
+            // grows in rather than cutting between two colours.
+            AnimatedContainer(
               duration: AppDuration.base,
-              curve: Curves.easeOutBack,
-              child: AnimatedSlide(
-                offset: Offset(0, selected ? -0.06 : 0),
-                duration: AppDuration.base,
-                curve: Curves.easeOut,
-                child: Icon(selected ? tab.activeIcon : tab.icon,
-                    color: color, size: 23),
+              curve: Curves.easeOut,
+              width: 46,
+              height: 28,
+              decoration: BoxDecoration(
+                color: c.brandWash.withValues(alpha: selected ? 1 : 0),
+                borderRadius: AppRadius.pillR,
               ),
+              child: Icon(selected ? tab.activeIcon : tab.icon,
+                  color: selected ? c.brand : c.ink3, size: 22),
             ),
-            const SizedBox(height: AppSpacing.xxs - 1),
+            const SizedBox(height: 2),
             AnimatedDefaultTextStyle(
               duration: AppDuration.base,
               curve: Curves.easeOut,
               style: AppTypography.caption.copyWith(
-                color: color,
+                color: selected ? c.ink : c.ink3,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               ),
-              child: Text(tab.label),
+              child: Text(tab.label, maxLines: 1, softWrap: false),
             ),
           ],
         ),

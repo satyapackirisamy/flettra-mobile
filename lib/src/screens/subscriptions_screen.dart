@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
+import '../theme/app_spacing.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../widgets/motion.dart';
 
 class SubscriptionsScreen extends StatefulWidget {
   const SubscriptionsScreen({super.key});
@@ -69,15 +71,21 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
       appBar: AppBar(
         title: const Text('Society Access', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 24, letterSpacing: -1.0)),
       ),
-      body: _isLoading 
-          ? const Center(child: CircularProgressIndicator())
-          : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: ListView.builder(
-              itemCount: _plans.length,
-              itemBuilder: (context, index) => _buildPlanCard(_plans[index]),
-            ),
-          ),
+      body: StateSwitcher(
+        child: _isLoading
+            ? const Center(key: ValueKey('loading'), child: CircularProgressIndicator())
+            : Padding(
+                key: const ValueKey('plans'),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: ListView.builder(
+                  itemCount: _plans.length,
+                  itemBuilder: (context, index) => FadeSlideIn(
+                    index: index.clamp(0, 8),
+                    child: _buildPlanCard(_plans[index]),
+                  ),
+                ),
+              ),
+      ),
     );
   }
 
@@ -85,14 +93,17 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     final bool isPremium = plan['name'].toString().toLowerCase().contains('premium');
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 32),
+      margin: const EdgeInsets.only(bottom: AppSpacing.xxl),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Container(
-            padding: const EdgeInsets.all(40),
+            padding: const EdgeInsets.all(AppSpacing.xxxl),
             decoration: BoxDecoration(
               color: context.c.surfaceRaised,
+              // No AppRadius step covers a hero card this large (chip 8 / card 12 /
+              // sheet 20 all read too tight here) — a genuine gap in the scale
+              // rather than something to force into the wrong role.
               borderRadius: BorderRadius.circular(32),
               border: Border.all(color: isPremium ? context.c.brand.withOpacity(0.3) : context.c.surfaceSunken, width: isPremium ? 2 : 1),
             ),
@@ -100,9 +111,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(plan['name'].toString().toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: isPremium ? context.c.brand : context.c.ink3, letterSpacing: 2.0)),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.sm),
                 Text(plan['description'], style: TextStyle(color: context.c.ink2, height: 1.5, fontSize: 13, fontWeight: FontWeight.w500)),
-                const SizedBox(height: 32),
+                const SizedBox(height: AppSpacing.xxl),
                 RichText(
                   text: TextSpan(
                     children: [
@@ -111,20 +122,20 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 32),
-                const Text('BENEFITS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8), letterSpacing: 2.0)),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.xxl),
+                Text('BENEFITS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.ink3, letterSpacing: 2.0)),
+                const SizedBox(height: AppSpacing.md),
                 ... (plan['features'] as List).map((f) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: Row(
                     children: [
                       Icon(Icons.check_circle_rounded, color: context.c.ok, size: 18),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: AppSpacing.sm),
                       Expanded(child: Text(f, style: TextStyle(fontWeight: FontWeight.w700, color: context.c.ink2, fontSize: 13))),
                     ],
                   ),
                 )).toList(),
-                const SizedBox(height: 40),
+                const SizedBox(height: AppSpacing.xxxl),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -145,15 +156,17 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
           if (isPremium)
             Positioned(
               top: -12,
-              right: 32,
+              right: AppSpacing.xxl,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
                 decoration: BoxDecoration(
                   color: context.c.ink,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: AppRadius.cardR,
                   boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10)],
                 ),
-                child: const Text('RECOMMENDED', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 1.5)),
+                // Ink is near-black in light mode, near-white in dark mode — onInk
+                // is the token that is always its readable opposite.
+                child: Text('RECOMMENDED', style: TextStyle(color: context.c.onInk, fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 1.5)),
               ),
             ),
         ],
