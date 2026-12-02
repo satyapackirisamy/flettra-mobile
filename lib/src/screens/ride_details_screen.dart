@@ -395,7 +395,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                         onSelected: (value) async {
                           if (value == 'edit') {
-                            final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => EditRideScreen(ride: _ride!)));
+                            final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
                             if (result == true) _fetchRideDetails();
                           } else {
                             _updateRideStatus(value);
@@ -617,8 +617,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                       InkWell(
                         onTap: () => Navigator.push(
                             context,
-                            MaterialPageRoute(
-                                builder: (_) => RiderProfileScreen(
+                            fadeThroughRoute(RiderProfileScreen(
                                     userId: _ride!['driver']['id'],
                                     knownName: driverName))),
                         child: Padding(
@@ -867,8 +866,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                               Expanded(
                                                 child: GestureDetector(
                                                   onTap: pid.isNotEmpty
-                                                      ? () => Navigator.push(context, MaterialPageRoute(
-                                                          builder: (_) => RiderProfileScreen(userId: pid, knownName: name)))
+                                                      ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: pid, knownName: name)))
                                                       : null,
                                                   child: Text(name, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: context.c.ink)),
                                                 ),
@@ -930,8 +928,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                 final reqUserId = reqUser?['id']?.toString() ?? '';
                                 return GestureDetector(
                                   onTap: reqUserId.isNotEmpty
-                                      ? () => Navigator.push(context, MaterialPageRoute(
-                                          builder: (_) => RiderProfileScreen(userId: reqUserId, knownName: reqName)))
+                                      ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: reqUserId, knownName: reqName)))
                                       : null,
                                   child: Container(
                                     margin: const EdgeInsets.only(bottom: 10),
@@ -1004,7 +1001,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                   ),
                                 if (!isDriver && itinerary != null)
                                   GestureDetector(
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: false, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
+                                    onTap: () => Navigator.push(context, fadeThroughRoute(_ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: false, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
                                     child: Text('View all', style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w700, color: context.c.brand)),
                                   ),
                               ],
@@ -1133,7 +1130,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                               }),
                             if (dailyPlan.isNotEmpty)
                               GestureDetector(
-                                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: isDriver, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
+                                onTap: () => Navigator.push(context, fadeThroughRoute(_ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: isDriver, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
                                 child: Container(
                                   margin: const EdgeInsets.only(top: 4),
                                   padding: const EdgeInsets.symmetric(vertical: 14),

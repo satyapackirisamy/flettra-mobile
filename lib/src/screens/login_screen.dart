@@ -10,6 +10,7 @@ import 'otp_verification_screen.dart';
 import 'registration_screen.dart';
 import 'main_screen.dart';
 import 'admin/admin_dashboard_screen.dart';
+import '../widgets/motion.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -83,12 +84,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           final role = user['role']?.toString().toLowerCase();
           if (role == 'admin') {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
+              fadeThroughRoute(const AdminDashboardScreen()),
               (route) => false,
             );
           } else {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const MainScreen()),
+              fadeThroughRoute(const MainScreen()),
               (route) => false,
             );
           }
@@ -137,12 +138,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           final role = user['role']?.toString().toLowerCase();
           if (role == 'admin') {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
+              fadeThroughRoute(const AdminDashboardScreen()),
               (route) => false,
             );
           } else {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const MainScreen()),
+              fadeThroughRoute(const MainScreen()),
               (route) => false,
             );
           }
@@ -174,8 +175,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         await _authService.sendOtp(identifier);
         if (mounted) {
           Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => OtpVerificationScreen(identifier: identifier),
+            fadeThroughRoute(OtpVerificationScreen(identifier: identifier),
             ),
           );
         }
@@ -361,7 +361,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                             Center(
                               child: GestureDetector(
                                 onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(builder: (_) => const RegistrationScreen()),
+                                  fadeThroughRoute(const RegistrationScreen()),
                                 ),
                                 child: Text.rich(
                                   TextSpan(
@@ -414,11 +414,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [context.c.brand, Color(0xFFFF7733)],
-                  ),
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
@@ -428,31 +423,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     ),
                   ],
                 ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // Subtle route/road motif
-                    Positioned(
-                      bottom: 8,
-                      child: Container(
-                        width: 20,
-                        height: 2,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.4),
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                    ),
-                    Text(
-                      'F',
-                      style: AppTypography.dmSans(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: context.c.surfaceRaised,
-                        height: 1,
-                      ),
-                    ),
-                  ],
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset('assets/branding/app_icon.png', fit: BoxFit.cover),
                 ),
               ),
               const SizedBox(width: 12),

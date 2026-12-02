@@ -578,7 +578,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                   title: Text('Edit Post', style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
                   onTap: () async {
                     Navigator.pop(context);
-                    final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => EditPostScreen(post: post)));
+                    final result = await Navigator.push(context, fadeThroughRoute(EditPostScreen(post: post)));
                     if (result == true) _loadData();
                   },
                 ),

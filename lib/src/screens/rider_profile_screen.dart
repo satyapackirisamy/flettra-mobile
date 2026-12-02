@@ -10,6 +10,7 @@ import '../theme/flettra_colors.dart';
 import 'chat_screen.dart';
 import '../widgets/avatar.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/motion.dart';
 
 class RiderProfileScreen extends StatefulWidget {
   final String userId;
@@ -55,7 +56,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
         <String, dynamic>{'id': widget.userId, 'name': widget.knownName ?? ''};
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => ChatScreen(buddy: buddy)),
+      fadeThroughRoute(ChatScreen(buddy: buddy)),
     );
   }
 

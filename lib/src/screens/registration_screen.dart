@@ -5,6 +5,7 @@ import '../services/auth_service.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../app.dart';
 import 'login_screen.dart';
+import '../widgets/motion.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -82,7 +83,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
         // A freshly-registered user (onboardingCompleted == false) is routed
         // to the post-auth onboarding tour, then MainScreen.
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const AuthCheck()),
+          fadeThroughRoute(const AuthCheck()),
           (route) => false,
         );
       }
@@ -269,8 +270,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
                         Center(
                           child: GestureDetector(
                             onTap: () => Navigator.of(context).pushReplacement(
-                              MaterialPageRoute(
-                                  builder: (_) => const LoginScreen()),
+                              fadeThroughRoute(const LoginScreen()),
                             ),
                             child: Text.rich(
                               TextSpan(
@@ -321,11 +321,6 @@ class _RegistrationScreenState extends State<RegistrationScreen>
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [context.c.brand, Color(0xFF7C3AED)],
-                  ),
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
@@ -335,16 +330,9 @@ class _RegistrationScreenState extends State<RegistrationScreen>
                     ),
                   ],
                 ),
-                child: Center(
-                  child: Text(
-                    'F',
-                    style: AppTypography.dmSans(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: context.c.surfaceRaised,
-                      height: 1,
-                    ),
-                  ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset('assets/branding/app_icon.png', fit: BoxFit.cover),
                 ),
               ),
               const SizedBox(width: 12),

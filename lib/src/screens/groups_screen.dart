@@ -8,6 +8,7 @@ import '../widgets/network_image_widget.dart';
 import 'group_details_screen.dart';
 import 'notifications_screen.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/motion.dart';
 
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key});
@@ -77,7 +78,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
   int _memberCount(dynamic g) => (g['members'] as List?)?.length ?? 0;
 
   void _openGroup(dynamic g) {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => GroupDetailsScreen(groupId: g['id'].toString())))
+    Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: g['id'].toString())))
         .then((_) => _loadGroups());
   }
 
@@ -227,7 +228,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
             IconButton(
               onPressed: () async {
                 await Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => const NotificationsScreen()));
+                    fadeThroughRoute(const NotificationsScreen()));
                 _fetchUnreadCount();
               },
               tooltip: 'Notifications',

@@ -4,6 +4,7 @@ import '../theme/app_typography.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
+import '../widgets/motion.dart';
 
 class DestinationDetailScreen extends StatefulWidget {
   final String destinationId;
@@ -165,8 +166,7 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
               child: ElevatedButton(
                 onPressed: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreateRideScreen(
+                    slideUpRoute(CreateRideScreen(
                         initialDestination: _destination!['name'],
                         initialImage: _destination!['imageUrl'],
                       ),

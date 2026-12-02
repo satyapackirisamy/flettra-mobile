@@ -621,12 +621,13 @@ class _EditRideScreenState extends State<EditRideScreen> {
       maxLines: maxLines,
       keyboardType: keyboard,
       validator: validator,
+      style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
         prefixIcon: icon != null ? Icon(icon) : null,
         alignLabelWithHint: maxLines > 1,
-        fillColor: Colors.grey[100],
+        fillColor: context.c.surfaceSunken,
         filled: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
@@ -642,10 +643,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
   }) {
     return DropdownButtonFormField<T>(
       value: value,
+      style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon),
-        fillColor: Colors.grey[100],
+        fillColor: context.c.surfaceSunken,
         filled: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
@@ -687,10 +689,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
         return TextFormField(
           controller: textCtrl,
           focusNode: focusNode,
+          style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
           decoration: InputDecoration(
             labelText: label,
             prefixIcon: Icon(icon),
-            fillColor: Colors.grey[100],
+            fillColor: context.c.surfaceSunken,
             filled: true,
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
           ),

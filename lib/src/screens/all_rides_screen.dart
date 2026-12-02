@@ -314,7 +314,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
     final isOwner = r['creatorId']?.toString() == _myUserId;
 
     return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RideDetailsScreen(rideId: r['id']))),
+      onTap: () => Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: r['id']))),
       child: Container(
         margin: const EdgeInsets.only(bottom: 16),
         decoration: BoxDecoration(

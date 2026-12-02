@@ -6,6 +6,7 @@ import 'login_screen.dart';
 import 'main_screen.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/motion.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final bool isPostAuth;
@@ -102,7 +103,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       await ApiService().completeOnboarding();
       if (mounted) {
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainScreen()),
+          fadeThroughRoute(const MainScreen()),
           (route) => false,
         );
       }
@@ -351,7 +352,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     child: ElevatedButton(
                       onPressed: () {
                         Navigator.of(context).pushReplacement(
-                          MaterialPageRoute(builder: (_) => const LoginScreen()),
+                          fadeThroughRoute(const LoginScreen()),
                         );
                       },
                       style: ElevatedButton.styleFrom(

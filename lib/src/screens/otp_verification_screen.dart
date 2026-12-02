@@ -5,6 +5,7 @@ import 'package:pinput/pinput.dart';
 import '../services/auth_service.dart';
 import 'ride_list_screen.dart';
 import 'admin/admin_dashboard_screen.dart';
+import '../widgets/motion.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
   final String identifier;
@@ -42,12 +43,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
         final role = user['role']?.toString().toLowerCase();
         if (role == 'admin') {
           Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
+            fadeThroughRoute(const AdminDashboardScreen()),
             (route) => false,
           );
         } else {
           Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const RideListScreen()),
+            fadeThroughRoute(const RideListScreen()),
             (route) => false,
           );
         }

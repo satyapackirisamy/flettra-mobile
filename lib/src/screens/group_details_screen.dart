@@ -7,6 +7,7 @@ import '../utils/snackbar_helper.dart';
 import '../widgets/chat_widget.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
+import '../widgets/motion.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
@@ -253,7 +254,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: 24),
                   if (isMember) ...[
                     _actionCard(Icons.chat_bubble_outline_rounded, 'Group Chat', 'Message everyone', () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
+                      Navigator.push(context, fadeThroughRoute(Scaffold(
                         backgroundColor: context.c.surface,
                         appBar: AppBar(title: Text('Group Chat', style: AppTypography.dmSans(fontWeight: FontWeight.w800)), backgroundColor: context.c.surface, elevation: 0),
                         body: ChatWidget(groupId: widget.groupId, title: 'Chat'),
@@ -261,7 +262,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     }),
                     const SizedBox(height: 8),
                     _actionCard(Icons.directions_car_rounded, 'Plan a Ride', 'Create a ride with this group', () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRideScreen()));
+                      Navigator.push(context, slideUpRoute(const CreateRideScreen()));
                     }),
                   ],
 

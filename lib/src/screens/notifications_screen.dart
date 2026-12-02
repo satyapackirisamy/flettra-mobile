@@ -6,6 +6,7 @@ import 'ride_details_screen.dart';
 import 'buddies_screen.dart';
 import 'group_details_screen.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/motion.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -58,12 +59,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         title.contains('join') && !title.contains('ride');
 
     if (type == 'buddy_request' || type == 'buddy_accepted') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const BuddiesScreen()));
+      Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
     } else if (isGroupNotification) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => GroupDetailsScreen(groupId: relatedId)));
+      Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: relatedId)));
     } else if (type == 'ride_request' || type == 'ride_joined' || type == 'ride_accepted' ||
                type == 'ride_cancelled' || type == 'ride_completed' || type == 'ride_started') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => RideDetailsScreen(rideId: relatedId)));
+      Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: relatedId)));
     }
   }
 

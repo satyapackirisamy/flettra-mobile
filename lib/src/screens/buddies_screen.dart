@@ -10,6 +10,7 @@ import 'chat_screen.dart';
 import 'rider_profile_screen.dart';
 import '../widgets/avatar.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/motion.dart';
 
 class BuddiesScreen extends StatefulWidget {
   const BuddiesScreen({super.key});
@@ -415,9 +416,7 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
       onTap: userId.isNotEmpty
           ? () => Navigator.push(
               context,
-              MaterialPageRoute(
-                  builder: (_) =>
-                      RiderProfileScreen(userId: userId, knownName: name)))
+              fadeThroughRoute(RiderProfileScreen(userId: userId, knownName: name)))
           : null,
       child: Container(
         padding: const EdgeInsets.symmetric(
@@ -449,7 +448,7 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
             if (isConnected)
               IconButton(
                 onPressed: () => Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => ChatScreen(buddy: buddy))),
+                    fadeThroughRoute(ChatScreen(buddy: buddy))),
                 tooltip: 'Message $name',
                 iconSize: 20,
                 color: c.brand,

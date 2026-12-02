@@ -11,6 +11,7 @@ import 'analytics_screen.dart';
 import 'all_rides_screen.dart';
 import 'rider_profile_screen.dart';
 import '../widgets/avatar.dart';
+import '../widgets/motion.dart';
 
 class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
   const _StickyTabBarDelegate(this.tabBar);
@@ -561,8 +562,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     return GestureDetector(
       onTap: userId.isNotEmpty
-          ? () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => RiderProfileScreen(userId: userId, knownName: name)))
+          ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: userId, knownName: name)))
           : null,
       child: Container(
         decoration: BoxDecoration(
@@ -627,8 +627,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               ),
             const SizedBox(height: 12),
             GestureDetector(
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => RiderProfileScreen(userId: userId, knownName: name))),
+              onTap: () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: userId, knownName: name))),
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 14),
                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -908,19 +907,19 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               const Divider(height: 1),
               _settingsTile(Icons.analytics_rounded, 'My Analytics', 'Stats, insights & progress', () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
+                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
               }),
               _settingsTile(Icons.emoji_events_rounded, 'Leaderboard', 'See how you rank globally', () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
+                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
               }),
               _settingsTile(Icons.loyalty_rounded, 'Rewards', 'Check your Compass Points', () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
+                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
               }),
               _settingsTile(Icons.history_rounded, 'Trip History', 'View all your past trips', () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AllRidesScreen()));
+                Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
               }),
               _settingsTile(Icons.settings_suggest_rounded, 'Preferences', 'Customize your experience', () {
                 Navigator.pop(context);
@@ -952,7 +951,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                   await _authService.logout();
                   if (mounted) {
                     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                      fadeThroughRoute(const OnboardingScreen()),
                       (route) => false,
                     );
                   }
@@ -1029,7 +1028,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (mounted) {
                           Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                            fadeThroughRoute(const OnboardingScreen()),
                             (route) => false,
                           );
                         }
