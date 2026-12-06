@@ -1,0 +1,482 @@
+# Flettra release lanes. Run from mobile/:
+#
+#   bundle exec fastlane preflight            checks only, builds nothing
+#   bundle exec fastlane bump                 1.0.7+13 -> 1.0.7+14
+#   bundle exec fastlane bump version:1.0.8   1.0.7+13 -> 1.0.8+14
+#
+#   bundle exec fastlane ios status           read-only: is the Apple key working?
+#   bundle exec fastlane ios build            signed IPA, nothing uploaded
+#   bundle exec fastlane ios beta             build + upload to TestFlight
+#   bundle exec fastlane ios submit           send the uploaded build to App Review
+#
+#   bundle exec fastlane android status       read-only: is the Play key working?
+#   bundle exec fastlane android build        signed AAB, nothing uploaded
+#   bundle exec fastlane android internal     build + upload to internal testing
+#   bundle exec fastlane android promote to:production
+#
+# Every build is obfuscated. The symbol files that decode its crash reports are
+# written to build/symbols/<version>+<build>/ and copied to symbols/ before an
+# upload (or by `build archive:true`). To read an obfuscated stack trace:
+#
+#   flutter symbolize -i crash.txt -d symbols/1.0.8+16/ios/app.ios-arm64.symbols
+#
+# Credentials live in fastlane/.env and fastlane/keys/ (both gitignored).
+# See fastlane/.env.example.
+
+# No usage analytics are sent to fastlane.
+opt_out_usage
+
+default_platform(:ios)
+
+ROOT = File.expand_path("..", __dir__)
+APP_ID = "com.flettra.app"
+# Resolved once here: inside a lane `__dir__` no longer points at fastlane/.
+KEYS_DIR = File.join(ROOT, "fastlane", "keys")
+# Where symbols of uploaded builds are kept. Point SYMBOLS_ARCHIVE_DIR at a
+# synced or backed-up folder: a copy that lives only on this Mac is lost with it.
+SYMBOLS_ARCHIVE = File.expand_path(ENV["SYMBOLS_ARCHIVE_DIR"].to_s.empty? ? "symbols" : ENV["SYMBOLS_ARCHIVE_DIR"], ROOT)
+
+# Every release build is pinned to this address with --dart-define, so the
+# value in the gitignored lib/src/config.dart (often localhost during local
+# work) can never end up in a store build.
+PROD_API_URL = ENV.fetch("FLETTRA_API_URL", "https://api.flettra.com")
+LOCAL_API_PATTERN = /localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\./
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+# [version name, build number] from the `version:` line of pubspec.yaml, which
+# drives both platforms.
+# Reads as UTF-8 whatever the shell's locale is: these files contain non-ASCII
+# characters and a C/POSIX locale would otherwise crash on them.
+def read_text(path)
+  File.read(path, encoding: "UTF-8")
+end
+
+def pubspec_version
+  raw = read_text(File.join(ROOT, "pubspec.yaml"))[/^version:\s*(\S+)/, 1]
+  UI.user_error!("pubspec.yaml has no `version:` line") unless raw
+  name, build = raw.split("+")
+  unless name =~ /\A\d+\.\d+\.\d+\z/ && build =~ /\A\d+\z/
+    UI.user_error!("pubspec.yaml version `#{raw}` is not in the form 1.2.3+45")
+  end
+  [name, build.to_i]
+end
+
+def assert_prod_api_url!
+  return if PROD_API_URL.start_with?("https://") && PROD_API_URL !~ LOCAL_API_PATTERN
+  UI.user_error!("Release builds must use a public https API address, got #{PROD_API_URL}")
+end
+
+def run_flutter(*args)
+  Dir.chdir(ROOT) { sh("flutter", *args) }
+end
+
+def version_label
+  name, build = pubspec_version
+  "#{name}+#{build}"
+end
+
+# Output folder for one platform's symbols of the current version+build.
+def symbols_dir(platform)
+  File.join(ROOT, "build", "symbols", version_label, platform)
+end
+
+# Flags shared by every store build: production API, obfuscated Dart code, and
+# the symbol files split out so crash reports stay readable.
+#
+# The symbols folder is deliberately not cleared first: when nothing changed,
+# Flutter reuses the compiled Dart code and does not write the symbols again,
+# so the files already there are the ones that match the binary.
+def release_build_args(platform)
+  ["--release", "--dart-define=API_URL=#{PROD_API_URL}", "--obfuscate", "--split-debug-info=#{symbols_dir(platform)}"]
+end
+
+def assert_symbols_written!(platform)
+  return unless Dir[File.join(symbols_dir(platform), "*.symbols")].empty?
+  UI.user_error!("The build wrote no symbol files to #{symbols_dir(platform)}. Do not upload it: its crash reports could never be decoded.")
+end
+
+# Copies this build's symbols out of build/, which `flutter clean` wipes. They
+# only match the exact binary they were built with and cannot be regenerated.
+#
+# `label` is the version+build the binary really carries. It differs from
+# pubspec.yaml only when Xcode renumbered an IPA at export.
+def archive_symbols!(platform, label: version_label)
+  require "fileutils"
+  assert_symbols_written!(platform)
+  dest = File.join(SYMBOLS_ARCHIVE, label, platform)
+  FileUtils.rm_rf(dest)
+  FileUtils.mkdir_p(File.dirname(dest))
+  FileUtils.cp_r(symbols_dir(platform), dest)
+  UI.success("Symbols for #{label} (#{platform}) archived to #{dest}")
+  if ENV["SYMBOLS_ARCHIVE_DIR"].to_s.empty?
+    UI.important("That folder is on this Mac only. Set SYMBOLS_ARCHIVE_DIR in fastlane/.env to a synced or backed-up folder.")
+  end
+end
+
+def truthy?(value)
+  value == true || value.to_s == "true"
+end
+
+# Reads one file out of an .ipa or .aab without unpacking the rest.
+def read_archive_entry(archive, entry)
+  data = IO.popen(["unzip", "-p", archive, entry], "rb", err: File::NULL, &:read)
+  UI.user_error!("#{entry} not found in #{archive}") if data.nil? || data.empty?
+  data
+end
+
+# Proves which API address was compiled into the Dart code. A build that points
+# at localhost installs and opens normally but nobody can sign in.
+def assert_binary_uses_prod_api!(archive, entry)
+  binary = read_archive_entry(archive, entry)
+  unless binary.include?(PROD_API_URL.b)
+    UI.user_error!("#{File.basename(archive)} does not contain #{PROD_API_URL}. Do not upload this build.")
+  end
+  UI.success("#{File.basename(archive)} is compiled against #{PROD_API_URL}")
+end
+
+# Uploads, submissions and promotions that reach people outside this Mac ask
+# first. In a terminal that is a y/n prompt; from a script pass confirm:true.
+def confirm_outward!(what, options)
+  return if options[:confirm] == true || options[:confirm].to_s == "true"
+  if UI.interactive?
+    UI.user_error!("Cancelled") unless UI.confirm("#{what}. Continue?")
+  else
+    UI.user_error!("#{what}. Re-run with confirm:true to go ahead.")
+  end
+end
+
+def split_list(value)
+  value.to_s.split(",").map(&:strip).reject(&:empty?)
+end
+
+# ── Shared lanes ──────────────────────────────────────────────────────────────
+
+desc "Check the project is ready for a release build. Builds and uploads nothing"
+lane :preflight do
+  assert_prod_api_url!
+  name, build = pubspec_version
+  UI.message("Version #{name}, build #{build}")
+  UI.message("API address for release builds: #{PROD_API_URL}")
+
+  config = File.join(ROOT, "lib", "src", "config.dart")
+  UI.user_error!("lib/src/config.dart is missing. Copy lib/src/config.example.dart") unless File.exist?(config)
+  default_url = read_text(config)[/^\s*const String _prodApiUrl\s*=\s*'([^']+)'/, 1]
+  if default_url && default_url =~ LOCAL_API_PATTERN
+    UI.important("config.dart defaults to #{default_url}. These lanes override it, but a plain `flutter build` would ship it.")
+  end
+
+  {
+    "ios/Flutter/AppEnvironment.xcconfig" => "the iOS map will show blank tiles",
+    "android/local.properties" => "the Android map will show blank tiles",
+    "android/key.properties" => "the Android release build cannot be signed"
+  }.each do |file, consequence|
+    UI.important("#{file} is missing: #{consequence}") unless File.exist?(File.join(ROOT, file))
+  end
+
+  dirty = Dir.chdir(ROOT) { `git status --porcelain --untracked-files=no`.force_encoding("UTF-8").rstrip }
+  UI.important("Uncommitted changes will be part of this build:\n#{dirty}") unless dirty.empty?
+
+  UI.success("Preflight passed")
+end
+
+desc "Raise the build number in pubspec.yaml. Pass version:1.0.8 to set the version name too"
+lane :bump do |options|
+  name, build = pubspec_version
+  new_name = (options[:version] || name).to_s
+  UI.user_error!("version must look like 1.2.3, got #{new_name}") unless new_name =~ /\A\d+\.\d+\.\d+\z/
+
+  path = File.join(ROOT, "pubspec.yaml")
+  File.write(path, read_text(path).sub(/^version:\s*\S+/, "version: #{new_name}+#{build + 1}"), encoding: "UTF-8")
+  UI.success("pubspec.yaml: #{name}+#{build} -> #{new_name}+#{build + 1}")
+end
+
+# ── iOS ───────────────────────────────────────────────────────────────────────
+
+platform :ios do
+  # App Store Connect API key, from fastlane/.env. No Apple ID password or 2FA.
+  def asc_key
+    key_id = ENV["ASC_KEY_ID"].to_s
+    issuer = ENV["ASC_ISSUER_ID"].to_s
+    path = ENV["ASC_KEY_PATH"].to_s
+    path = File.join(KEYS_DIR, "AuthKey_#{key_id}.p8") if path.empty?
+    path = File.expand_path(path, ROOT)
+
+    if key_id.empty? || issuer.empty?
+      UI.user_error!("ASC_KEY_ID and ASC_ISSUER_ID are not set. See fastlane/.env.example")
+    end
+    UI.user_error!("App Store Connect key file not found at #{path}. See fastlane/.env.example") unless File.exist?(path)
+
+    app_store_connect_api_key(key_id: key_id, issuer_id: issuer, key_filepath: path, duration: 1200, in_house: false)
+  end
+
+  # Fails before the ten-minute build, not after it, if this build number is
+  # already on App Store Connect.
+  def assert_ios_build_is_new!(key)
+    name, build = pubspec_version
+    latest = latest_testflight_build_number(api_key: key, app_identifier: APP_ID, version: name, initial_build_number: 0)
+    return if build > latest.to_i
+    UI.user_error!("Build #{build} of #{name} is not newer than build #{latest} already on App Store Connect. Run `fastlane bump` first.")
+  end
+
+  # When the pubspec build number is already on App Store Connect, Xcode quietly
+  # exports the IPA under the next free number, and iOS and Android drift apart.
+  def warn_if_xcode_renumbered(ipa)
+    require "cfpropertylist"
+    info = CFPropertyList.native_types(
+      CFPropertyList::List.new(data: read_archive_entry(ipa, "Payload/Runner.app/Info.plist")).value
+    )
+    _name, build = pubspec_version
+    actual = info["CFBundleVersion"].to_s
+    return if actual == build.to_s
+    UI.important("Xcode exported this IPA as build #{actual}, not #{build}: build #{build} is already on App Store Connect. Run `fastlane bump` and rebuild so both stores carry the same number.")
+  end
+
+  # version+build as stamped into the IPA, e.g. "1.0.7+16".
+  def ipa_label(ipa)
+    require "cfpropertylist"
+    info = CFPropertyList.native_types(
+      CFPropertyList::List.new(data: read_archive_entry(ipa, "Payload/Runner.app/Info.plist")).value
+    )
+    "#{info['CFBundleShortVersionString']}+#{info['CFBundleVersion']}"
+  end
+
+  def build_ios_ipa
+    assert_prod_api_url!
+    run_flutter("build", "ipa", *release_build_args("ios"))
+    assert_symbols_written!("ios")
+    ipa = Dir[File.join(ROOT, "build", "ios", "ipa", "*.ipa")].max_by { |f| File.mtime(f) }
+    UI.user_error!("flutter build ipa finished but produced no .ipa. A missing Apple Distribution certificate is the usual cause") unless ipa
+    assert_binary_uses_prod_api!(ipa, "Payload/Runner.app/Frameworks/App.framework/App")
+    warn_if_xcode_renumbered(ipa)
+    ipa
+  end
+
+  desc "Read-only check that the App Store Connect key works. Prints the newest uploaded build"
+  lane :status do
+    name, build = pubspec_version
+    latest = latest_testflight_build_number(api_key: asc_key, app_identifier: APP_ID, version: name, initial_build_number: 0)
+    UI.success("App Store Connect key works. Newest build of #{name} there: #{latest}. pubspec.yaml: #{build}")
+  end
+
+  desc "Build a signed App Store IPA. Uploads nothing. Pass archive:true when you will upload it by hand, e.g. with Transporter"
+  lane :build do |options|
+    ipa = build_ios_ipa
+    archive_symbols!("ios", label: ipa_label(ipa)) if truthy?(options[:archive])
+    UI.success("IPA ready: #{ipa}")
+  end
+
+  desc "Build and upload to TestFlight. Options: groups:\"QA,Friends\" notes:\"What to test\" external:true"
+  lane :beta do |options|
+    key = asc_key
+    assert_ios_build_is_new!(key)
+
+    name, build = pubspec_version
+    groups = split_list(options[:groups] || ENV["TESTFLIGHT_GROUPS"])
+    external = options[:external] == true || options[:external].to_s == "true"
+    UI.user_error!("external:true needs groups: and notes:") if external && (groups.empty? || options[:notes].to_s.empty?)
+    confirm_outward!("This uploads #{name} (#{build}) to TestFlight#{external ? ' and sends it to external testers after Beta App Review' : ''}", options)
+
+    ipa = build_ios_ipa
+    archive_symbols!("ios", label: ipa_label(ipa))
+
+    # Internal groups set to receive every build get it as soon as Apple has
+    # processed it, without being named here. Naming groups makes fastlane wait
+    # for processing and add the build to them.
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: APP_ID,
+      ipa: ipa,
+      changelog: options[:notes],
+      groups: groups.empty? ? nil : groups,
+      distribute_external: external,
+      submit_beta_review: external,
+      notify_external_testers: external,
+      skip_waiting_for_build_processing: groups.empty?
+    )
+    UI.success("#{name} (#{build}) uploaded to TestFlight")
+  end
+
+  desc "Replace the App Store screenshots with the PNGs in store/screenshots/ios-6.9. Submits nothing"
+  lane :screenshots do |options|
+    key = asc_key
+    name, _build = pubspec_version
+    source = File.join(ROOT, "store", "screenshots", "ios-6.9")
+    # Numbered files only: the folder also holds a contact sheet for review.
+    shots = Dir[File.join(source, "[0-9]*.png")].sort
+    UI.user_error!("No numbered screenshots found in #{source}") if shots.empty?
+    confirm_outward!("This replaces every App Store screenshot of #{name} with #{shots.length} images from #{source}", options)
+
+    # deliver wants <folder>/<locale>/*.png, so stage them that way.
+    require "tmpdir"
+    require "fileutils"
+    Dir.mktmpdir do |dir|
+      locale = File.join(dir, "en-US")
+      FileUtils.mkdir_p(locale)
+      FileUtils.cp(shots, locale)
+      upload_to_app_store(
+        api_key: key,
+        app_identifier: APP_ID,
+        app_version: name,
+        screenshots_path: dir,
+        # Removes the sets already there, including other display sizes, so
+        # no device is left showing the previous look.
+        overwrite_screenshots: true,
+        skip_binary_upload: true,
+        skip_metadata: true,
+        submit_for_review: false,
+        run_precheck_before_submit: false,
+        force: true
+      )
+    end
+    UI.success("#{shots.length} screenshots uploaded for #{name}")
+  end
+
+  desc "Submit the uploaded build of the current pubspec version for App Store review. Listing text and screenshots are left as they are. Pass release:true to go live as soon as Apple approves"
+  lane :submit do |options|
+    key = asc_key
+    name, build = pubspec_version
+    confirm_outward!("This submits #{name} (#{build}) to App Store review", options)
+
+    upload_to_app_store(
+      api_key: key,
+      app_identifier: APP_ID,
+      app_version: name,
+      build_number: build.to_s,
+      skip_binary_upload: true,
+      skip_metadata: true,
+      skip_screenshots: true,
+      submit_for_review: true,
+      # By default the approved version waits for you to press Release in App
+      # Store Connect, and nothing reaches the public store by itself.
+      # release:true lets it go live as soon as Apple approves it.
+      automatic_release: truthy?(options[:release]),
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
+    UI.success("#{name} (#{build}) submitted for review")
+  end
+end
+
+# ── Android ───────────────────────────────────────────────────────────────────
+
+platform :android do
+  AAB_PATH = File.join(ROOT, "build", "app", "outputs", "bundle", "release", "app-release.aab")
+  PLAY_TRACKS = %w[internal alpha beta production].freeze
+
+  # Google Play service-account key. See fastlane/.env.example.
+  def play_key
+    path = ENV["PLAY_JSON_KEY"].to_s
+    path = File.join(KEYS_DIR, "play-service-account.json") if path.empty?
+    path = File.expand_path(path, ROOT)
+    UI.user_error!("Google Play key file not found at #{path}. See fastlane/.env.example") unless File.exist?(path)
+    path
+  end
+
+  # Play rejects a version code it has seen on any track.
+  def assert_android_build_is_new!(json)
+    _name, build = pubspec_version
+    used = PLAY_TRACKS.flat_map do |track|
+      begin
+        google_play_track_version_codes(package_name: APP_ID, json_key: json, track: track)
+      rescue StandardError => e
+        UI.verbose("No version codes read from #{track}: #{e.message}")
+        []
+      end
+    end
+    if used.empty?
+      UI.important("Could not read any version codes from Google Play, so build #{build} was not checked against it")
+      return
+    end
+    return if build > used.max
+    UI.user_error!("Build #{build} is not newer than version code #{used.max} already on Google Play. Run `fastlane bump` first.")
+  end
+
+  def build_android_aab
+    assert_prod_api_url!
+    UI.user_error!("android/key.properties is missing, so the release build cannot be signed") unless File.exist?(File.join(ROOT, "android", "key.properties"))
+    run_flutter("build", "appbundle", *release_build_args("android"))
+    assert_symbols_written!("android")
+    UI.user_error!("flutter build appbundle finished but #{AAB_PATH} does not exist") unless File.exist?(AAB_PATH)
+    assert_binary_uses_prod_api!(AAB_PATH, "base/lib/arm64-v8a/libapp.so")
+    AAB_PATH
+  end
+
+  desc "Read-only check that the Google Play key works. Prints the version codes on each track"
+  lane :status do
+    json = play_key
+    _name, build = pubspec_version
+    PLAY_TRACKS.each do |track|
+      codes = google_play_track_version_codes(package_name: APP_ID, json_key: json, track: track)
+      UI.message("#{track}: #{codes.empty? ? 'no releases' : codes.join(', ')}")
+    end
+    UI.success("Google Play key works. pubspec.yaml build: #{build}")
+  end
+
+  desc "Build a signed release AAB. Uploads nothing. Pass archive:true when you will upload it by hand"
+  lane :build do |options|
+    aab = build_android_aab
+    archive_symbols!("android") if truthy?(options[:archive])
+    UI.success("AAB ready: #{aab}")
+  end
+
+  desc "Build and upload to Play internal testing. Listing text and images are left as they are"
+  lane :internal do |options|
+    json = play_key
+    assert_android_build_is_new!(json)
+    name, build = pubspec_version
+    confirm_outward!("This uploads #{name} (#{build}) to Google Play internal testing", options)
+
+    aab = build_android_aab
+    archive_symbols!("android")
+    upload_to_play_store(
+      package_name: APP_ID,
+      json_key: json,
+      aab: aab,
+      track: "internal",
+      # Until the app has its first approved release Play only accepts "draft"
+      # here: set PLAY_RELEASE_STATUS=draft in fastlane/.env.
+      release_status: ENV.fetch("PLAY_RELEASE_STATUS", "completed"),
+      # fastlane's default of 300 seconds per request is too short for the
+      # bundle on a slow connection: the upload is cut off and Play then
+      # answers "This Edit has been deleted".
+      timeout: 1800,
+      skip_upload_apk: true,
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+    UI.success("#{name} (#{build}) uploaded to internal testing")
+  end
+
+  desc "Move the latest release between Play tracks. Options: to:alpha|beta|production from:internal rollout:0.2"
+  lane :promote do |options|
+    from = (options[:from] || "internal").to_s
+    to = options[:to].to_s
+    UI.user_error!("Pass to:alpha, to:beta or to:production") unless PLAY_TRACKS.include?(to) && to != from
+    UI.user_error!("from: must be one of #{PLAY_TRACKS.join(', ')}") unless PLAY_TRACKS.include?(from)
+    rollout = options[:rollout]
+    confirm_outward!("This promotes the latest #{from} release to #{to}#{rollout ? " for #{(rollout.to_f * 100).round}% of users" : ''}", options)
+
+    upload_to_play_store(
+      package_name: APP_ID,
+      json_key: play_key,
+      track: from,
+      track_promote_to: to,
+      # A track that has never had an approved release only takes a draft:
+      # Play answers "Only releases with status draft may be created on draft
+      # app". Set PLAY_RELEASE_STATUS=draft for that first promotion, then
+      # finish the rollout in Play Console.
+      track_promote_release_status: rollout ? "inProgress" : ENV.fetch("PLAY_RELEASE_STATUS", "completed"),
+      rollout: rollout ? rollout.to_s : nil,
+      skip_upload_apk: true,
+      skip_upload_aab: true,
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+    UI.success("Promoted #{from} -> #{to}")
+  end
+end
