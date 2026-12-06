@@ -1,17 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/push_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../widgets/common_fab.dart';
-import 'buddies_screen.dart';
-import 'groups_screen.dart';
+import 'community_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
 import 'timeline_screen.dart';
 
-/// Tab order is Rides → Feed → Circles → Chats → You.
+/// Tab order is Rides → Feed → Community → You.
+///
+/// Circles and Chats were two tabs; they are one page now, split by tabs
+/// across its top (see CommunityScreen).
 ///
 /// This replaces Home → Feed → Rides → Groups → Profile. "Home" and "Rides"
 /// were two entries into the same content, which cost a slot and made neither
@@ -36,8 +41,7 @@ class _MainScreenState extends State<MainScreen> {
   static const _tabs = <_Tab>[
     _Tab(Icons.directions_car_outlined, Icons.directions_car_rounded, 'Rides'),
     _Tab(Icons.article_outlined, Icons.article_rounded, 'Feed'),
-    _Tab(Icons.groups_outlined, Icons.groups_rounded, 'Circles'),
-    _Tab(Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
+    _Tab(Icons.forum_outlined, Icons.forum_rounded, 'Community'),
     _Tab(Icons.person_outline_rounded, Icons.person_rounded, 'You'),
   ];
 
@@ -47,14 +51,17 @@ class _MainScreenState extends State<MainScreen> {
     _pages = [
       RideListScreen(key: _rideListKey),
       TimelineScreen(key: _timelineKey),
-      const GroupsScreen(),
-      // Placeholder: the backend has no conversations endpoint yet — chat can
-      // only be fetched per ride/buddy/group — so this lands on the buddy list,
-      // which is where a conversation is started today. Swap for a real
-      // conversation list once GET /chat/conversations exists.
-      const BuddiesScreen(),
+      // Its Chats tab is still the buddy list: the backend has no
+      // conversations endpoint yet — chat can only be fetched per
+      // ride/buddy/group — and the buddy list is where a conversation is
+      // started today. Swap it for a real conversation list once
+      // GET /chat/conversations exists.
+      const CommunityScreen(),
       const ProfileScreen(),
     ];
+    // Reaching this screen means a rider is signed in, which is the moment to
+    // ask for notification permission and register this phone for pushes.
+    unawaited(PushService.instance.start());
   }
 
   void setTab(int index) {
@@ -64,7 +71,6 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final showFab = _currentIndex != 4;
     // Only Home is built to scroll underneath the dock. The other tabs keep
     // their full height above it, so nothing of theirs ends up hidden.
     final floating = _currentIndex == 0;
@@ -78,7 +84,7 @@ class _MainScreenState extends State<MainScreen> {
       // already-loaded data included — so each tab switch would re-fetch. The
       // motion lives in the tab bar and in each screen's own entrance instead.
       body: IndexedStack(index: _currentIndex, children: _pages),
-      bottomNavigationBar: _buildDock(c, showFab: showFab, floating: floating),
+      bottomNavigationBar: _buildDock(c, floating: floating),
     );
   }
 
@@ -88,7 +94,7 @@ class _MainScreenState extends State<MainScreen> {
   /// every list, which meant it always covered something. Sitting in the same
   /// row as the tabs it covers nothing, and is still one thumb-reach away.
   Widget _buildDock(FlettraColors c,
-      {required bool showFab, required bool floating}) {
+      {required bool floating}) {
     return DecoratedBox(
       // Floating over Home, the list fades into the canvas beneath the dock so
       // half-covered rows do not show around its edges. On the other tabs it
@@ -141,16 +147,16 @@ class _MainScreenState extends State<MainScreen> {
                   ),
                 ),
               ),
-              if (showFab) ...[
-                const SizedBox(width: AppSpacing.xs),
-                CommonFab(
-                  onPostCreated: () {
-                    setState(() => _currentIndex = 1);
-                    _timelineKey.currentState?.refresh();
-                  },
-                  onRideCreated: () => _rideListKey.currentState?.refresh(),
-                ),
-              ],
+              // On every tab, You included. Hiding it there made the tab bar
+              // stretch to fill the gap, so the whole dock shifted on one tab.
+              const SizedBox(width: AppSpacing.xs),
+              CommonFab(
+                onPostCreated: () {
+                  setState(() => _currentIndex = 1);
+                  _timelineKey.currentState?.refresh();
+                },
+                onRideCreated: () => _rideListKey.currentState?.refresh(),
+              ),
             ],
           ),
         ),

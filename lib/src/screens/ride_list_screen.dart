@@ -1,3 +1,4 @@
+import '../utils/ride_price.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -1099,6 +1100,9 @@ bool _isUpcoming(dynamic r) {
 /// price, while a rider asking others along is sharing what the trip will
 /// roughly cost each person. The rides API does not send the host's account
 /// type yet, so until it does every ride reads as rider-posted.
+///
+/// This only decides the agency badge now. What the amount means comes from
+/// the ride's own Budget / Cost setting (see ridePriceType).
 bool _isAgencyRide(dynamic r) {
   final driver = _driverOf(r);
   if (driver is! Map) return false;
@@ -1167,7 +1171,6 @@ class _HeroRideCard extends StatelessWidget {
     final date = _departureOf(ride);
     final people = _peopleOf(ride);
     final seats = int.tryParse('${ride['seatsAvailable'] ?? ''}') ?? 0;
-    final agency = _isAgencyRide(ride);
 
     return Semantics(
       button: true,
@@ -1242,7 +1245,7 @@ class _HeroRideCard extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                     style: AppTypography.title
                                         .copyWith(color: c.ink)),
-                                _PriceInline(ride: ride, agency: agency),
+                                _PriceInline(ride: ride),
                               ],
                             ),
                           ),
@@ -1435,18 +1438,18 @@ class _SeatsPill extends StatelessWidget {
   }
 }
 
-/// "₹6,500 budget" for a rider's trip, "₹21,000 / seat" for an agency's.
+/// "₹6,500 budget" for an estimate, "₹21,000 cost" for a package price.
 class _PriceInline extends StatelessWidget {
-  const _PriceInline({required this.ride, required this.agency});
+  const _PriceInline({required this.ride});
 
   final dynamic ride;
-  final bool agency;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final type = ridePriceType(ride);
     if (!_hasPrice(ride)) {
-      return Text(agency ? 'Price TBD' : 'Budget TBD',
+      return Text('${type.label} TBD',
           style: AppTypography.footnote.copyWith(color: c.ink3));
     }
     return Text.rich(
@@ -1457,7 +1460,7 @@ class _PriceInline extends StatelessWidget {
               style: AppTypography.title
                   .copyWith(color: c.ink, fontWeight: FontWeight.w800)),
           TextSpan(
-              text: agency ? '  / seat' : '  budget',
+              text: '  ${type.tag}',
               style: AppTypography.footnote.copyWith(color: c.ink3)),
         ],
       ),
@@ -1895,7 +1898,10 @@ class _RideRowCard extends StatelessWidget {
                                 color: _hasPrice(ride) ? c.ink : c.ink3,
                                 fontWeight: FontWeight.w700),
                           ),
-                          Text(agency ? 'per seat' : 'est. budget',
+                          Text(
+                              ridePriceType(ride) == RidePriceType.cost
+                                  ? 'cost'
+                                  : 'est. budget',
                               style: AppTypography.footnote
                                   .copyWith(color: c.ink3)),
                         ],

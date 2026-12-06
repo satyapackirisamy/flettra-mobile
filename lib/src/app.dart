@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/main_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
+import 'services/api_service.dart';
 import 'services/auth_service.dart';
 import 'services/deep_link_service.dart';
+import 'services/push_service.dart';
+import 'services/session.dart';
 import 'theme/app_theme.dart';
 import 'theme/app_typography.dart';
 import 'theme/flettra_colors.dart';
 import 'theme/theme_controller.dart';
+import 'widgets/motion.dart';
 
 class FlettraApp extends StatefulWidget {
   const FlettraApp({super.key});
@@ -22,18 +28,40 @@ class _FlettraAppState extends State<FlettraApp> {
   /// go through a key rather than a BuildContext.
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
+  /// Coming back to the app after a while is the same situation as opening
+  /// it: the server may have gone to sleep in the meantime.
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: ApiService.warmUp);
     DeepLinkService.instance
       ..attach(_navigatorKey)
       ..start();
+    PushService.instance.attach(_navigatorKey);
+    Session.expired.addListener(_onSessionExpired);
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    Session.expired.removeListener(_onSessionExpired);
     DeepLinkService.instance.dispose();
     super.dispose();
+  }
+
+  /// The server has refused to renew the session, so nothing behind sign-in
+  /// can load any more. Go back to the start from wherever the app is, rather
+  /// than leaving a row of tabs that can only fail.
+  void _onSessionExpired() {
+    // The session is already gone, so the server cannot be told; dropping the
+    // device token is what stops this account's notifications reaching here.
+    unawaited(PushService.instance.stop(tellServer: false));
+    _navigatorKey.currentState?.pushAndRemoveUntil(
+      fadeThroughRoute(const OnboardingScreen()),
+      (route) => false,
+    );
   }
 
   @override
@@ -101,47 +129,57 @@ class AuthCheck extends StatefulWidget {
   State<AuthCheck> createState() => _AuthCheckState();
 }
 
+/// Where a launch ends up once the stored session has been checked.
+enum _Gate { checking, signedOut, onboarding, admin, home }
+
 class _AuthCheckState extends State<AuthCheck> {
   final AuthService _authService = AuthService();
-  Future<bool>? _authFuture;
+  _Gate _gate = _Gate.checking;
 
   @override
   void initState() {
     super.initState();
-    _authFuture = _authService.isAuthenticated();
+    // Resolved once, here. It used to be started from build(), so every rebuild
+    // fetched the profile again and dropped back to the splash.
+    _resolve();
+  }
+
+  Future<void> _resolve() async {
+    var gate = _Gate.signedOut;
+    try {
+      if (await _authService.isAuthenticated()) {
+        gate = await _gateForStoredSession();
+      }
+    } catch (_) {
+      // Storage could not be read: treat as signed out.
+    }
+    if (mounted) setState(() => _gate = gate);
+  }
+
+  Future<_Gate> _gateForStoredSession() async {
+    try {
+      final user = await _authService.getUser();
+      if (user['role']?.toString().toLowerCase() == 'admin') return _Gate.admin;
+      if (user['onboardingCompleted'] != true) return _Gate.onboarding;
+      return _Gate.home;
+    } catch (_) {
+      // A stored token is not proof of a session. If the server rejected it and
+      // would not renew it, the tokens have been cleared by now — that is a
+      // signed-out launch, not a reason to open the main screens. If they are
+      // still there, the server just could not be reached; let the person in
+      // and let each screen report its own failure.
+      return await _authService.isAuthenticated() ? _Gate.home : _Gate.signedOut;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
-      future: _authFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const _Splash();
-        }
-        if (snapshot.hasData && snapshot.data == true) {
-          return FutureBuilder<Map<String, dynamic>>(
-            future: _authService.getUser(),
-            builder: (context, userSnapshot) {
-              if (userSnapshot.connectionState == ConnectionState.waiting) {
-                return const _Splash();
-              }
-              if (userSnapshot.hasData) {
-                final role = userSnapshot.data!['role']?.toString().toLowerCase();
-                if (role == 'admin') {
-                  return const AdminDashboardScreen();
-                }
-                final onboardingCompleted = userSnapshot.data!['onboardingCompleted'] == true;
-                if (!onboardingCompleted) {
-                  return const OnboardingScreen(isPostAuth: true);
-                }
-              }
-              return const MainScreen();
-            },
-          );
-        }
-        return const OnboardingScreen();
-      },
-    );
+    return switch (_gate) {
+      _Gate.checking => const _Splash(),
+      _Gate.signedOut => const OnboardingScreen(),
+      _Gate.onboarding => const OnboardingScreen(isPostAuth: true),
+      _Gate.admin => const AdminDashboardScreen(),
+      _Gate.home => const MainScreen(),
+    };
   }
 }

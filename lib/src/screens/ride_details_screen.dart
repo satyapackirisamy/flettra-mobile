@@ -1,3 +1,4 @@
+import '../utils/ride_price.dart';
 import 'package:flutter/material.dart';
 import '../utils/money.dart';
 import '../theme/app_typography.dart';
@@ -56,8 +57,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   }
 
   Future<void> _loadInitialData() async {
-    final user = await _authService.getUser();
-    _userId = user['id'];
+    // The ride must still load if the profile request fails.
+    try {
+      final user = await _authService.getUser();
+      _userId = user['id'];
+    } catch (_) {}
     await _fetchRideDetails();
   }
 
@@ -581,9 +585,23 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                 const SizedBox(width: 3),
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 2),
-                                  child: Text('/seat',
+                                  child: Text(ridePriceType(_ride).tag,
                                       style: AppTypography.footnote
                                           .copyWith(color: context.c.ink3)),
+                                ),
+                                // What "budget" or "cost" commits a rider to.
+                                // Behind an icon: it matters once, not on
+                                // every look at the ride.
+                                IconButton(
+                                  onPressed: _showPriceInfo,
+                                  tooltip: 'What this amount means',
+                                  iconSize: 18,
+                                  color: context.c.ink3,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                      minWidth: AppTouch.iosMin,
+                                      minHeight: AppTouch.iosMin),
+                                  icon: const Icon(Icons.info_outline_rounded),
                                 ),
                               ],
                             ),
@@ -1169,7 +1187,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                               decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(20), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 4))]),
                               child: Column(
                                 children: [
-                                  _costRow('Est. Budget/seat', '₹${formatRupees(_ride!["pricePerSeat"])}'),
+                                  _costRow(
+                                      ridePriceType(_ride) == RidePriceType.cost
+                                          ? 'Package cost per person'
+                                          : 'Est. budget per person',
+                                      '₹${formatRupees(_ride!["pricePerSeat"])}'),
                                   const Divider(height: 20),
                                   _costRow('Seats Available', '${_ride!['seatsAvailable']}'),
                                   const Divider(height: 20),
@@ -1318,6 +1340,33 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                 style: AppTypography.dmSans(
                     fontSize: 12, fontWeight: FontWeight.w800, color: c.onBrand)),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showPriceInfo() {
+    final type = ridePriceType(_ride);
+    final c = context.c;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surfaceRaised,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(type.label,
+                  style: AppTypography.title.copyWith(color: c.ink)),
+              const SizedBox(height: AppSpacing.xs),
+              Text(type.riderExplanation,
+                  style: AppTypography.body.copyWith(color: c.ink2)),
+            ],
+          ),
         ),
       ),
     );

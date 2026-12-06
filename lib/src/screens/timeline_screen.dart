@@ -29,11 +29,62 @@ class _TimelineScreenState extends State<TimelineScreen> {
   bool _isLoading = true;
   String _selectedScope = 'Friends';
 
+  /// Who is signed in, so a post can show whether *you* have liked it.
+  String? _myId;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _authService.getCurrentUserId().then((id) {
+      if (mounted) setState(() => _myId = id);
+    });
+  }
+
+  bool _likedByMe(dynamic post) {
+    final likes = post['likes'];
+    return _myId != null &&
+        likes is List &&
+        likes.any((l) => l is Map && l['userId'] == _myId);
+  }
+
+  /// Likes or unlikes a post where it sits.
+  ///
+  /// This used to reload the whole feed after every tap, which blanked the
+  /// list to its loading skeleton and threw away the scroll position. Now the
+  /// heart flips at once and only that post's likes are replaced with what the
+  /// server says; a failed request puts the post back as it was.
+  Future<void> _toggleLike(dynamic post) async {
+    final id = post['id'];
+    final index = _posts.indexWhere((p) => p['id'] == id);
+    if (index == -1) return;
+
+    final before = _posts[index];
+    final likes = List<dynamic>.from((before['likes'] as List?) ?? const []);
+    final myId = _myId;
+    if (myId != null) {
+      if (_likedByMe(before)) {
+        likes.removeWhere((l) => l is Map && l['userId'] == myId);
+      } else {
+        likes.add({'postId': id, 'userId': myId});
+      }
+      setState(() => _posts[index] = {...before as Map, 'likes': likes});
+    }
+
+    try {
+      final res = await _apiService.likePost(id.toString());
+      final updated = res.data;
+      if (!mounted || updated is! Map || updated['likes'] is! List) return;
+      final at = _posts.indexWhere((p) => p['id'] == id);
+      if (at != -1) {
+        setState(() =>
+            _posts[at] = {..._posts[at] as Map, 'likes': updated['likes']});
+      }
+    } catch (_) {
+      if (!mounted) return;
+      final at = _posts.indexWhere((p) => p['id'] == id);
+      if (at != -1) setState(() => _posts[at] = before);
+    }
   }
 
   /// Called externally (e.g. from MainScreen after a new post is created).
@@ -327,9 +378,14 @@ class _TimelineScreenState extends State<TimelineScreen> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.favorite_border_rounded, size: 20),
+                  icon: Icon(
+                      _likedByMe(post)
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 20),
                   color: const Color(0xFFE53935),
-                  onPressed: () async { await ApiService().likePost(post['id']); _loadData(); },
+                  tooltip: _likedByMe(post) ? 'Unlike' : 'Like',
+                  onPressed: () => _toggleLike(post),
                   padding: const EdgeInsets.all(8),
                   constraints: const BoxConstraints(),
                 ),
@@ -449,7 +505,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
           Row(
             children: [
               GestureDetector(
-                onTap: () async { await ApiService().likePost(post['id']); _loadData(); },
+                onTap: () => _toggleLike(post),
                 child: Text('READ FULL STORY →', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.brand, letterSpacing: 0.3)),
               ),
               const Spacer(),

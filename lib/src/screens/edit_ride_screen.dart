@@ -1,3 +1,5 @@
+import '../utils/ride_price.dart';
+import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
@@ -36,6 +38,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late DateTime _arrivalDate;
   late TransportMode _transportMode;
   late GenderPreference _genderPreference;
+  late RidePriceType _priceType;
   bool _isPrivateCircle = false;
   bool _isLoading   = false;
   bool _isUploading = false;
@@ -55,6 +58,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _descriptionController = TextEditingController(text: r['description'] as String? ?? '');
     _rulesController       = TextEditingController(text: r['rules']       as String? ?? '');
     _coverImageController  = TextEditingController(text: r['coverImage']  as String? ?? '');
+    _priceType             = ridePriceType(r);
 
     _selectedDate = _parseDateTime(r['departureDate'], r['departureTime']);
     _arrivalDate  = _parseDateTime(r['arrivalDate'],   r['arrivalTime'],
@@ -174,6 +178,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
         'arrivalTime':     DateFormat('HH:mm').format(_arrivalDate),
         'seatsAvailable':  seats,
         'pricePerSeat':    price,
+        'priceType':       _priceType.apiValue,
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty)       'rules':       _rulesController.text.trim(),
         'transportMode':   _transportMode.value,
@@ -370,10 +375,28 @@ class _EditRideScreenState extends State<EditRideScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
+                  Expanded(flex: 2, child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
                   const SizedBox(width: 12),
-                  Expanded(child: _buildField(controller: _priceController, label: 'Est. Budget (₹)', icon: Icons.currency_rupee, keyboard: TextInputType.number, validator: null)),
+                  Expanded(
+                    flex: 3,
+                    child: _buildField(
+                      controller: _priceController,
+                      label: 'Per person',
+                      icon: Icons.currency_rupee,
+                      keyboard: TextInputType.number,
+                      validator: null,
+                      suffix: PriceTypeMenu(
+                        value: _priceType,
+                        onChanged: (type) => setState(() => _priceType = type),
+                      ),
+                    ),
+                  ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_priceType.label} per person. ${_priceType.organiserHint}',
+                style: AppTypography.footnote.copyWith(color: context.c.ink3),
               ),
               const SizedBox(height: 12),
 
@@ -615,6 +638,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     int maxLines = 1,
     TextInputType? keyboard,
     String? Function(String?)? validator,
+    Widget? suffix,
   }) {
     return TextFormField(
       controller: controller,
@@ -626,6 +650,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
         labelText: label,
         hintText: hint,
         prefixIcon: icon != null ? Icon(icon) : null,
+        suffixIcon: suffix == null
+            ? null
+            : Padding(padding: const EdgeInsets.only(right: 8), child: suffix),
+        suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
         alignLabelWithHint: maxLines > 1,
         fillColor: context.c.surfaceSunken,
         filled: true,

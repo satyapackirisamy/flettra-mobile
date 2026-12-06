@@ -162,7 +162,7 @@ void main() {
         findsOneWidget);
   });
 
-  testWidgets('a rider posts a budget, an agency sells a seat', (tester) async {
+  testWidgets('a rider posts a budget, an agency charges a cost', (tester) async {
     await _pumpHome(tester, AppTheme.light);
 
     // Nearby lists the same three rides: two posted by riders, one by a vendor.
@@ -171,7 +171,7 @@ void main() {
     await _settle(tester);
 
     expect(find.text('est. budget'), findsNWidgets(2));
-    expect(find.text('per seat'), findsOneWidget);
+    expect(find.text('cost'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

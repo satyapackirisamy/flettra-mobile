@@ -7,8 +7,10 @@
     <!-- ── Location (live map + nearby POI) ─────────────────────────────── -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <!-- No FOREGROUND_SERVICE permissions: location is shared only while the
+         live map is on screen. Add them back together with a real foreground
+         service, and declare it in Play Console, if sharing should continue
+         with the app in the background. -->
 
     <!-- ── Camera & media (post photos, profile pic) ─────────────────────── -->
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -96,13 +98,6 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}"/>
-
-        <!-- Required for geolocator background location on some OEMs -->
-        <service
-            android:name="com.baseflow.geolocator.GeolocatorService"
-            android:exported="false"
-            android:foregroundServiceType="location"
-            android:permission="android.permission.FOREGROUND_SERVICE"/>
 
     </application>
 

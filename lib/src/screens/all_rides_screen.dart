@@ -1,3 +1,4 @@
+import '../utils/ride_price.dart';
 import 'package:flutter/material.dart';
 import '../utils/money.dart';
 import '../theme/flettra_colors.dart';
@@ -411,7 +412,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        '₹${formatRupees(price)}',
+                        '₹${formatRupees(price)} ${ridePriceType(r).tag}',
                         style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
                       ),
                     ),

@@ -47,8 +47,10 @@ class _ChatWidgetState extends State<ChatWidget> {
   }
 
   Future<void> _setupChat() async {
-    final user = await _authService.getUser();
-    _userId = user['id']?.toString();
+    try {
+      final user = await _authService.getUser();
+      _userId = user['id']?.toString();
+    } catch (_) {}
 
     // Fetch history
     try {

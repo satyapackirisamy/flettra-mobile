@@ -7,6 +7,7 @@ import 'main_screen.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/motion.dart';
+import '../utils/legal_links.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final bool isPostAuth;
@@ -164,7 +165,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 onPageChanged: (index) => setState(() => _currentPage = index),
                 itemBuilder: (context, index) {
                   final s = _tutorialSlides[index];
-                  final c = s['color'] as Color;
+                  // The slides carry no colour of their own any more: one
+                  // accent for all of them. This used to read s['color'],
+                  // which is null, and the failed cast greyed out the page.
+                  final c = color;
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 40),
                     child: Column(
@@ -387,7 +391,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   
                   // Privacy Policy
                   TextButton(
-                    onPressed: () {},
+                    onPressed: () => openLegalPage(privacyUrl),
                     child: Text(
                       "Privacy Policy",
                       style: AppTypography.dmSans(

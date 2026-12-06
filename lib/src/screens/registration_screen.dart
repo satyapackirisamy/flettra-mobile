@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
@@ -6,6 +7,8 @@ import '../widgets/places_autocomplete_field.dart';
 import '../app.dart';
 import 'login_screen.dart';
 import '../widgets/motion.dart';
+import '../utils/legal_links.dart';
+import '../utils/api_errors.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -29,6 +32,14 @@ class _RegistrationScreenState extends State<RegistrationScreen>
   late AnimationController _animController;
   late Animation<double> _fadeAnim;
 
+  // "Terms of Service" and "Privacy Policy" in the consent row. A TextSpan has
+  // no tap handling of its own, and a recognizer must be disposed with the
+  // State, so they live here and not inline in build().
+  late final TapGestureRecognizer _termsTap = TapGestureRecognizer()
+    ..onTap = () => _openLegal(termsUrl);
+  late final TapGestureRecognizer _privacyTap = TapGestureRecognizer()
+    ..onTap = () => _openLegal(privacyUrl);
+
   // Brand Colors
   // TODO(theme): a static field cannot read context; resolve at the call
   // site with context.c.brand when this screen is migrated.
@@ -44,12 +55,21 @@ class _RegistrationScreenState extends State<RegistrationScreen>
 
   @override
   void dispose() {
+    _termsTap.dispose();
+    _privacyTap.dispose();
     _animController.dispose();
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _locationController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openLegal(String url) async {
+    final opened = await openLegalPage(url);
+    if (!opened && mounted) {
+      _showSnack('Could not open the page. Read it at ${url.replaceFirst('https://', '')}');
+    }
   }
 
   Future<void> _handleRegister() async {
@@ -89,7 +109,9 @@ class _RegistrationScreenState extends State<RegistrationScreen>
       }
     } catch (e) {
       if (mounted) {
-        _showSnack('Registration failed. Please try again.');
+        _showSnack(isServerUnreachable(e)
+            ? serverUnreachableMessage
+            : 'Registration failed. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -461,6 +483,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: context.c.brand),
+                  recognizer: _termsTap,
                 ),
                 TextSpan(
                   text: ' and ',
@@ -473,6 +496,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: context.c.brand),
+                  recognizer: _privacyTap,
                 ),
               ],
             ),

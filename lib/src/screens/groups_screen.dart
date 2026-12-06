@@ -11,12 +11,22 @@ import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
 
 class GroupsScreen extends StatefulWidget {
-  const GroupsScreen({super.key});
+  const GroupsScreen({super.key, this.embedded = false});
+
+  /// True when shown as a tab of CommunityScreen, which supplies the title
+  /// and the notification bell.
+  final bool embedded;
+
   @override
   State<GroupsScreen> createState() => _GroupsScreenState();
 }
 
-class _GroupsScreenState extends State<GroupsScreen> {
+class _GroupsScreenState extends State<GroupsScreen>
+    with AutomaticKeepAliveClientMixin {
+  // Keep the loaded list while the other tab is showing.
+  @override
+  bool get wantKeepAlive => widget.embedded;
+
   final ApiService _api = ApiService();
   List<dynamic> _myGroups = [];
   List<dynamic> _allGroups = [];
@@ -50,7 +60,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
           _allGroups = all.where((g) => !myIds.contains(g['id'])).toList();
           _isLoading = false;
         });
-        _fetchUnreadCount();
+        if (!widget.embedded) _fetchUnreadCount();
       }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
@@ -177,6 +187,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Scaffold(
       backgroundColor: context.c.surface,
       body: SafeArea(
@@ -189,7 +200,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 child: CustomScrollView(
                   physics: const BouncingScrollPhysics(),
                   slivers: [
-                    _buildHeader(),
+                    if (!widget.embedded) _buildHeader(),
                     _buildSearchAndCreate(),
                     if (_filteredMyGroups.isNotEmpty) ...[
                       _sectionLabel('Your circles', '${_filteredMyGroups.length}'),
@@ -268,8 +279,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
     final c = context.c;
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+        padding: EdgeInsets.fromLTRB(AppSpacing.md,
+            widget.embedded ? AppSpacing.sm : AppSpacing.xs, AppSpacing.md, 0),
         child: TextField(
           onChanged: (v) => setState(() => _search = v),
           style: AppTypography.body.copyWith(color: c.ink),

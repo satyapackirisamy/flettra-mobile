@@ -33,7 +33,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   }
 
   Future<void> _loadData() async {
-    _currentUser = await _auth.getUser();
+    try {
+      _currentUser = await _auth.getUser();
+    } catch (_) {}
     await _fetchDetails();
   }
 

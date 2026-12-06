@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/app_spacing.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/cloudinary_service.dart';
 import '../services/auth_service.dart';
@@ -9,7 +11,7 @@ import '../widgets/network_image_widget.dart';
 import 'onboarding_screen.dart';
 import 'analytics_screen.dart';
 import 'all_rides_screen.dart';
-import 'rider_profile_screen.dart';
+import 'buddies_screen.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 
@@ -48,14 +50,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Map<String, dynamic>? _stats;
   List<dynamic> _myPosts   = [];
   List<dynamic> _myRides   = [];
-  List<dynamic> _myBuddies = [];
   bool _isLoading   = true;
+  bool _loadFailed  = false;
   bool _isUploading = false;
   int  _avatarVersion = 0;
   late TabController _tabController;
-  final ScrollController _timelineScrollCtrl = ScrollController();
-  final ScrollController _buddiesScrollCtrl  = ScrollController();
-  final ScrollController _journalScrollCtrl  = ScrollController();
 
 
   @override
@@ -72,16 +71,20 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   @override
   void dispose() {
     _tabController.dispose();
-    _timelineScrollCtrl.dispose();
-    _buddiesScrollCtrl.dispose();
-    _journalScrollCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _fetch() async {
-    setState(() => _isLoading = true);
-    final u = await _authService.getUser();
-    if (mounted) setState(() { _user = u; _isLoading = false; });
+    setState(() { _isLoading = true; _loadFailed = false; });
+    try {
+      final u = await _authService.getUser();
+      if (mounted) setState(() { _user = u; _isLoading = false; });
+    } catch (_) {
+      // This used to be unguarded, so a failed request left the spinner — and
+      // with it the only Sign Out button in the app — out of reach for good.
+      if (mounted) setState(() { _isLoading = false; _loadFailed = _user == null; });
+      return;
+    }
 
     // Load stats, posts, and rides in parallel
     await Future.wait([
@@ -100,12 +103,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       _apiService.getMyRides().then((res) {
         if (mounted) {
           setState(() => _myRides = _parseList(res.data));
-        }
-      }).catchError((_) {}),
-
-      _apiService.getBuddies().then((res) {
-        if (mounted) {
-          setState(() => _myBuddies = _parseList(res.data));
         }
       }).catchError((_) {}),
     ]);
@@ -161,11 +158,51 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     }
   }
 
+  /// Shown when the profile could not be fetched at all. Sign-out stays
+  /// reachable here: it must never depend on a request succeeding.
+  Widget _buildLoadFailed() {
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xxxl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                decoration: BoxDecoration(color: context.c.surfaceSunken, shape: BoxShape.circle),
+                child: Icon(Icons.cloud_off_rounded, size: 48, color: context.c.ink3),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text("Couldn't load your profile", style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center),
+              const SizedBox(height: AppSpacing.xs),
+              Text('Check your connection and try again.', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
+              const SizedBox(height: AppSpacing.xl),
+              ElevatedButton(onPressed: _fetch, child: const Text('Try again')),
+              const SizedBox(height: AppSpacing.xs),
+              TextButton(onPressed: _signOut, child: const Text('Sign out')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _signOut() async {
+    await _authService.logout();
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+      fadeThroughRoute(const OnboardingScreen()),
+      (route) => false,
+    );
+  }
+
   // ─── Build ────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) return Center(child: CircularProgressIndicator(color: context.c.brand));
+    if (_loadFailed) return _buildLoadFailed();
 
     // Safely extract name fields — the server may return empty strings instead of null
     final rawFirst  = (_user?['firstName'] ?? '').toString().trim();
@@ -199,11 +236,22 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
     }
 
+    // The page scrolls below the status bar, not under it: once the header has
+    // folded away the tab bar pins there, and pinned at the very top of the
+    // screen its labels sat behind the clock and the camera cutout. The strip
+    // above carries the cover's colour, so the cover still reads as reaching
+    // the top of the screen.
+    final topInset = MediaQuery.paddingOf(context).top;
+
     return Scaffold(
       backgroundColor: context.c.surface,
       body: Column(
         children: [
+          Container(height: topInset, color: context.c.brandWash),
           Expanded(
+            child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
             child: NestedScrollView(
             physics: const BouncingScrollPhysics(),
         headerSliverBuilder: (context, innerBoxIsScrolled) => [
@@ -216,7 +264,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                   children: [
                     // Cover illustration
                     Container(
-                      height: 180,
+                      // With the strip above, the cover is as tall as before.
+                      height: math.max(96.0, 180 - topInset),
                       width: double.infinity,
                       decoration: BoxDecoration(color: context.c.brandWash),
                       child: Stack(
@@ -358,7 +407,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               ],
             ),
           ),
-          SliverPersistentHeader(
+          // Absorbed so each tab's list can keep its first row clear of the
+          // pinned tab bar (see SliverOverlapInjector in the tabs).
+          SliverOverlapAbsorber(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+            sliver: SliverPersistentHeader(
             pinned: true,
             delegate: _StickyTabBarDelegate(
               TabBar(
@@ -373,17 +426,51 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 tabs: const [Tab(text: 'TIMELINE'), Tab(text: 'BUDDIES'), Tab(text: 'JOURNAL')],
               ),
             ),
+            ),
           ),
         ],
         body: TabBarView(
           controller: _tabController,
           children: [
             _buildTimelineTab(),
-            _buildBuddiesTab(),
+            // Search, requests and a message button beside every name.
+            const BuddiesScreen(embedded: true),
             _buildJournalTab(),
           ],
         ),
-          )),
+          ))),
+        ],
+      ),
+    );
+  }
+
+  /// A tab's list, scrolling as one with the page.
+  ///
+  /// It uses the page's own scroll rather than a controller of its own.
+  /// With its own controller a drag on the list never reached the header: the
+  /// list scrolled inside the strip under it, and once the header had folded
+  /// away there was no pulling it back down.
+  Widget _tabList({
+    required String storageKey,
+    required int itemCount,
+    required NullableIndexedWidgetBuilder itemBuilder,
+  }) {
+    // A Builder, because the overlap handle is found from below the page's
+    // scroll view and this State's own context is above it.
+    return Builder(
+      builder: (context) => CustomScrollView(
+        key: PageStorageKey(storageKey),
+        slivers: [
+          SliverOverlapInjector(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+            sliver: SliverList.builder(
+              itemCount: itemCount,
+              itemBuilder: itemBuilder,
+            ),
+          ),
         ],
       ),
     );
@@ -410,12 +497,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       );
     }
 
-    return ListView.builder(
-      key: const PageStorageKey('timeline'),
-      controller: _timelineScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
+    return _tabList(
+      storageKey: 'timeline',
       itemCount: _myPosts.length,
       itemBuilder: (context, i) => _buildTimelinePost(_myPosts[i]),
     );
@@ -424,7 +507,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Widget _buildTimelinePost(dynamic post) {
     final firstName = (_user?['firstName'] ?? '').toString().trim();
     final picPath   = (_user?['profilePicture'] ?? '').toString().trim();
-    final avatarUrl = Avatar.resolveUrl(picPath) ?? '';
     final content   = (post['content'] ?? '').toString();
     final imageUrl  = post['imageUrl'] != null ? ApiService.getFullImageUrl(post['imageUrl']) : null;
     final likes     = (post['likes'] as List?)?.length ?? 0;
@@ -451,13 +533,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
             child: Row(
               children: [
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFD4A76B), width: 2),
-                  ),
-                  child: _buildAvatarImage(avatarUrl, firstName, 36),
-                ),
+                // The shared round avatar. This used to be the square-cornered
+                // header tile inside a circular tan ring left over from the old
+                // orange brand — a square poking out of a circle.
+                Avatar(imageUrl: picPath, name: firstName, size: 40),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -514,134 +593,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildBuddiesTab() {
-    if (_myBuddies.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(padding: EdgeInsets.all(20), decoration: BoxDecoration(color: context.c.brand.withOpacity(0.10), shape: BoxShape.circle), child: Icon(Icons.people_outline_rounded, size: 48, color: context.c.brand)),
-              const SizedBox(height: 16),
-              Text('Your Travel Circle', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink)),
-              const SizedBox(height: 8),
-              Text('Connect with fellow adventurers to build your circle', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return GridView.builder(
-      key: const PageStorageKey('buddies'),
-      controller: _buddiesScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 0.78,
-      ),
-      itemCount: _myBuddies.length,
-      itemBuilder: (context, i) => _buildBuddyCard(_myBuddies[i]),
-    );
-  }
-
-  Widget _buildBuddyCard(dynamic buddy) {
-    final first  = (buddy['firstName'] ?? '').toString().trim();
-    final last   = (buddy['lastName']  ?? '').toString().trim();
-    final name   = '$first $last'.trim().isNotEmpty ? '$first $last'.trim() : (buddy['name'] ?? 'Buddy').toString().trim();
-    final location = (buddy['location'] ?? '').toString().trim();
-    final picField = buddy['profilePicture'] ?? buddy['profile_picture'] ?? buddy['avatar'];
-    final userId = (buddy['id'] ?? buddy['_id'] ?? '').toString();
-
-    final rawInterests = buddy['interests'];
-    final interests = rawInterests is List
-        ? rawInterests.map((e) => e.toString().toUpperCase()).toList()
-        : <String>[];
-
-    return GestureDetector(
-      onTap: userId.isNotEmpty
-          ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: userId, knownName: name)))
-          : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.c.surfaceRaised,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(height: 20),
-            Stack(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: context.c.brandWash,
-                    boxShadow: [BoxShadow(color: context.c.brand.withOpacity(0.15), blurRadius: 12, offset: const Offset(0, 4))],
-                  ),
-                  padding: const EdgeInsets.all(4),
-                  child: Avatar(
-                    size: 68,
-                    imageUrl: picField?.toString(),
-                    name: name,
-                  ),
-                ),
-                Positioned(
-                  bottom: 2, right: 2,
-                  child: Container(
-                    width: 20, height: 20,
-                    decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle, border: Border.all(color: context.c.surfaceRaised, width: 2)),
-                    child: Icon(Icons.check_rounded, color: context.c.onBrand, size: 11),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(name, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            if (location.isNotEmpty)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.location_on_rounded, size: 11, color: context.c.ink3),
-                  const SizedBox(width: 2),
-                  Flexible(child: Text(location, style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-                ],
-              ),
-            const SizedBox(height: 8),
-            if (interests.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Wrap(
-                  spacing: 4, runSpacing: 4, alignment: WrapAlignment.center,
-                  children: interests.take(2).map((tag) => Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(8)),
-                    child: Text(tag, style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
-                  )).toList(),
-                ),
-              ),
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: userId, knownName: name))),
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(30)),
-                child: Center(child: Text('View Profile', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: context.c.onBrand))),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildJournalTab() {
     if (_myRides.isEmpty) {
       return Center(
@@ -661,12 +612,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       );
     }
 
-    return ListView.builder(
-      key: const PageStorageKey('journal'),
-      controller: _journalScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
+    return _tabList(
+      storageKey: 'journal',
       itemCount: _myRides.length,
       itemBuilder: (context, i) => _buildJournalRideCard(_myRides[i]),
     );
@@ -946,15 +893,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                 leading: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.red.withOpacity(0.08), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.logout_rounded, color: Colors.red, size: 20)),
                 title: Text('Sign Out', style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.red)),
-                onTap: () async {
+                onTap: () {
                   Navigator.pop(context);
-                  await _authService.logout();
-                  if (mounted) {
-                    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                      fadeThroughRoute(const OnboardingScreen()),
-                      (route) => false,
-                    );
-                  }
+                  _signOut();
                 },
               ),
               const SizedBox(height: 8),

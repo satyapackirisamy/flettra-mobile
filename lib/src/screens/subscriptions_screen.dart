@@ -27,7 +27,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
   }
 
   Future<void> _loadData() async {
-    _user = await _authService.getUser();
+    try {
+      _user = await _authService.getUser();
+    } catch (_) {}
     await _fetchPlans();
   }
 

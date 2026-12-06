@@ -11,28 +11,8 @@ class NotificationService {
   NotificationService._internal();
 
   final ApiService _api = ApiService();
-  String? _fcmToken;
   Timer? _nearbyRideTimer;
   final Set<String> _notifiedRideIds = {};
-
-  Future<void> initialize() async {
-    try {
-      // TODO: Initialize Firebase when firebase_messaging is added
-      // await Firebase.initializeApp();
-      // final messaging = FirebaseMessaging.instance;
-      // final settings = await messaging.requestPermission(alert: true, badge: true, sound: true);
-      // if (settings.authorizationStatus == AuthorizationStatus.authorized) {
-      //   _fcmToken = await messaging.getToken();
-      //   if (_fcmToken != null) await registerToken(_fcmToken!);
-      //   messaging.onTokenRefresh.listen((t) { _fcmToken = t; registerToken(t); });
-      //   FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
-      //   FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageTap);
-      // }
-      debugPrint('[FCM] Firebase not yet configured. Using in-app notifications.');
-    } catch (e) {
-      debugPrint('[FCM] Failed to initialize: $e');
-    }
-  }
 
   Future<void> registerToken(String token) async {
     try {
@@ -46,8 +26,6 @@ class NotificationService {
       debugPrint('[FCM] Failed to register token: $e');
     }
   }
-
-  String? get currentToken => _fcmToken;
 
   /// Start polling for nearby rides and create in-app notifications
   void startNearbyRideCheck(String? userCity) {
@@ -85,7 +63,12 @@ class NotificationService {
 
   /// Show an in-app notification banner
   static void showInAppNotification(BuildContext context, String title, String body, {VoidCallback? onTap}) {
-    final overlay = Overlay.of(context);
+    showBanner(Overlay.of(context), title, body, onTap: onTap);
+  }
+
+  /// The same banner for callers that hold the app's overlay but no
+  /// BuildContext underneath it, such as a push arriving while the app is open.
+  static void showBanner(OverlayState overlay, String title, String body, {VoidCallback? onTap}) {
     late OverlayEntry entry;
     entry = OverlayEntry(
       builder: (context) => Positioned(

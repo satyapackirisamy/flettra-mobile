@@ -64,8 +64,10 @@ class _ChatScreenState extends State<ChatScreen> {
   // ─── Setup ────────────────────────────────────────────────────────────────────
 
   Future<void> _setupChat() async {
-    final user = await _authService.getUser();
-    _userId = user['id']?.toString();
+    try {
+      final user = await _authService.getUser();
+      _userId = user['id']?.toString();
+    } catch (_) {}
     await _fetchHistory();
     await _connectSocket();
   }
@@ -146,6 +148,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onMessage(dynamic data) {
     if (!mounted || data is! Map) return;
+
+    // A buddy's message that lands while this chat is open has been seen.
+    // Saying so now keeps it from counting as unread in the chat list.
+    if (widget.rideId == null && widget.groupId == null) {
+      final id = data['id']?.toString();
+      if (id != null && _senderIdOf(data) != _userId) {
+        _socket?.emit('markAsRead', {'messageId': id});
+      }
+    }
+
     setState(() {
       final id = data['id']?.toString();
 

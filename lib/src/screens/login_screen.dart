@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/api_errors.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:flutter/services.dart';
@@ -154,10 +155,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           if (e is DioException) {
             if (e.response?.statusCode == 401) {
               msg = 'Invalid email or password.';
-            } else if (e.type == DioExceptionType.connectionTimeout ||
-                e.type == DioExceptionType.receiveTimeout ||
-                e.type == DioExceptionType.connectionError) {
-              msg = 'Cannot reach server: ${e.requestOptions.baseUrl}';
+            } else if (isServerUnreachable(e)) {
+              msg = serverUnreachableMessage;
             } else {
               msg = 'Error ${e.response?.statusCode}: ${e.response?.data ?? e.message}';
             }

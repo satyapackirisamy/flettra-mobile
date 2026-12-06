@@ -1,25 +1,44 @@
 import 'package:flutter/material.dart';
 import '../theme/app_typography.dart';
-import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:dio/dio.dart';
 import '../services/api_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../services/auth_service.dart';
+import 'buddy_requests_screen.dart';
 import 'chat_screen.dart';
+import 'chats_screen.dart' show UnreadBadge;
 import 'rider_profile_screen.dart';
+import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
 
+/// Your buddies as a list: search, pending requests, and a message button
+/// beside every name.
+///
+/// This is the Buddies tab of the You page, and also the page the new-chat
+/// button opens. It used to be the Chats tab; that is now the list of
+/// conversations (see ChatsScreen), and this is where people are found.
 class BuddiesScreen extends StatefulWidget {
-  const BuddiesScreen({super.key});
+  const BuddiesScreen({super.key, this.embedded = false});
+
+  /// True when shown as a tab of the You page, which scrolls it under its own
+  /// header. Opened on its own it has an app bar and a back arrow.
+  final bool embedded;
 
   @override
   State<BuddiesScreen> createState() => _BuddiesScreenState();
 }
 
-class _BuddiesScreenState extends State<BuddiesScreen> {
+class _BuddiesScreenState extends State<BuddiesScreen>
+    with AutomaticKeepAliveClientMixin {
+  // Not kept alive inside the You page. That page moves every tab list it is
+  // still holding together, so a list kept off-screen would be dragged along
+  // while another tab scrolls and come back at the wrong place.
+  @override
+  bool get wantKeepAlive => false;
+
   final ApiService _apiService = ApiService();
   final AuthService _authService = AuthService();
   final TextEditingController _searchController = TextEditingController();
@@ -31,6 +50,7 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
 
   bool _isLoading   = true;
   bool _isSearching = false;
+  String _query     = '';
   String? _userId;
 
 
@@ -42,8 +62,10 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
   }
 
   Future<void> _fetchUser() async {
-    final user = await _authService.getUser();
-    if (mounted) setState(() => _userId = user?['id']);
+    try {
+      final user = await _authService.getUser();
+      if (mounted) setState(() => _userId = user['id']);
+    } catch (_) {}
   }
 
   Future<void> _loadData({bool showSkeleton = true}) async {
@@ -95,15 +117,22 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
     return [];
   }
 
+  /// Searches as you type. Buddies are matched by name on the phone, since
+  /// they are already loaded; other riders come from the server, which looks
+  /// them up by place.
   Future<void> _handleSearch(String query) async {
-    if (query.isEmpty) {
-      setState(() { _isSearching = false; _searchResults = []; });
+    final q = query.trim();
+    if (q.isEmpty) {
+      setState(() { _isSearching = false; _query = ''; _searchResults = []; });
       return;
     }
-    setState(() => _isSearching = true);
+    setState(() { _isSearching = true; _query = q; });
     try {
-      final res = await _apiService.searchUsers(query);
-      if (mounted) setState(() => _searchResults = (res.data is List) ? res.data : []);
+      final res = await _apiService.searchUsers(q);
+      // Ignore an answer to something the field no longer says.
+      if (mounted && _query == q) {
+        setState(() => _searchResults = (res.data is List) ? res.data : []);
+      }
     } catch (_) {}
   }
 
@@ -118,16 +147,6 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
         ));
         _handleSearch(_searchController.text);
       }
-    } catch (_) {}
-  }
-
-  Future<void> _respondToRequest(String requestId, bool accept) async {
-    try {
-      if (accept) await _apiService.acceptBuddyRequest(requestId);
-      else        await _apiService.rejectBuddyRequest(requestId);
-      // Reload without the skeleton: the list is on screen and only one row is
-      // changing, so tearing the whole thing down reads as a glitch.
-      _loadData(showSkeleton: false);
     } catch (_) {}
   }
 
@@ -154,6 +173,10 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    if (widget.embedded) {
+      return ColoredBox(color: context.c.surface, child: _buildList());
+    }
     return Scaffold(
       backgroundColor: context.c.surface,
       appBar: AppBar(
@@ -161,255 +184,236 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
         elevation: 0,
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new_rounded, color: context.c.ink, size: 18),
+          tooltip: 'Back',
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text('Buddy Network', style: AppTypography.dmSans(color: context.c.ink, fontWeight: FontWeight.w700, fontSize: 18)),
+        title: Text('Buddies', style: AppTypography.dmSans(color: context.c.ink, fontWeight: FontWeight.w700, fontSize: 18)),
         centerTitle: true,
-        actions: [
-          Container(
-            margin: const EdgeInsets.only(right: 16),
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(10)),
-            child: Icon(Icons.tune_rounded, color: context.c.ink, size: 20),
-          ),
-        ],
       ),
-      body: Column(
-        children: [
-          // ── Search bar ─────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: context.c.surfaceRaised,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: TextField(
-                controller: _searchController,
-                onChanged: _handleSearch,
-                style: AppTypography.dmSans(fontWeight: FontWeight.w600, color: context.c.ink),
-                decoration: InputDecoration(
-                  hintText: 'Search travel buddies...',
-                  hintStyle: AppTypography.dmSans(color: context.c.ink3, fontSize: 14),
-                  prefixIcon: Icon(Icons.search_rounded, color: context.c.ink3, size: 22),
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                ),
-              ),
-            ),
-          ),
-
-          Expanded(
-            child: _isLoading
-                ? const ListSkeleton(count: 7)
-                : _isSearching
-                    ? _buildSearchResults()
-                    : RefreshIndicator(
-                        onRefresh: () => _loadData(showSkeleton: false),
-                        color: context.c.brand,
-                        backgroundColor: context.c.surfaceRaised,
-                        child: SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
-                          ),
-                          padding: const EdgeInsets.only(bottom: 120),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (_requests.isNotEmpty) _buildRequestsSection(),
-                              if (_buddies.isNotEmpty)  _buildMyBuddiesSection(),
-                              _buildSuggestedSection(),
-                            ],
-                          ),
-                        ),
-                      ),
-          ),
-        ],
+      body: RefreshIndicator(
+        onRefresh: () => _loadData(showSkeleton: false),
+        color: context.c.brand,
+        backgroundColor: context.c.surfaceRaised,
+        child: _buildList(),
       ),
     );
   }
 
-  // ─── Pending Requests Section ─────────────────────────────────────────────────
-
-  Widget _buildRequestsSection() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('RECENT REQUESTS', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 1.2)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(20)),
-                child: Text('${_requests.length} PENDING', style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(20), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 16, offset: const Offset(0, 4))]),
-            child: Column(
-              children: _requests.asMap().entries.map((entry) {
-                final i = entry.key;
-                final req = entry.value;
-                final sender = req['sender'] ?? {};
-                final name = _getName(sender);
-                return Column(
-                  children: [
-                    if (i > 0) const Divider(height: 1, indent: 72),
-                    _buildRequestRow(req, sender, name),
-                  ],
-                );
-              }).toList(),
+  /// Everything in one scrolling list, search field included.
+  ///
+  /// One list rather than a fixed field above a scrolling area: inside the You
+  /// page this list drives that page's scroll, so dragging it first folds the
+  /// profile header away and then scrolls the buddies. The list gets the whole
+  /// screen instead of the strip left under the header.
+  Widget _buildList() {
+    final rows = <Widget>[
+      _buildSearchField(),
+      if (_isLoading)
+        const ListSkeleton(count: 6)
+      else if (_isSearching)
+        ..._buildSearchResults()
+      else ...[
+        if (_requests.isNotEmpty) _buildRequestsRow(),
+        if (_buddies.isNotEmpty) ...[
+          _sectionTitle('Your buddies', _buddies.length),
+          for (var i = 0; i < _buddies.length; i++)
+            FadeSlideIn(
+              index: i.clamp(0, 8),
+              child: _buildBuddyRow(_buddies[i], isConnected: true),
             ),
-          ),
         ],
+        ..._buildSuggested(),
+      ],
+    ];
+
+    return CustomScrollView(
+      key: const PageStorageKey('buddies'),
+      physics: widget.embedded
+          ? null
+          : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        // The You page pins its tab bar over the top of this list; this keeps
+        // the first row clear of it.
+        if (widget.embedded)
+          SliverOverlapInjector(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 120),
+          sliver: SliverList(delegate: SliverChildListDelegate(rows)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchField() {
+    final c = context.c;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xs),
+      child: TextField(
+        controller: _searchController,
+        onChanged: _handleSearch,
+        textInputAction: TextInputAction.search,
+        style: AppTypography.body.copyWith(color: c.ink),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Search buddies or find riders',
+          hintStyle: AppTypography.body.copyWith(color: c.ink3),
+          prefixIcon: Icon(Icons.search_rounded, color: c.ink3, size: 18),
+          prefixIconConstraints:
+              const BoxConstraints(minWidth: 38, minHeight: 38),
+          filled: true,
+          fillColor: c.surfaceSunken,
+          border: OutlineInputBorder(
+              borderRadius: AppRadius.chipR, borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: AppRadius.chipR, borderSide: BorderSide.none),
+          contentPadding:
+              const EdgeInsets.symmetric(vertical: AppSpacing.xs + 2),
+        ),
       ),
     );
   }
 
-  Widget _buildRequestRow(dynamic req, dynamic sender, String name) {
+  Widget _sectionTitle(String title, int? count) {
+    final c = context.c;
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xxs),
       child: Row(
         children: [
-          Avatar(
-            imageUrl: sender['profilePicture']?.toString(),
-            name: name,
-            size: 48,
-            showRing: true,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w800, color: context.c.ink)),
-                Text('Wants to connect with you', style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Accept button — dark pill
-          GestureDetector(
-            onTap: () => _respondToRequest(req['id'], true),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              decoration: BoxDecoration(color: context.c.ink, borderRadius: BorderRadius.circular(24)),
-              child: Text('Accept', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: context.c.onBrand)),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Reject — grey circle X
-          GestureDetector(
-            onTap: () => _respondToRequest(req['id'], false),
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: Colors.grey[100], shape: BoxShape.circle),
-              child: Icon(Icons.close_rounded, size: 16, color: context.c.ink3),
-            ),
-          ),
+          Text(title, style: AppTypography.title.copyWith(color: c.ink)),
+          if (count != null) ...[
+            const SizedBox(width: AppSpacing.xs - 2),
+            Text('$count', style: AppTypography.title.copyWith(color: c.ink3)),
+          ],
         ],
       ),
     );
   }
 
-  // ─── Your Buddies (existing connections) ─────────────────────────────────────
+  // ─── Pending requests ────────────────────────────────────────────────────────
 
-  Widget _buildMyBuddiesSection() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Your buddies', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 1.2)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: context.c.ink, borderRadius: BorderRadius.circular(20)),
-                child: Text('${_buddies.length} CONNECTED', style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          AnimationLimiter(
-            child: ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _buddies.length,
-              itemBuilder: (context, i) => AnimationConfiguration.staggeredList(
-                position: i, duration: const Duration(milliseconds: 400),
-                child: FadeInAnimation(child: _buildBuddyCard(_buddies[i], isConnected: true)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  Future<void> _openAllRequests() async {
+    await Navigator.push(
+        context, fadeThroughRoute(BuddyRequestsScreen(requests: _requests)));
+    // Whatever was accepted or declined there changes this list too.
+    if (mounted) _loadData(showSkeleton: false);
   }
 
-  // ─── Suggested Buddies Grid ───────────────────────────────────────────────────
-
-  Widget _buildSuggestedSection() {
-    final list = _suggested.isEmpty && _buddies.isEmpty ? <dynamic>[] : _suggested;
-
-    if (list.isEmpty && _buddies.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(40),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(Icons.people_outline_rounded, size: 64, color: context.c.ink3),
-              const SizedBox(height: 16),
-              Text('No users found', style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.ink3, fontSize: 16)),
-              const SizedBox(height: 8),
-              Text('Search for travel companions above', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (list.isEmpty) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Suggested', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 1.2)),
-          const SizedBox(height: 12),
-          AnimationLimiter(
-            child: ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: list.length,
-              itemBuilder: (context, i) => AnimationConfiguration.staggeredList(
-                position: i, duration: const Duration(milliseconds: 400),
-                child: FadeInAnimation(child: _buildBuddyCard(list[i])),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// A list row, not a grid tile.
+  /// One row that leads to the requests, however many there are.
   ///
-  /// This screen backs the Chats tab, and messaging is a list everywhere on
-  /// both platforms — two-up tiles with a 68 pt avatar and a full-width filled
-  /// button fit four people on a phone and gave every one of them the same
-  /// visual weight as a primary action.
-  Widget _buildBuddyCard(dynamic buddy, {bool isConnected = false}) {
+  /// They used to be listed here in full, which pushed the buddies themselves
+  /// down the page. The row says who is waiting and how many; answering them
+  /// happens on its own page.
+  Widget _buildRequestsRow() {
+    final c = context.c;
+    final count = _requests.length;
+    final first = userName(_requests.first['sender'], fallback: 'Someone');
+    final summary = count == 1
+        ? '$first wants to connect'
+        : '$first and ${count - 1} more want to connect';
+
+    return InkWell(
+      onTap: _openAllRequests,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.ruleSoft)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration:
+                  BoxDecoration(color: c.surfaceSunken, shape: BoxShape.circle),
+              child: Icon(Icons.person_add_alt_1_rounded,
+                  size: 20, color: c.ink2),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Buddy requests',
+                      style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                  Text(summary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.footnote.copyWith(color: c.ink3)),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            UnreadBadge(count: count),
+            // Sized like the message button on the rows below, so the badges
+            // and icons down the right edge line up.
+            SizedBox(
+              width: AppTouch.iosMin,
+              height: AppTouch.iosMin,
+              child: Icon(Icons.chevron_right_rounded, size: 20, color: c.ink3),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─── Suggested riders ────────────────────────────────────────────────────────
+
+  List<Widget> _buildSuggested() {
+    if (_suggested.isEmpty && _buddies.isEmpty && _requests.isEmpty) {
+      return [
+        _buildNote(
+          Icons.people_outline_rounded,
+          'Build your travel circle',
+          'Search for riders above and connect with them.',
+        ),
+      ];
+    }
+    if (_suggested.isEmpty) return const [];
+
+    return [
+      _sectionTitle('Suggested', null),
+      for (var i = 0; i < _suggested.length; i++)
+        FadeSlideIn(
+          index: i.clamp(0, 8),
+          child: _buildBuddyRow(_suggested[i]),
+        ),
+    ];
+  }
+
+  Widget _buildNote(IconData icon, String title, String body) {
+    final c = context.c;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.xl, AppSpacing.xxl, AppSpacing.xl, AppSpacing.xl),
+      child: Column(
+        children: [
+          Icon(icon, size: 48, color: c.ink3),
+          const SizedBox(height: AppSpacing.sm),
+          Text(title,
+              textAlign: TextAlign.center,
+              style: AppTypography.title.copyWith(color: c.ink)),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(body,
+              textAlign: TextAlign.center,
+              style: AppTypography.body.copyWith(color: c.ink2)),
+        ],
+      ),
+    );
+  }
+
+  /// One person: avatar, name, where they are, and the one thing you can do —
+  /// message a buddy, or ask to connect with anyone else.
+  Widget _buildBuddyRow(dynamic buddy, {bool isConnected = false}) {
     final c         = context.c;
     final name      = _getName(buddy);
-    final location  = (buddy['location'] ?? 'Explorer').toString();
+    final location  = (buddy['location'] ?? '').toString().trim();
     final userId    = buddy['id']?.toString() ?? '';
 
     return InkWell(
@@ -437,10 +441,11 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.bodyStrong.copyWith(color: c.ink)),
-                  Text(location,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.footnote.copyWith(color: c.ink3)),
+                  if (location.isNotEmpty)
+                    Text(location,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.footnote.copyWith(color: c.ink3)),
                 ],
               ),
             ),
@@ -474,96 +479,41 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
     );
   }
 
-  Widget _buildSearchResults() {
-    if (_searchResults.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search_off_rounded, size: 52, color: context.c.ink3),
-              const SizedBox(height: 12),
-              Text('No users found', style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.ink3)),
-            ],
-          ),
+  // ─── Search results ──────────────────────────────────────────────────────────
+
+  /// Buddies whose name matches come first, then riders the server found.
+  List<Widget> _buildSearchResults() {
+    final q = _query.toLowerCase();
+    final buddyIds = _buddies.map((b) => b['id']?.toString()).toSet();
+    final myBuddies = _buddies
+        .where((b) => _getName(b).toLowerCase().contains(q))
+        .toList();
+    final riders = _searchResults
+        .where((u) =>
+            u['id']?.toString() != _userId &&
+            !buddyIds.contains(u['id']?.toString()))
+        .toList();
+
+    if (myBuddies.isEmpty && riders.isEmpty) {
+      return [
+        _buildNote(
+          Icons.search_off_rounded,
+          'No one found',
+          'Try a name from your buddies, or a city to find riders there.',
         ),
-      );
+      ];
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-      physics: const BouncingScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 0.78,
-      ),
-      itemCount: _searchResults.length,
-      itemBuilder: (context, i) {
-        final user = _searchResults[i];
-        final name = _getName(user);
-        final isBuddy = _buddies.any((b) => b['id'] == user['id']);
-        final isSelf  = user['id'] == _userId;
-        final location = user['location'] ?? 'Explorer';
-        final interests = _getInterests(user);
-
-        return Container(
-          decoration: BoxDecoration(
-            color: context.c.surfaceRaised,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const SizedBox(height: 20),
-              Avatar(imageUrl: user['profilePicture']?.toString(), name: name, size: 68),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text(name, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.location_on_rounded, size: 11, color: context.c.ink3),
-                  const SizedBox(width: 2),
-                  Flexible(child: Text(location, style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (interests.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Wrap(
-                    spacing: 4, runSpacing: 4, alignment: WrapAlignment.center,
-                    children: interests.take(2).map((tag) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(8)),
-                      child: Text(tag, style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
-                    )).toList(),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              if (!isSelf)
-                GestureDetector(
-                  onTap: isBuddy ? null : () => _sendRequest(user['id']),
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 14),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(color: isBuddy ? context.c.ok : context.c.brand, borderRadius: BorderRadius.circular(30)),
-                    child: Center(
-                      child: Text(isBuddy ? 'Connected ✓' : 'Connect', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: context.c.onBrand)),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 14),
-            ],
-          ),
-        );
-      },
-    );
+    return [
+      if (myBuddies.isNotEmpty) ...[
+        _sectionTitle('Your buddies', myBuddies.length),
+        for (final b in myBuddies) _buildBuddyRow(b, isConnected: true),
+      ],
+      if (riders.isNotEmpty) ...[
+        _sectionTitle('Riders', riders.length),
+        for (final u in riders) _buildBuddyRow(u),
+      ],
+    ];
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -576,14 +526,5 @@ class _BuddiesScreenState extends State<BuddiesScreen> {
     String last  = user['lastName'] ?? '';
     String full  = '$first $last'.trim();
     return full.isNotEmpty ? full : 'User';
-  }
-
-  List<String> _getInterests(dynamic user) {
-    // Derive from role or subscription plan or location
-    final role = (user['role'] ?? '').toString().toLowerCase();
-    final plan = (user['subscriptionPlan'] ?? '').toString().toLowerCase();
-    if (role == 'driver') return ['ROAD TRIP', 'DRIVING'];
-    if (plan == 'premium') return ['ADVENTURE', 'TRAVEL'];
-    return ['TRAVEL', 'EXPLORE'];
   }
 }

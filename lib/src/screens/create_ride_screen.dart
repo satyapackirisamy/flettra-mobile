@@ -1,3 +1,5 @@
+import '../utils/ride_price.dart';
+import '../widgets/price_type_menu.dart';
 import 'package:dio/dio.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
@@ -58,6 +60,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(hours: 1));
   DateTime _arrivalDate = DateTime.now().add(const Duration(days: 1, hours: 1));
   TransportMode _transportMode = TransportMode.bike;
+  RidePriceType _priceType = RidePriceType.budget;
   GenderPreference _genderPreference = GenderPreference.any;
   bool _isPrivateCircle = false; // Visibility: false = ANYONE, true = CIRCLE
   bool _generateItinerary = false;
@@ -200,6 +203,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         'arrivalTime': DateFormat('HH:mm').format(_arrivalDate),
         'seatsAvailable': seats,
         'pricePerSeat': price,
+        'priceType': _priceType.apiValue,
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty) 'rules': _rulesController.text.trim(),
         'transportMode': _transportMode.value,
@@ -495,21 +499,34 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                 Row(
                   children: [
                     Expanded(
+                      flex: 2,
                       child: TextFormField(
                         controller: _seatsController,
                         keyboardType: TextInputType.number,
                         style: AppTypography.dmSans(fontWeight: FontWeight.w600, fontSize: 14, color: context.c.ink),
-                        decoration: _fieldDecor('Seats available', Icons.event_seat_rounded),
+                        decoration: _fieldDecor('Seats', Icons.event_seat_rounded),
                         validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
+                      flex: 3,
                       child: TextFormField(
                         controller: _priceController,
                         keyboardType: TextInputType.number,
                         style: AppTypography.dmSans(fontWeight: FontWeight.w600, fontSize: 14, color: context.c.ink),
-                        decoration: _fieldDecor('Price per seat (₹, 0 = free)', Icons.currency_rupee_rounded),
+                        // The amount and what it means are one answer, so the
+                        // Budget / Cost choice sits inside the field.
+                        decoration: _fieldDecor('Per person', Icons.currency_rupee_rounded).copyWith(
+                          suffixIcon: Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: PriceTypeMenu(
+                              value: _priceType,
+                              onChanged: (type) => setState(() => _priceType = type),
+                            ),
+                          ),
+                          suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                        ),
                         validator: (v) {
                           if (v == null || v.trim().isEmpty) return null;
                           final n = double.tryParse(v.trim());
@@ -519,6 +536,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_priceType.label} per person. ${_priceType.organiserHint} Leave 0 if not decided.',
+                  style: AppTypography.footnote.copyWith(color: context.c.ink3),
                 ),
                 const SizedBox(height: 12),
                 // Transport mode
