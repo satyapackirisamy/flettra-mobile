@@ -92,45 +92,60 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Widget box(_FakePlanner api, {ValueChanged<RidePlan>? onPlan}) => Scaffold(
+  Widget pill(_FakePlanner api, {ValueChanged<RidePlan>? onPlan}) => Scaffold(
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          child: PlanRideBox(api: api, onPlan: onPlan ?? (_) {}),
+          child: PlanRidePill(api: api, onPlan: onPlan ?? (_) {}),
         ),
       );
 
-  group('PlanRideBox', () {
+  const pillText = 'Plan it for me in one sentence';
+
+  Future<void> openSheet(WidgetTester tester) async {
+    await tester.tap(find.text(pillText));
+    await tester.pumpAndSettle();
+  }
+
+  group('PlanRidePill', () {
     testWidgets('is not drawn when the server has planning off',
         (tester) async {
-      await show(tester, box(_FakePlanner(available: false)));
-      expect(find.text('Plan it for me'), findsNothing);
-      expect(find.byType(TextField), findsNothing);
+      await show(tester, pill(_FakePlanner(available: false)));
+      expect(find.text(pillText), findsNothing);
     });
 
     testWidgets('is not drawn when the server cannot be asked', (tester) async {
-      await show(tester, box(_FakePlanner(statusFails: true)));
-      expect(find.text('Plan it for me'), findsNothing);
+      await show(tester, pill(_FakePlanner(statusFails: true)));
+      expect(find.text(pillText), findsNothing);
     });
 
     for (final entry
         in {'light': AppTheme.light, 'dark': AppTheme.dark}.entries) {
-      testWidgets('shows the box and what is left today (${entry.key})',
-          (tester) async {
-        await show(tester, box(_FakePlanner()), theme: entry.value);
+      testWidgets(
+          'is one line, and opens a sheet that says what is left today '
+          '(${entry.key})', (tester) async {
+        await show(tester, pill(_FakePlanner()), theme: entry.value);
+        expect(tester.takeException(), isNull);
+        expect(find.text(pillText), findsOneWidget);
+        // The sentence field is in the sheet, not on the form.
+        expect(find.byType(TextField), findsNothing);
+        expect(tester.getSize(find.byType(PlanRidePill)).height,
+            lessThanOrEqualTo(60));
+
+        await openSheet(tester);
         expect(tester.takeException(), isNull);
         expect(find.text('Plan it for me'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
         expect(find.text('Make a plan'), findsOneWidget);
-        expect(
-          find.text('3 plans left today · or fill it in yourself below'),
-          findsOneWidget,
-        );
+        expect(find.text('3 plans left today'), findsOneWidget);
       });
     }
 
-    testWidgets('sends the sentence and hands back the plan', (tester) async {
+    testWidgets('sends the sentence, closes the sheet and hands back the plan',
+        (tester) async {
       final api = _FakePlanner();
       RidePlan? got;
-      await show(tester, box(api, onPlan: (plan) => got = plan));
+      await show(tester, pill(api, onPlan: (plan) => got = plan));
+      await openSheet(tester);
 
       await tester.enterText(
           find.byType(TextField), ' Chennai to Munnar on bikes, 3 days ');
@@ -139,16 +154,20 @@ void main() {
 
       expect(api.asked, ['Chennai to Munnar on bikes, 3 days']);
       expect(got?.destination, 'Munnar');
-      expect(
-        find.text('2 plans left today · or fill it in yourself below'),
-        findsOneWidget,
-      );
+      expect(find.text('Make a plan'), findsNothing);
+
+      // The next time the sheet opens it knows one plan is gone.
+      await openSheet(tester);
+      expect(find.text('2 plans left today'), findsOneWidget);
     });
 
-    testWidgets('says it is working and cannot be pressed twice',
+    testWidgets(
+        'says it is working, cannot be pressed twice and cannot be closed',
         (tester) async {
       final api = _FakePlanner()..hold = Completer<void>();
-      await show(tester, box(api));
+      RidePlan? got;
+      await show(tester, pill(api, onPlan: (plan) => got = plan));
+      await openSheet(tester);
 
       await tester.enterText(
           find.byType(TextField), 'Chennai to Munnar, 3 days');
@@ -156,19 +175,43 @@ void main() {
       await tester.pump();
 
       expect(find.text('Writing your plan…'), findsOneWidget);
+      expect(find.text('This can take up to a minute.'), findsOneWidget);
       await tester.tap(find.text('Writing your plan…'), warnIfMissed: false);
       await tester.pump();
       expect(api.asked, hasLength(1));
 
+      // Neither the close button nor a tap outside loses the plan.
+      await tester.tap(find.byTooltip('Close'), warnIfMissed: false);
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Writing your plan…'), findsOneWidget);
+
       api.hold!.complete();
       await tester.pumpAndSettle();
-      expect(find.text('Make a plan'), findsOneWidget);
+      expect(find.text('Writing your plan…'), findsNothing);
+      expect(got?.origin, 'Chennai');
+    });
+
+    testWidgets('closes by its own button and hands back nothing',
+        (tester) async {
+      final api = _FakePlanner();
+      RidePlan? got;
+      await show(tester, pill(api, onPlan: (plan) => got = plan));
+      await openSheet(tester);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Make a plan'), findsNothing);
+      expect(api.asked, isEmpty);
+      expect(got, isNull);
     });
 
     testWidgets('asks for more than a word before calling the server',
         (tester) async {
       final api = _FakePlanner();
-      await show(tester, box(api));
+      await show(tester, pill(api));
+      await openSheet(tester);
 
       await tester.enterText(find.byType(TextField), 'goa');
       await tester.tap(find.text('Make a plan'));
@@ -194,7 +237,8 @@ void main() {
     testWidgets('shows why a plan could not be made and keeps the sentence',
         (tester) async {
       final api = _FakePlanner(failure: 'The planner is busy. Try again in a minute.');
-      await show(tester, box(api));
+      await show(tester, pill(api));
+      await openSheet(tester);
 
       await tester.enterText(
           find.byType(TextField), 'Chennai to Munnar, 3 days');
@@ -210,7 +254,8 @@ void main() {
     testWidgets('with no plans left, says so and the button is off',
         (tester) async {
       final api = _FakePlanner(remaining: 0);
-      await show(tester, box(api));
+      await show(tester, pill(api));
+      await openSheet(tester);
 
       expect(find.text("You've used today's plans. More tomorrow."),
           findsOneWidget);
@@ -222,10 +267,12 @@ void main() {
     testWidgets('fits a small phone at the largest text size', (tester) async {
       await show(
         tester,
-        box(_FakePlanner()),
+        pill(_FakePlanner()),
         textScale: 2,
         size: const Size(320, 640),
       );
+      expect(tester.takeException(), isNull);
+      await openSheet(tester);
       expect(tester.takeException(), isNull);
     });
   });
