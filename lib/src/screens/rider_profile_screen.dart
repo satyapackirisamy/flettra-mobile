@@ -701,6 +701,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
               onTap: () => shareProfile(
                 context,
                 name: name,
+                userId: widget.userId,
                 origin: shareOriginOf(button),
                 own: false,
               ),

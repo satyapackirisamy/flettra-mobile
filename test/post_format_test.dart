@@ -113,13 +113,19 @@ void main() {
     expect(compactCount(2400000), '2.4m');
   });
 
-  test('shared text names the author and the place', () {
+  test('shared text names the author and the place, and links to the post',
+      () {
+    const id = '3f2b8c1e-7a44-4d0b-9c55-0a1b2c3d4e5f';
     expect(
-      postShareText(
-          {'content': 'Tea estates all the way up.', 'locationName': 'Valparai'},
-          'Anil Kumar'),
-      'Tea estates all the way up.\n\nAnil Kumar in Valparai on Flettra\nhttps://flettra.com',
+      postShareText({
+        'id': id,
+        'content': 'Tea estates all the way up.',
+        'locationName': 'Valparai',
+      }, 'Anil Kumar'),
+      'Tea estates all the way up.\n\nAnil Kumar in Valparai on Flettra\n'
+      'https://flettra.com/post/$id',
     );
+    // A post with no id still goes out with a link, to the site.
     expect(postShareText({'content': 'Hello'}, 'Anil'),
         'Hello\n\nAnil on Flettra\nhttps://flettra.com');
   });

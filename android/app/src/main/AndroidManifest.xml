@@ -77,6 +77,13 @@
                 <data android:scheme="https" android:host="flettra.com" android:pathPrefix="/r"/>
                 <data android:scheme="https" android:host="www.flettra.com" android:pathPrefix="/ride"/>
                 <data android:scheme="https" android:host="www.flettra.com" android:pathPrefix="/r"/>
+                <!-- A post, a rider's profile and a place. -->
+                <data android:scheme="https" android:host="flettra.com" android:pathPrefix="/post/"/>
+                <data android:scheme="https" android:host="flettra.com" android:pathPrefix="/rider/"/>
+                <data android:scheme="https" android:host="flettra.com" android:pathPrefix="/place/"/>
+                <data android:scheme="https" android:host="www.flettra.com" android:pathPrefix="/post/"/>
+                <data android:scheme="https" android:host="www.flettra.com" android:pathPrefix="/rider/"/>
+                <data android:scheme="https" android:host="www.flettra.com" android:pathPrefix="/place/"/>
             </intent-filter>
 
             <!-- Custom scheme: flettra://ride/<token>. Requires no domain

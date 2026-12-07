@@ -467,6 +467,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                 onTap: () => shareProfile(
                                   context,
                                   name: fullName,
+                                  userId: (_user?['id'] ?? '').toString(),
                                   origin: shareOriginOf(button),
                                 ),
                                 child: Container(

@@ -7,6 +7,7 @@ import '../services/api_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/deep_links.dart';
 import '../utils/destination_page.dart';
 import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
@@ -121,7 +122,7 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
     final tagline = _page?.tagline ?? '';
     final text = [
       '$_name on Flettra${tagline.isEmpty ? '' : ': $tagline'}',
-      'Find a ride there or host your own: https://flettra.com',
+      'Find a ride there or host your own: ${placeShareUrl(_name)}',
     ].join('\n');
     final origin = shareOriginOf(buttonContext);
     try {

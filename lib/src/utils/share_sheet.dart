@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'deep_links.dart';
 import 'post_format.dart';
 import 'snackbar_helper.dart';
 import 'user_display.dart';
@@ -32,18 +33,23 @@ Future<void> sharePost(BuildContext context, Object? post, Rect? origin) async {
   }
 }
 
-/// What goes out when a rider shares a profile: a line naming them, and where
-/// to find the app. [own] is true for the rider's own profile.
-String profileShareText(String name, {bool own = true}) {
+/// What goes out when a rider shares a profile: a line naming them, and the
+/// link that opens that profile. [own] is true for the rider's own profile.
+///
+/// With no [userId] the link is the site itself, so the text is never
+/// without one.
+String profileShareText(String name, {bool own = true, String? userId}) {
   final who = name.trim();
+  final id = (userId ?? '').trim();
+  final link = id.isEmpty ? webOrigin : riderShareUrl(id);
   if (own) {
     return who.isEmpty
-        ? 'Ride with me on Flettra\nhttps://flettra.com'
-        : 'Ride with me on Flettra. Look for $who.\nhttps://flettra.com';
+        ? 'Ride with me on Flettra\n$link'
+        : 'Ride with me on Flettra: $who\n$link';
   }
   return who.isEmpty
-      ? 'A rider worth following on Flettra\nhttps://flettra.com'
-      : '$who rides on Flettra\nhttps://flettra.com';
+      ? 'A rider worth following on Flettra\n$link'
+      : '$who rides on Flettra\n$link';
 }
 
 /// Opens the share sheet for a profile, anchored at [origin].
@@ -51,9 +57,10 @@ Future<void> shareProfile(
   BuildContext context, {
   required String name,
   required Rect? origin,
+  String? userId,
   bool own = true,
 }) async {
-  final text = profileShareText(name, own: own);
+  final text = profileShareText(name, own: own, userId: userId);
   try {
     await Share.share(text, sharePositionOrigin: origin);
   } catch (_) {

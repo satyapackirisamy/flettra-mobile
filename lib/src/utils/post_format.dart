@@ -7,6 +7,8 @@ library;
 
 import 'package:intl/intl.dart';
 
+import 'deep_links.dart';
+
 /// When a post or comment was written, or null if the value is unreadable.
 ///
 /// The server stores these in UTC. A value that arrives without a zone marker
@@ -112,10 +114,13 @@ String compactCount(int count) {
   return short((count / 100000).floor() / 10, 'm');
 }
 
-/// What goes out when a post is shared to another app.
+/// What goes out when a post is shared to another app: its words, who
+/// posted it, and the link that opens that post.
 String postShareText(Object? post, String authorName) {
   final content = post is Map ? (post['content'] ?? '').toString().trim() : '';
+  final id = post is Map ? (post['id'] ?? '').toString().trim() : '';
   final place = postLocation(post);
   final from = place == null ? authorName : '$authorName in $place';
-  return '$content\n\n$from on Flettra\nhttps://flettra.com';
+  final link = id.isEmpty ? webOrigin : postShareUrl(id);
+  return '$content\n\n$from on Flettra\n$link';
 }

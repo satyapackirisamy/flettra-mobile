@@ -75,4 +75,62 @@ void main() {
       expect(parseDeepLink(null), isNull);
     });
   });
+
+  group('links to a post, a rider and a place', () {
+    const id = '3f2b8c1e-7a44-4d0b-9c55-0a1b2c3d4e5f';
+
+    DeepLink parsed(String uri) {
+      final link = parseDeepLink(Uri.parse(uri));
+      expect(link, isNotNull, reason: '$uri should parse');
+      return link!;
+    }
+
+    test('each kind has its own address on the site', () {
+      expect(postShareUrl(id), 'https://flettra.com/post/$id');
+      expect(riderShareUrl(id), 'https://flettra.com/rider/$id');
+      expect(placeShareUrl(' Leh Ladakh '),
+          'https://flettra.com/place/Leh%20Ladakh');
+    });
+
+    test('each address comes back as what it names', () {
+      final post = parsed(postShareUrl(id));
+      expect(post.kind, DeepLinkKind.post);
+      expect(post.value, id);
+
+      final rider = parsed(riderShareUrl(id));
+      expect(rider.kind, DeepLinkKind.rider);
+      expect(rider.value, id);
+
+      for (final name in ['Kashmir', 'Leh Ladakh', "Cox's Bazar", 'Spiti/Kaza']) {
+        final place = parsed(placeShareUrl(name));
+        expect(place.kind, DeepLinkKind.place);
+        expect(place.value, name);
+      }
+    });
+
+    test('the custom scheme and the www host work too', () {
+      expect(parsed('flettra://post/$id').kind, DeepLinkKind.post);
+      expect(parsed('flettra://rider/$id').value, id);
+      expect(parsed('flettra://place/Munnar').value, 'Munnar');
+      expect(parsed('https://www.flettra.com/place/Munnar?utm=wa').value,
+          'Munnar');
+      expect(parsed('https://flettra.com/post/${id.toUpperCase()}').value, id);
+    });
+
+    test('a rider link is not mistaken for the short ride form', () {
+      expect(parsed('https://flettra.com/rider/$id').kind, DeepLinkKind.rider);
+      expect(parsed('https://flettra.com/r/tok').kind, DeepLinkKind.ride);
+    });
+
+    test('an id that is not an id, or a name that is no name, is ignored', () {
+      expect(parseDeepLink(Uri.parse('https://flettra.com/post/123')), isNull);
+      expect(parseDeepLink(Uri.parse('https://flettra.com/rider/me')), isNull);
+      expect(parseDeepLink(Uri.parse('https://flettra.com/post')), isNull);
+      expect(parseDeepLink(Uri.parse('https://flettra.com/place/x')), isNull);
+      expect(
+          parseDeepLink(Uri.parse('https://flettra.com/place/${'a' * 81}')),
+          isNull);
+      expect(parseDeepLink(Uri.parse('https://evil.example/post/$id')), isNull);
+    });
+  });
 }
