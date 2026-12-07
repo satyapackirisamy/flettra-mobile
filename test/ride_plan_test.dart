@@ -96,18 +96,42 @@ void main() {
     expect(plan.dayPlans.single.notes.single.text, 'Kalhatti ghat is steep');
   });
 
-  test('writes itself out for "About the trip"', () {
+  test('"About the trip" is the short description, never the days', () {
+    final plan = RidePlan.from(server(over: {
+      'about': ' Highway to Dindigul, then the ghat up into tea country. ',
+    }))!;
+    expect(plan.about, 'Highway to Dindigul, then the ghat up into tea country.');
+    expect(plan.about, isNot(contains('Day 1')));
+    expect(plan.about, isNot(contains('Villupuram')));
+  });
+
+  test('a plan sent with no description still gets a plain one', () {
+    final about = RidePlan.from(server())!.about;
+    expect(about, startsWith('2 days on motorbikes from Chennai to Munnar'));
+    expect(about, endsWith('The day-by-day plan is in the itinerary.'));
+    expect(about, isNot(contains('Day 1')));
+
+    final dayOut = RidePlan.from({
+      'origin': 'Chennai',
+      'destination': 'Puducherry',
+      'transportMode': 'car',
+      'distanceKm': 0,
+      'dayPlans': [
+        {'day': 1, 'title': 'Chennai to Puducherry', 'notes': []},
+      ],
+    })!;
+    expect(dayOut.about,
+        'A day by car from Chennai to Puducherry. The day-by-day plan is in the itinerary.');
+  });
+
+  test('the packing and safety notes become the rules, one a line', () {
+    expect(RidePlan.from(server())!.asRules,
+        'Carry rain liners and a puncture kit');
     expect(
-      RidePlan.from(server())!.asDescription,
-      'Day 1 · Chennai to Dindigul (420 km)\n'
-      '- 5:00 am · Leave before the Tambaram traffic\n'
-      '- Fuel and breakfast at Villupuram\n'
-      '\n'
-      'Day 2 · Munnar\n'
-      '- Top Station before sunset\n'
-      '\n'
-      'Carry rain liners and a puncture kit',
+      RidePlan.from(server(over: {'tips': ['Start early', 'Carry cash']}))!.asRules,
+      'Start early\nCarry cash',
     );
+    expect(RidePlan.from(server(over: {'tips': <String>[]}))!.asRules, '');
   });
 
   test('becomes the itinerary the ride page reads', () {

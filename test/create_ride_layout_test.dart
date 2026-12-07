@@ -69,6 +69,7 @@ class _FakePlanner extends PlannerApi {
 
 final RidePlan _plan = RidePlan.from({
   'title': 'Chennai to Munnar',
+  'about': 'Highway to Dindigul, then the ghat up into tea country.',
   'origin': 'Chennai',
   'destination': 'Munnar',
   'transportMode': 'car',
@@ -423,7 +424,17 @@ void main() {
       expect(sent['pricePerSeat'], 4200);
       expect(sent['duration'], 2);
       expect(sent['generateItinerary'], false);
+      // "About the trip" is the short description; the days are not in it.
+      expect(sent['description'],
+          'Highway to Dindigul, then the ghat up into tea country.');
+      expect(sent['rules'], 'Carry rain liners');
+      // The days go to the ride's itinerary, and only there.
       expect(server.calls, contains('PATCH /itinerary/ride/ride-1'));
+      final itinerary =
+          server.bodies['PATCH /itinerary/ride/ride-1'] as Map<String, dynamic>;
+      final days = itinerary['dailyPlan'] as List;
+      expect(days, hasLength(2));
+      expect(days.first['title'], 'Chennai to Dindigul');
     });
   });
 }

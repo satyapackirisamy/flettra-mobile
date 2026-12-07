@@ -52,6 +52,7 @@ class PlanDay {
 class RidePlan {
   const RidePlan({
     required this.title,
+    required this.about,
     required this.origin,
     required this.destination,
     required this.bike,
@@ -65,6 +66,10 @@ class RidePlan {
   });
 
   final String title;
+
+  /// A few sentences on the trip as a whole, for the ride's "About the trip".
+  /// Never the day-by-day plan: that is saved as the ride's itinerary.
+  final String about;
   final String origin;
   final String destination;
 
@@ -115,14 +120,21 @@ class RidePlan {
 
     final rawTips = raw['tips'];
     final title = _text(raw['title']);
+    final about = _text(raw['about']);
+    final bike = _text(raw['transportMode']) != 'car';
+    final distanceKm = _int(raw['distanceKm']).clamp(0, 1000000);
     return RidePlan(
       title: title.isEmpty ? '$origin to $destination' : title,
+      // An older server sends no description; the form still needs one.
+      about: about.isNotEmpty
+          ? about
+          : _plainAbout(origin, destination, bike, days.length, distanceKm),
       origin: origin,
       destination: destination,
-      bike: _text(raw['transportMode']) != 'car',
+      bike: bike,
       days: days.length,
       riders: _int(raw['riders'], 4).clamp(1, 20),
-      distanceKm: _int(raw['distanceKm']).clamp(0, 1000000),
+      distanceKm: distanceKm,
       perHeadInr: _int(raw['perHeadInr']).clamp(0, 10000000),
       startDate: DateTime.tryParse(_text(raw['startDate'])),
       dayPlans: days,
@@ -142,22 +154,8 @@ class RidePlan {
   /// Seats to offer: the group the rider named, less the host.
   int get seatsToOffer => (riders - 1).clamp(1, 19);
 
-  /// The plan as plain text for the ride's "About the trip".
-  String get asDescription {
-    final out = StringBuffer();
-    for (final day in dayPlans) {
-      final km = day.distanceLabel;
-      out.writeln(km.isEmpty ? day.heading : '${day.heading} ($km)');
-      for (final note in day.notes) {
-        out.writeln('- ${note.line}');
-      }
-      out.writeln();
-    }
-    for (final tip in tips) {
-      out.writeln(tip);
-    }
-    return out.toString().trim();
-  }
+  /// The safety and packing notes, one a line, for the ride's "Rules".
+  String get asRules => tips.join('\n');
 
   /// The plan in the shape the ride page's itinerary section reads.
   Map<String, dynamic> get asItinerary => {
@@ -179,6 +177,16 @@ class RidePlan {
             },
         ],
       };
+}
+
+/// What "About the trip" says when the plan came with no description.
+String _plainAbout(
+    String origin, String destination, bool bike, int days, int km) {
+  final length = days == 1 ? 'A day' : '$days days';
+  final by = bike ? 'on motorbikes' : 'by car';
+  final far = km > 0 ? ', about ${formatCount(km)} km in all' : '';
+  return '$length $by from $origin to $destination$far. '
+      'The day-by-day plan is in the itinerary.';
 }
 
 /// How many plans are left today, in words: "3 plans left today".

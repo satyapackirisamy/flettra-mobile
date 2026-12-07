@@ -215,7 +215,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         _priceController.text = '${plan.perHeadInr}';
         _priceType = RidePriceType.budget;
       }
-      _descriptionController.text = plan.asDescription;
+      // A short description only. The days go to the ride's itinerary when
+      // it is published, and the packing and safety notes to its rules.
+      _descriptionController.text = plan.about;
+      if (plan.tips.isNotEmpty) _rulesController.text = plan.asRules;
       _selectedDate = start;
       _arrivalDate = DateTime(lastDay.year, lastDay.month, lastDay.day, 20);
     });
@@ -287,7 +290,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
 
       // Saved as the ride's itinerary so joiners see the same day-by-day
       // plan. The ride is already created, so a failure here is not an error
-      // for the rider: the plan is also in "About the trip".
+      // for the rider: the host can still write the days on the ride page.
       if (_planStillFits) {
         final body = created.data;
         final ride = body is Map && body['data'] is Map ? body['data'] : body;
