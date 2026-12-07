@@ -23,6 +23,8 @@ import '../widgets/moderation_sheet.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/ride_rules.dart';
+import '../widgets/on_road_pill.dart';
+import '../utils/ride_status.dart';
 import '../widgets/skeleton.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
@@ -204,6 +206,28 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
         SnackBar(content: Text('Action failed: $e')),
       );
     }
+  }
+
+  /// Completing sits in a menu beside Edit, so a slip of the thumb must not
+  /// end the ride: ask first.
+  Future<bool> _confirmComplete() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Complete this ride?'),
+        content: const Text(
+            'The ride ends for everyone, and riders can rate each other.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not yet')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Complete ride')),
+        ],
+      ),
+    );
+    return yes == true;
   }
 
   Future<void> _updateRideStatus(String action) async {
@@ -407,11 +431,19 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                           if (value == 'edit') {
                             final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
                             if (result == true) _fetchRideDetails();
+                          } else if (value == 'complete') {
+                            if (await _confirmComplete() && mounted) {
+                              _updateRideStatus('complete');
+                            }
                           } else {
                             _updateRideStatus(value);
                           }
                         },
                         itemBuilder: (_) => [
+                          // Ending the ride lives here, not on a button under
+                          // the thumb all day: it is used once, at the end.
+                          if (_ride!['status'] == 'ongoing')
+                            const PopupMenuItem(value: 'complete', child: Row(children: [Icon(Icons.check_circle_outline_rounded, size: 18), SizedBox(width: 10), Text('Complete Ride')])),
                           const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_rounded, size: 18), SizedBox(width: 10), Text('Edit Ride')])),
                           if (_ride!['status'] == 'ongoing' || _ride!['status'] == 'paused')
                             const PopupMenuItem(value: 'reset', child: Row(children: [Icon(Icons.restart_alt_rounded, size: 18), SizedBox(width: 10), Text('Reset Ride')])),
@@ -507,7 +539,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                               ),
                             ],
                             const Spacer(),
-                            // Status badge
+                            // Status badge. A ride on the road says so once,
+                            // under the photo.
+                            if (!isOngoing)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: AppSpacing.sm, vertical: 6),
@@ -559,6 +593,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                           children: [
                             Row(
                               children: [
+                                // Seats stop mattering once the ride has set
+                                // off: joining is closed.
+                                if (isOngoing)
+                                  const OnRoadPill()
+                                else ...[
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: AppSpacing.xs, vertical: 3),
@@ -582,6 +621,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                       style: AppTypography.caption
                                           .copyWith(color: _statusColor)),
                                 ),
+                                ],
                                 const Spacer(),
                                 Text(
                                   '₹${formatRupees(_ride!["pricePerSeat"])}',
@@ -1418,7 +1458,6 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     if (isDriver) {
       String? label; IconData? icon; VoidCallback? onTap;
       if (status == 'scheduled') { label = 'Start Ride'; icon = Icons.play_arrow_rounded; onTap = () => _updateRideStatus('start'); }
-      if (status == 'ongoing')   { label = 'Complete Ride'; icon = Icons.check_circle_rounded; onTap = () => _updateRideStatus('complete'); }
       if (status == 'paused')    { label = 'Resume Ride'; icon = Icons.play_arrow_rounded; onTap = () => _updateRideStatus('resume'); }
       if (status == 'completed') {
         label = 'Rate Riders'; icon = Icons.star_rounded;
@@ -1441,6 +1480,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     }
 
     if (!isDriver && !isPassenger) {
+      final closed = rideJoinClosed(_ride);
+      if (closed != null) return _closedBar(closed.title, closed.detail);
       return _bottomBar(
         _userRequest == null ? 'Request to Join ⚡' : 'Request Sent ✓',
         _userRequest == null ? Icons.flash_on_rounded : Icons.check_circle_rounded,
@@ -1450,6 +1491,38 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     }
 
     return const SizedBox.shrink();
+  }
+
+  /// Where the request button was, once a ride no longer takes requests.
+  Widget _closedBar(String title, String detail) {
+    final c = context.c;
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
+      decoration: BoxDecoration(
+        color: c.surfaceRaised,
+        border: Border(top: BorderSide(color: c.rule, width: 0.5)),
+      ),
+      child: MergeSemantics(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+          decoration: BoxDecoration(
+              color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+          child: Column(
+            children: [
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+              const SizedBox(height: 2),
+              Text(detail,
+                  textAlign: TextAlign.center,
+                  style: AppTypography.callout.copyWith(color: c.ink2)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _bottomBar(String label, IconData icon, VoidCallback? onTap, {bool enabled = true}) {

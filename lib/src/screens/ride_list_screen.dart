@@ -13,10 +13,12 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/money.dart';
+import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/on_road_pill.dart';
 import '../widgets/skeleton.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
@@ -243,20 +245,30 @@ class RideListScreenState extends State<RideListScreen> {
         // so the two can never disagree about what is yours.
         return _rides.where(_isMine).toList();
       case 'Ongoing':
-        return _rides.where((r) {
-          final s = (r['status'] ?? '').toString().toLowerCase();
-          return s == 'ongoing' || s == 'in_progress' || s == 'started';
-        }).toList();
-      default: return _rides;
+        return _rides.where(_isOngoing).toList();
+      // A list of rides to go on: one that is finished or called off is not
+      // in it. Your own past rides stay under "My rides".
+      default: return _rides.where((r) => !rideIsOver(r)).toList();
     }
   }
 
   // ─── Derived lists ──────────────────────────────────────────────────────────
 
-  /// Rides that have not left yet, soonest first — the "Leaving soon" cards.
+  /// The "Leaving soon" cards: rides already on the road lead, then the ones
+  /// that have not left yet, soonest first.
   List<dynamic> get _leavingSoon {
-    final list = _filteredRides.where(_isUpcoming).toList()
-      ..sort((a, b) => _departureOf(a)!.compareTo(_departureOf(b)!));
+    final list = _filteredRides
+        .where((r) => _isUpcoming(r) || (_isOngoing(r) && !_isRejected(r)))
+        .toList()
+      ..sort((a, b) {
+        final ra = _isOngoing(a), rb = _isOngoing(b);
+        if (ra != rb) return ra ? -1 : 1;
+        final da = _departureOf(a), db = _departureOf(b);
+        if (da == null || db == null) {
+          return da == null ? (db == null ? 0 : 1) : -1;
+        }
+        return da.compareTo(db);
+      });
     return list.take(6).toList();
   }
 
@@ -1108,10 +1120,7 @@ DateTime? _departureOf(dynamic r) {
 bool _isRejected(dynamic r) =>
     (r['adminStatus']?.toString() ?? 'active') == 'rejected';
 
-bool _isOngoing(dynamic r) {
-  final s = (r['status'] ?? '').toString().toLowerCase();
-  return s == 'ongoing' || s == 'in_progress' || s == 'started';
-}
+bool _isOngoing(dynamic r) => rideIsOnRoad(r);
 
 /// Not finished, not removed, and leaving today or later.
 bool _isUpcoming(dynamic r) {
@@ -1244,7 +1253,10 @@ class _HeroRideCard extends StatelessWidget {
                         else
                           const SizedBox.shrink(),
                         const SizedBox(width: AppSpacing.xs),
-                        _SeatsPill(seats: seats),
+                        // A ride on the road has no seats to offer.
+                        _isOngoing(ride)
+                            ? const OnRoadPill()
+                            : _SeatsPill(seats: seats),
                       ],
                     ),
                     const SizedBox(height: AppSpacing.xs),
@@ -1280,6 +1292,15 @@ class _HeroRideCard extends StatelessWidget {
                           ),
                           const SizedBox(height: AppSpacing.xs),
                           _RouteRow(ride: ride),
+                          if (_isOngoing(ride)) ...[
+                            const SizedBox(height: AppSpacing.xxs),
+                            Text(
+                                '${rideStartedLabel(ride)} · ${rideRidingLabel(ride)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.footnote
+                                    .copyWith(color: c.ink2)),
+                          ],
                         ],
                       ),
                     ),
@@ -1815,9 +1836,13 @@ class _RideRowCard extends StatelessWidget {
     // the line, so the title takes both lines instead and loses nothing.
     final namedAfterRoute = title.toLowerCase() == route.toLowerCase();
 
+    final onRoad = _isOngoing(ride);
     final meta = [
       _modeLabel(ride),
-      if (date != null) DateFormat('d MMM').format(date),
+      if (onRoad)
+        rideStartedLabel(ride)
+      else if (date != null)
+        DateFormat('d MMM').format(date),
       if (host.isNotEmpty) host,
     ].join(' · ');
 
@@ -1915,6 +1940,9 @@ class _RideRowCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: AppSpacing.xs),
+                      if (onRoad)
+                        const OnRoadPill()
+                      else
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         mainAxisSize: MainAxisSize.min,

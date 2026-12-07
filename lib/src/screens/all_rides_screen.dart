@@ -1,6 +1,8 @@
 import '../utils/ride_price.dart';
 import 'package:flutter/material.dart';
 import '../utils/money.dart';
+import '../utils/ride_status.dart';
+import '../widgets/on_road_pill.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:intl/intl.dart';
@@ -66,7 +68,12 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
     final user = results[0];
     setState(() {
       if (user is Map) _myUserId = user['id']?.toString();
-      if (results[1] != null) _allRides = _parseList(results[1]);
+      // Rides to go on: finished and called-off ones are left out. Your own
+      // past rides are under My rides and History.
+      if (results[1] != null) {
+        _allRides =
+            _parseList(results[1]).where((r) => !rideIsOver(r)).toList();
+      }
       if (results[2] != null) _myRides  = _parseList(results[2]);
       _isLoading = false;
     });
@@ -331,7 +338,6 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
       dateStr = DateFormat('d MMM, HH:mm').format(dt);
     } catch (_) {}
 
-    final status  = (r['status'] ?? '').toString().toLowerCase();
     final isOwner = r['creatorId']?.toString() == _myUserId;
 
     return GestureDetector(
@@ -399,23 +405,9 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                           ),
                           child: Text('MY RIDE', style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.onBrand, letterSpacing: 0.8)),
                         ),
-                      if (status == 'ongoing' || status == 'in_progress') ...[
+                      if (rideIsOnRoad(r)) ...[
                         if (isOwner) const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.green,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(width: 6, height: 6, decoration: BoxDecoration(color: context.c.surfaceRaised, shape: BoxShape.circle)),
-                              const SizedBox(width: 5),
-                              Text('LIVE', style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-                            ],
-                          ),
-                        ),
+                        const OnRoadPill(),
                       ],
                     ],
                   ),
