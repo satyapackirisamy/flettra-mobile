@@ -22,6 +22,7 @@ import 'group_live_map_screen.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
+import '../widgets/ride_rules.dart';
 import '../widgets/skeleton.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
@@ -321,6 +322,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     final dailyPlan  = (itinerary is Map ? itinerary['dailyPlan'] as List? : null) ?? [];
     final description = _ride!['description'] ?? '';
     final hasDescription = description.toString().isNotEmpty;
+    final rules = rideRules(_ride!['rules']);
 
     final inRide = isDriver || isPassenger;
     final isOngoing = _ride!['status'] == 'ongoing';
@@ -754,6 +756,24 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                           ),
                         ),
                       ],
+
+                      // ── Rules ────────────────────────────────────────────
+                      // What the host asks of everyone, read before booking.
+                      if (rules.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(AppSpacing.md,
+                              AppSpacing.md, AppSpacing.md, AppSpacing.xxs),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Rules',
+                                  style: AppTypography.heading
+                                      .copyWith(color: context.c.ink)),
+                              const SizedBox(height: AppSpacing.xs),
+                              RideRulesCard(rules: rules),
+                            ],
+                          ),
+                        ),
 
                       // ── Joined Travelers ─────────────────────────────────
                       const SizedBox(height: 20),
@@ -1236,7 +1256,12 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   /// clipboard, because "Share" that only copies is not what the icon promises.
   Future<void> _shareRide(Rect? origin) async {
     final token = _ride?['shareToken']?.toString();
-    if (token == null || token.isEmpty) return;
+    if (token == null || token.isEmpty) {
+      // A ride saved before share links existed has none. Say so: a share
+      // button that does nothing reads as broken.
+      showError(context, "This ride has no share link yet.");
+      return;
+    }
 
     final url = rideShareUrl(token);
     final name = (_ride!['name'] ?? _ride!['destination'] ?? 'a ride').toString();
