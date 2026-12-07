@@ -13,7 +13,11 @@ import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
 
 class AllRidesScreen extends StatefulWidget {
-  const AllRidesScreen({super.key});
+  const AllRidesScreen({super.key, this.history = false});
+
+  /// Opened as "Trip History" from Settings: starts on the rider's own past
+  /// rides instead of everyone's.
+  final bool history;
 
   @override
   State<AllRidesScreen> createState() => _AllRidesScreenState();
@@ -26,7 +30,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   List<dynamic> _allRides = [];
   List<dynamic> _myRides  = [];
   bool   _isLoading      = true;
-  String _selectedFilter = 'ALL';
+  late String _selectedFilter = widget.history ? 'HISTORY' : 'ALL';
   String _searchQuery    = '';
   String? _myUserId;
 
@@ -134,12 +138,28 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   Widget _buildHeader() {
     return Container(
       color: context.c.surfaceRaised,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // This page is only ever opened on top of another, and it had no
+          // way back: no bar, no button, and the fade it opens with does not
+          // answer the iOS back swipe. A rider who came here was stuck.
+          if (Navigator.of(context).canPop())
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Transform.translate(
+                // Lines the arrow's ink up with the title under it.
+                offset: const Offset(-12, 0),
+                child: IconButton(
+                  tooltip: 'Back',
+                  icon: Icon(Icons.arrow_back_rounded, color: context.c.ink),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              ),
+            ),
           Text(
-            'Rides',
+            widget.history ? 'Trip history' : 'Rides',
             style: AppTypography.dmSans(
               fontSize: 28,
               fontWeight: FontWeight.w700,
@@ -149,8 +169,8 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
           ),
           const SizedBox(height: 2),
           Text(
-            'Discover and join adventures',
-            style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3, fontWeight: FontWeight.w500),
+            widget.history ? 'Rides you hosted or joined' : 'Discover and join adventures',
+            style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 16),
         ],

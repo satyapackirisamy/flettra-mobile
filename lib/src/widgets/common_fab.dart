@@ -21,6 +21,7 @@ class CommonFab extends StatelessWidget {
 
   void _showCreateOptions(BuildContext context) {
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,

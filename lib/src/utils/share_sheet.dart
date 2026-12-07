@@ -31,3 +31,33 @@ Future<void> sharePost(BuildContext context, Object? post, Rect? origin) async {
     if (context.mounted) showSuccess(context, 'Post copied');
   }
 }
+
+/// What goes out when a rider shares a profile: a line naming them, and where
+/// to find the app. [own] is true for the rider's own profile.
+String profileShareText(String name, {bool own = true}) {
+  final who = name.trim();
+  if (own) {
+    return who.isEmpty
+        ? 'Ride with me on Flettra\nhttps://flettra.com'
+        : 'Ride with me on Flettra. Look for $who.\nhttps://flettra.com';
+  }
+  return who.isEmpty
+      ? 'A rider worth following on Flettra\nhttps://flettra.com'
+      : '$who rides on Flettra\nhttps://flettra.com';
+}
+
+/// Opens the share sheet for a profile, anchored at [origin].
+Future<void> shareProfile(
+  BuildContext context, {
+  required String name,
+  required Rect? origin,
+  bool own = true,
+}) async {
+  final text = profileShareText(name, own: own);
+  try {
+    await Share.share(text, sharePositionOrigin: origin);
+  } catch (_) {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) showSuccess(context, 'Profile link copied');
+  }
+}

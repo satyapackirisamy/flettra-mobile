@@ -97,6 +97,7 @@ class _GroupsScreenState extends State<GroupsScreen>
     final descCtrl = TextEditingController();
     bool isPrivate = false;
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

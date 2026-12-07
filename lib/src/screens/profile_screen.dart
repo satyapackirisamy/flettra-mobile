@@ -21,6 +21,7 @@ import 'all_rides_screen.dart';
 import 'buddies_screen.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
+import '../widgets/places_autocomplete_field.dart';
 
 class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
   const _StickyTabBarDelegate(this.tabBar);
@@ -362,24 +363,30 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           // Settings icon top-left
                           SafeArea(
                             child: Padding(
-                              padding: const EdgeInsets.all(12),
+                              // 6 + the button's own 6 keeps it 12 from the edge.
+                              padding: const EdgeInsets.all(6),
                               child: Row(
                                 children: [
-                                  GestureDetector(
-                                    onTap: () => _showSettings(context, plan),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
-                                      child: const Icon(Icons.settings_outlined, color: Colors.white, size: 20),
-                                    ),
-                                  ),
                                   const Spacer(),
-                                  GestureDetector(
-                                    onTap: () => _showSettings(context, plan),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
-                                      child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                                  // The one way into Settings. A gear on the
+                                  // left used to open the same sheet.
+                                  Semantics(
+                                    button: true,
+                                    label: 'Settings',
+                                    excludeSemantics: true,
+                                    child: Pressable(
+                                      onTap: () => _showSettings(context, plan),
+                                      child: Container(
+                                        width: AppTouch.min,
+                                        height: AppTouch.min,
+                                        alignment: Alignment.center,
+                                        color: Colors.transparent,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
+                                          child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -449,10 +456,27 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             ),
                           ),
                           const SizedBox(width: 10),
-                          Container(
-                            padding: const EdgeInsets.all(11),
-                            decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.c.ink3)),
-                            child: Icon(Icons.share_outlined, size: 18, color: context.c.ink),
+                          // This button was drawn with nothing behind it: a tap
+                          // did nothing.
+                          Builder(
+                            builder: (button) => Semantics(
+                              button: true,
+                              label: 'Share your profile',
+                              excludeSemantics: true,
+                              child: Pressable(
+                                onTap: () => shareProfile(
+                                  context,
+                                  name: fullName,
+                                  origin: shareOriginOf(button),
+                                ),
+                                child: Container(
+                                  constraints: const BoxConstraints(minWidth: AppTouch.min, minHeight: AppTouch.min),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.c.ink3)),
+                                  child: Icon(Icons.share_outlined, size: 18, color: context.c.ink),
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -881,6 +905,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   void _showSettings(BuildContext context, String plan) {
     showModalBottomSheet(
       context: context,
+      // This sheet draws its own handle; the theme's would float above it.
+      showDragHandle: false,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (_) => Container(
@@ -907,7 +933,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               const Divider(height: 1),
               _settingsTile(Icons.history_rounded, 'Trip History', 'View all your past trips', () {
                 Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
+                Navigator.push(context, fadeThroughRoute(const AllRidesScreen(history: true)));
               }),
               _settingsTile(Icons.settings_suggest_rounded, 'Preferences', 'Customize your experience', () {
                 Navigator.pop(context);
@@ -1064,6 +1090,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     showModalBottomSheet(
       context: context,
+      // This sheet draws its own handle; the theme's would float above it.
+      showDragHandle: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => StatefulBuilder(
@@ -1092,9 +1120,18 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 ],
               ),
               const SizedBox(height: 12),
-              _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
+              // The city sits above the bio so its dropdown opens over the
+              // fields below it, not under the keyboard.
+              PlacesAutocompleteField(
+                controller: locCtrl,
+                hint: 'City',
+                icon: Icons.location_on_outlined,
+                textStyle: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
+                decorationBuilder: _fieldDecoration,
+                dropdownMaxHeight: 176,
+              ),
               const SizedBox(height: 12),
-              _field(locCtrl, 'Location', Icons.location_on_outlined),
+              _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -1130,15 +1167,19 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     return TextField(
       controller: ctrl,
       maxLines: maxLines,
-      style: AppTypography.dmSans(fontSize: 14),
-      decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: AppTypography.dmSans(color: context.c.ink3),
-        prefixIcon: Icon(icon, color: context.c.ink3, size: 18),
-        filled: true, fillColor: context.c.surfaceSunken,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
+      style: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
+      decoration: _fieldDecoration(hint, icon),
+    );
+  }
+
+  InputDecoration _fieldDecoration(String hint, IconData icon) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: AppTypography.dmSans(color: context.c.ink3),
+      prefixIcon: Icon(icon, color: context.c.ink3, size: 18),
+      filled: true, fillColor: context.c.surfaceSunken,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     );
   }
 

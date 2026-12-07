@@ -973,6 +973,7 @@ class RideListScreenState extends State<RideListScreen> {
   void _showQuickMenu() {
     HapticFeedback.mediumImpact();
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       backgroundColor: Colors.transparent,
       builder: (_) => Container(

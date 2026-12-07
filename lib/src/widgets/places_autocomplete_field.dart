@@ -1,10 +1,14 @@
 import 'dart:async';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/app_spacing.dart';
 import 'package:flutter/material.dart';
 import '../services/places_service.dart';
 
-/// A TextFormField with Google Places city autocomplete dropdown.
+/// A text field with a dropdown of Indian cities and ride destinations.
+///
+/// Picking a row writes the city's name into the field. The rider can also
+/// keep what they typed: a place the list does not know is still accepted.
 ///
 /// Usage:
 ///   PlacesAutocompleteField(
@@ -22,6 +26,13 @@ class PlacesAutocompleteField extends StatefulWidget {
   final TextStyle? textStyle;
   final double dropdownMaxWidth; // constrain dropdown to half-width for side-by-side fields
 
+  /// How tall the dropdown may grow. Lower it where little room is left under
+  /// the field, such as in a sheet above the keyboard.
+  final double dropdownMaxHeight;
+
+  /// Whether the keyboard offers "next" or "done".
+  final TextInputAction textInputAction;
+
   const PlacesAutocompleteField({
     super.key,
     required this.controller,
@@ -31,6 +42,8 @@ class PlacesAutocompleteField extends StatefulWidget {
     this.validator,
     this.textStyle,
     this.dropdownMaxWidth = double.infinity,
+    this.dropdownMaxHeight = 240,
+    this.textInputAction = TextInputAction.next,
   });
 
   @override
@@ -124,23 +137,31 @@ class _PlacesAutocompleteFieldState extends State<PlacesAutocompleteField> {
   }
 
   Widget _buildDropdown() {
+    // The dropdown is as wide as the field and sits just under it. An overlay
+    // entry with no width fills the whole screen, which is what a full-width
+    // field used to get.
+    final box = context.findRenderObject();
+    final field = box is RenderBox && box.hasSize ? box.size : const Size(280, 52);
+    final width = field.width < widget.dropdownMaxWidth
+        ? field.width
+        : widget.dropdownMaxWidth;
     return Positioned(
-      width: widget.dropdownMaxWidth == double.infinity ? null : widget.dropdownMaxWidth,
+      width: width,
       child: CompositedTransformFollower(
         link: _layerLink,
         showWhenUnlinked: false,
-        offset: const Offset(0, 52),
+        offset: Offset(0, field.height + AppSpacing.xxs),
         child: Material(
           elevation: 8,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: AppRadius.cardR,
           color: context.c.surfaceRaised,
-          shadowColor: Colors.black.withOpacity(0.12),
+          shadowColor: context.c.ink.withValues(alpha: 0.12),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: AppRadius.cardR,
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: widget.dropdownMaxWidth,
-                maxHeight: 240,
+                maxHeight: widget.dropdownMaxHeight,
               ),
               child: _loading
                   ? Padding(
@@ -166,16 +187,18 @@ class _PlacesAutocompleteFieldState extends State<PlacesAutocompleteField> {
                         final p = _predictions[i];
                         return InkWell(
                           onTap: () => _select(p),
-                          child: Padding(
+                          child: Container(
+                            constraints: const BoxConstraints(
+                                minHeight: AppTouch.min),
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 10),
+                                horizontal: 14, vertical: 8),
                             child: Row(
                               children: [
                                 Container(
                                   width: 28,
                                   height: 28,
                                   decoration: BoxDecoration(
-                                    color: context.c.brand.withOpacity(0.1),
+                                    color: context.c.brandWash,
                                     shape: BoxShape.circle,
                                   ),
                                   child: Icon(
@@ -199,8 +222,9 @@ class _PlacesAutocompleteFieldState extends State<PlacesAutocompleteField> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      Text(
-                                        p.description,
+                                      if (p.secondary.isNotEmpty)
+                                        Text(
+                                        p.secondary,
                                         style: AppTypography.dmSans(
                                           fontSize: 11,
                                           color: context.c.ink2,
@@ -235,7 +259,9 @@ class _PlacesAutocompleteFieldState extends State<PlacesAutocompleteField> {
         style: widget.textStyle,
         decoration: widget.decorationBuilder(widget.hint, widget.icon),
         validator: widget.validator,
-        textInputAction: TextInputAction.next,
+        textInputAction: widget.textInputAction,
+        textCapitalization: TextCapitalization.words,
+        autocorrect: false,
       ),
     );
   }

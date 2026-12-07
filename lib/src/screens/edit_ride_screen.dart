@@ -5,7 +5,7 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
-import '../constants/locations.dart';
+import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
 import '../widgets/network_image_widget.dart';
@@ -689,69 +689,20 @@ class _EditRideScreenState extends State<EditRideScreen> {
     required IconData icon,
     required TextEditingController controller,
   }) {
-    return Autocomplete<String>(
-      optionsBuilder: (TextEditingValue v) async {
-        if (v.text.length < 2) return const Iterable<String>.empty();
-        final local = indianCities
-            .where((c) => c.toLowerCase().contains(v.text.toLowerCase()))
-            .toList();
-        try {
-          final res = await Dio().get(
-            'https://nominatim.openstreetmap.org/search',
-            queryParameters: {'q': v.text, 'format': 'json', 'addressdetails': 1, 'limit': 10, 'countrycodes': 'in'},
-          );
-          if (res.statusCode == 200) {
-            final networkCities = (res.data as List).map((item) {
-              final addr = item['address'];
-              return addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['state'] ?? item['display_name'];
-            }).whereType<String>().toSet();
-            return {...local, ...networkCities}.toList();
-          }
-        } catch (_) {}
-        return local;
-      },
-      onSelected: (s) => controller.text = s,
-      fieldViewBuilder: (ctx, textCtrl, focusNode, _) {
-        if (textCtrl.text != controller.text) textCtrl.text = controller.text;
-        textCtrl.addListener(() => controller.text = textCtrl.text);
-        return TextFormField(
-          controller: textCtrl,
-          focusNode: focusNode,
-          style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
-          decoration: InputDecoration(
-            labelText: label,
-            prefixIcon: Icon(icon),
-            fillColor: context.c.surfaceSunken,
-            filled: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-          ),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-        );
-      },
-      optionsViewBuilder: (ctx, onSel, options) => Align(
-        alignment: Alignment.topLeft,
-        child: Material(
-          elevation: 8,
-          borderRadius: BorderRadius.circular(16),
-          child: SizedBox(
-            width: (MediaQuery.of(ctx).size.width - 64) / 2,
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: options.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) {
-                final opt = options.elementAt(i);
-                return ListTile(
-                  dense: true,
-                  title: Text(opt, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  onTap: () => onSel(opt),
-                );
-              },
-            ),
-          ),
-        ),
+    return PlacesAutocompleteField(
+      controller: controller,
+      hint: label,
+      icon: icon,
+      textStyle: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
+      decorationBuilder: (hint, ico) => InputDecoration(
+        labelText: hint,
+        prefixIcon: Icon(ico),
+        fillColor: context.c.surfaceSunken,
+        filled: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
+      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+      dropdownMaxWidth: (MediaQuery.of(context).size.width - 64) / 2,
     );
   }
 }

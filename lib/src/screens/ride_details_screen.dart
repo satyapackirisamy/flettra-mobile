@@ -1459,6 +1459,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     final driverName = _displayName(_ride!['driver']);
     final dest = _ride!['destination'] ?? 'this ride';
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1960,6 +1961,7 @@ class _ExpensesPageState extends State<_ExpensesPage> {
     final Set<String> splitIds = allParticipants.map((p) => p['id']!).toSet();
 
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
