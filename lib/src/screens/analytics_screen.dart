@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 import '../widgets/avatar.dart';
 
 class AnalyticsScreen extends StatefulWidget {
@@ -16,6 +17,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
   final ApiService _api = ApiService();
   Map<String, dynamic>? _stats;
   List<dynamic> _leaderboard = [];
+  String? _myId;
   bool _loading = true;
   late TabController _tabController;
   String _leaderboardScope = 'WEEKLY';
@@ -40,13 +42,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
         _api.getMyAnalytics(),
         _api.getLeaderboard(),
       ]);
+      final myId = await AuthService().getCurrentUserId();
+      if (!mounted) return;
       setState(() {
+        _myId = myId;
         _stats = results[0].data;
         _leaderboard = results[1].data ?? [];
         _loading = false;
       });
     } catch (_) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -392,7 +397,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
     // Find current user's rank
     final myStats   = _stats;
     final myPoints  = myStats?['compassPoints'] ?? 0;
-    final myRankIdx = _leaderboard.indexWhere((u) => u['compassPoints'] == myPoints);
+    // Found by who the row is, not by its points: two riders level on points
+    // used to both be told the higher rank.
+    final myRankIdx = _leaderboard
+        .indexWhere((u) => _myId != null && u['id']?.toString() == _myId);
     final myRank    = myRankIdx >= 0 ? myRankIdx + 1 : null;
 
     return SingleChildScrollView(
