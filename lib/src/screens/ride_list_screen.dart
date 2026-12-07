@@ -20,6 +20,7 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/skeleton.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
+import 'destination_detail_screen.dart';
 import 'ride_details_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -904,9 +905,11 @@ class RideListScreenState extends State<RideListScreen> {
 
   Widget _buildFeaturedPlacesSection() {
     // Merge API destinations with hardcoded fallback
-    final apiPlaces = _destinations.map((d) => {
+    final apiPlaces = _destinations.whereType<Map>().map((d) => {
+      'id':    d['id']?.toString() ?? '',
       'name':  d['name']?.toString() ?? '',
-      'tag':   d['region']?.toString() ?? d['country']?.toString() ?? 'India',
+      // The state when it was written ("Kerala"), else the kind of place.
+      'tag':   _firstWritten([d['location'], d['kind']]) ?? 'India',
       'image': ApiService.getFullImageUrl(d['imageUrl'] ?? d['coverImage'] ?? ''),
     }).where((p) => p['name']!.isNotEmpty).toList();
 
@@ -924,10 +927,35 @@ class RideListScreenState extends State<RideListScreen> {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             itemCount: places.length,
             separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.sm),
-            itemBuilder: (context, i) => _PlaceTile(place: places[i]),
+            itemBuilder: (context, i) => _PlaceTile(
+              place: places[i],
+              onTap: () => _openPlace(places[i]),
+            ),
           ),
         ),
       ],
+    );
+  }
+
+  static String? _firstWritten(List<Object?> values) {
+    for (final value in values) {
+      final text = value?.toString().trim() ?? '';
+      if (text.isNotEmpty) return text;
+    }
+    return null;
+  }
+
+  /// Opens a place's page. One the admin has listed is opened by its id; one
+  /// from the built-in list by its name, which still shows its rides and photos.
+  void _openPlace(Map<String, String> place) {
+    final id = place['id'] ?? '';
+    Navigator.push(
+      context,
+      fadeThroughRoute(DestinationDetailScreen(
+        destinationId: id.isEmpty ? null : id,
+        name: place['name'] ?? '',
+        imageUrl: place['image'] ?? '',
+      )),
     );
   }
 
@@ -1940,9 +1968,10 @@ class _CoverFallbackSmall extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _PlaceTile extends StatelessWidget {
-  const _PlaceTile({required this.place});
+  const _PlaceTile({required this.place, required this.onTap});
 
   final Map<String, String> place;
+  final VoidCallback onTap;
 
   static const double width = 132;
   static const double height = 164;
@@ -1950,6 +1979,20 @@ class _PlaceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    return Semantics(
+      button: true,
+      label: [place['name'], place['tag']]
+          .where((part) => (part ?? '').isNotEmpty)
+          .join(', '),
+      child: Pressable(
+        onTap: onTap,
+        borderRadius: AppRadius.panelR,
+        child: ExcludeSemantics(child: _tile(c)),
+      ),
+    );
+  }
+
+  Widget _tile(FlettraColors c) {
     return ClipRRect(
       borderRadius: AppRadius.panelR,
       child: SizedBox(
