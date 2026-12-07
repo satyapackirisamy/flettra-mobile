@@ -12,6 +12,9 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
+import '../utils/ride_plan.dart';
+import '../widgets/plan_ride_box.dart';
+import 'ride_plan_screen.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -67,6 +70,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   bool _isLoading   = false;
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
+
+  /// The plan the rider chose with "Use this plan", kept so it can be saved
+  /// as the ride's itinerary once the ride exists.
+  RidePlan? _plan;
 
   final Map<String, String> _themes = {
     'Mountain': 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=800&auto=format&fit=crop',
@@ -163,6 +170,53 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     return diff.inDays > 0 ? diff.inDays : 1;
   }
 
+  /// Shows a plan and, when the rider takes it, fills the form from it.
+  /// Everything it fills stays editable.
+  Future<void> _reviewPlan(RidePlan plan) async {
+    final use = await Navigator.of(context).push<bool>(
+      slideUpRoute<bool>(RidePlanScreen(plan: plan)),
+    );
+    if (use != true || !mounted) return;
+
+    final now = DateTime.now();
+    final day = plan.startDate;
+    // Rides leave early: 6 am on the day named, or tomorrow when none was.
+    var start = day != null
+        ? DateTime(day.year, day.month, day.day, 6)
+        : DateTime(now.year, now.month, now.day + 1, 6);
+    if (!start.isAfter(now)) start = now.add(const Duration(hours: 1));
+    final lastDay = start.add(Duration(days: plan.days - 1));
+
+    setState(() {
+      _plan = plan;
+      _nameController.text = plan.title;
+      _originController.text = plan.origin;
+      _destinationController.text = plan.destination;
+      _transportMode = plan.bike ? TransportMode.bike : TransportMode.car;
+      if (_currentSelectedMembers.isEmpty) {
+        _seatsController.text = '${plan.seatsToOffer}';
+      }
+      if (plan.perHeadInr > 0) {
+        _priceController.text = '${plan.perHeadInr}';
+        _priceType = RidePriceType.budget;
+      }
+      _descriptionController.text = plan.asDescription;
+      _selectedDate = start;
+      _arrivalDate = DateTime(lastDay.year, lastDay.month, lastDay.day, 20);
+      // The plan becomes the itinerary, so a second one is not generated.
+      _generateItinerary = false;
+    });
+    showSuccess(context, 'Plan added. Check the dates, then publish.');
+  }
+
+  /// The plan still describes this ride if the rider kept its two towns.
+  bool get _planStillFits {
+    final plan = _plan;
+    return plan != null &&
+        _originController.text.trim() == plan.origin &&
+        _destinationController.text.trim() == plan.destination;
+  }
+
   Future<void> _pickAndUploadImage() async {
     setState(() => _isUploading = true);
     try {
@@ -193,7 +247,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     setState(() => _isLoading = true);
     try {
       // Send separated departureDate (YYYY-MM-DD) and departureTime (HH:mm)
-      await _apiService.client.post('/rides', data: {
+      final created = await _apiService.client.post('/rides', data: {
         if (_nameController.text.trim().isNotEmpty) 'name': _nameController.text.trim(),
         'origin': _originController.text.trim(),
         'destination': _destinationController.text.trim(),
@@ -209,12 +263,27 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         'transportMode': _transportMode.value,
         'genderPreference': _genderPreference.value,
         'visibility': _isPrivateCircle ? 'circle' : 'anyone',
-        'duration': _calculatedDuration,
+        'duration': _planStillFits ? _plan!.days : _calculatedDuration,
         'generateItinerary': _generateItinerary,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
         if (_currentSelectedMembers.isNotEmpty)
           'passengerIds': _currentSelectedMembers.map((m) => m['id']).toList(),
       });
+
+      // Saved as the ride's itinerary so joiners see the same day-by-day
+      // plan. The ride is already created, so a failure here is not an error
+      // for the rider: the plan is also in "About the trip".
+      if (_planStillFits) {
+        final body = created.data;
+        final ride = body is Map && body['data'] is Map ? body['data'] : body;
+        final rideId = ride is Map ? ride['id'] : null;
+        if (rideId != null) {
+          try {
+            await _apiService.client
+                .patch('/itinerary/ride/$rideId', data: _plan!.asItinerary);
+          } catch (_) {}
+        }
+      }
 
       if (mounted) {
         showSuccess(context, 'Ride created successfully!');
@@ -299,6 +368,9 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+
+              // ── Plan it for me (shown only when the server has it on) ──
+              PlanRideBox(onPlan: _reviewPlan),
 
               // ── Cover Photo ───────────────────────────────────────────
               _card([
