@@ -15,6 +15,7 @@ import '../services/api_service.dart';
 import '../services/nearby_poi_service.dart';
 import '../widgets/avatar.dart';
 import '../utils/user_display.dart';
+import '../utils/map_view_pref.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/motion.dart';
 
@@ -57,6 +58,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   String? _selectedMemberId;
   bool _locationDenied = false;
   bool _mapReady = false;
+
+  /// Satellite imagery with road and place names over it, in place of the road
+  /// map. Remembered between visits.
+  bool _satellite = false;
   Position? _myPosition;
 
   // ── POI overlay ───────────────────────────────────────────────────────────
@@ -507,6 +512,14 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     super.initState();
     _connectSocket();
     _startLocationSharing();
+    loadSatelliteView().then((saved) {
+      if (mounted && saved != _satellite) setState(() => _satellite = saved);
+    });
+  }
+
+  void _toggleSatellite() {
+    setState(() => _satellite = !_satellite);
+    saveSatelliteView(_satellite);
   }
 
   @override
@@ -559,8 +572,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
             compassEnabled: true,
             // Keep the map out from under the bottom sheet so Google's
             // attribution stays visible (a Maps ToS requirement) and the
-            // "recentre" control is not covered.
-            padding: const EdgeInsets.only(bottom: 150),
+            // "recentre" control is not covered. The location warning sits
+            // on top of the sheet, so make room for that as well.
+            padding: EdgeInsets.only(bottom: _locationDenied ? 264 : 216),
+            // Hybrid, not bare satellite: a rider still needs the road and
+            // town names over the imagery.
+            mapType: _satellite ? MapType.hybrid : MapType.normal,
             style: Theme.of(context).brightness == Brightness.dark
                 ? _darkMapStyle
                 : null,
@@ -672,61 +689,77 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
               ),
             ),
 
-          // ── Location denied warning ───────────────────────────────────────
-          if (_locationDenied)
-            Positioned(
-              bottom: 240, left: 16, right: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: context.c.warnWash,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: context.c.warn.withValues(alpha: 0.45)),
-                ),
-                child: Row(children: [
-                  Icon(Icons.warning_amber_rounded, size: 15, color: context.c.warn),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(
-                    'Location access denied — others can\'t see you',
-                    style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w600, color: context.c.warn),
-                  )),
-                ]),
-              ),
-            ),
-
-          // ── Recentre ──────────────────────────────────────────────────────
-          // There was no way back to your own position once you had panned
-          // away, which is a large part of why the map felt unresponsive: it
-          // moved, and then nothing brought it back.
-          Positioned(
-            right: AppSpacing.md,
-            bottom: 168,
-            child: Pressable(
-              onTap: _centreOnMe,
-              scale: 0.9,
-              child: Container(
-                width: AppTouch.min,
-                height: AppTouch.min,
-                decoration: BoxDecoration(
-                  color: context.c.surfaceRaised.withValues(alpha: 0.96),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: context.c.rule),
-                  boxShadow: [
-                    BoxShadow(
-                        color: context.c.scrim.withValues(alpha: 0.18),
-                        blurRadius: 12),
-                  ],
-                ),
-                child: Icon(Icons.my_location_rounded,
-                    size: 20, color: context.c.route),
-              ),
-            ),
-          ),
-
-          // ── Bottom panel ──────────────────────────────────────────────────
+          // ── Map buttons, location warning, bottom panel ──────────────────
+          // One column from the bottom up, so each piece sits on the one below
+          // it. Fixed offsets put the recentre button behind the panel on tall
+          // phones, and anything beside the warning underneath it.
           Positioned(
             bottom: 0, left: 0, right: 0,
-            child: Container(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: AppSpacing.md),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Semantics(
+                          button: true,
+                          toggled: _satellite,
+                          label: 'Satellite view',
+                          child: Tooltip(
+                            message: _satellite ? 'Show the map' : 'Show satellite',
+                            excludeFromSemantics: true,
+                            child: _mapButton(
+                              icon: Icons.layers_rounded,
+                              onTap: _toggleSatellite,
+                              active: _satellite,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        // There was no way back to your own position once you
+                        // had panned away, which is a large part of why the map
+                        // felt unresponsive: it moved, and nothing brought it
+                        // back.
+                        Semantics(
+                          button: true,
+                          label: 'Centre on me',
+                          child: _mapButton(
+                            icon: Icons.my_location_rounded,
+                            onTap: _centreOnMe,
+                            iconColor: context.c.route,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                if (_locationDenied)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(
+                        AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: context.c.warnWash,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: context.c.warn.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.warning_amber_rounded, size: 15, color: context.c.warn),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(
+                        'Location access denied — others can\'t see you',
+                        style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w600, color: context.c.warn),
+                      )),
+                    ]),
+                  ),
+
+                Container(
               margin: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: context.c.surfaceRaised.withValues(alpha: 0.97),
@@ -751,8 +784,38 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                 ],
               ),
             ),
+              ],
+            ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// A round button that floats over the map. [active] fills it dark, for a
+  /// switch that is on.
+  Widget _mapButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool active = false,
+    Color? iconColor,
+  }) {
+    final c = context.c;
+    return Pressable(
+      onTap: onTap,
+      scale: 0.9,
+      child: Container(
+        width: AppTouch.min,
+        height: AppTouch.min,
+        decoration: BoxDecoration(
+          color: active ? c.ink : c.surfaceRaised.withValues(alpha: 0.96),
+          shape: BoxShape.circle,
+          border: Border.all(color: active ? c.ink : c.rule),
+          boxShadow: [
+            BoxShadow(color: c.scrim.withValues(alpha: 0.18), blurRadius: 12),
+          ],
+        ),
+        child: Icon(icon, size: 20, color: active ? c.onInk : (iconColor ?? c.ink)),
       ),
     );
   }
