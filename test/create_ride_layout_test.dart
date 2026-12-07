@@ -378,7 +378,8 @@ void main() {
       expect(sent['genderPreference'], 'any');
       expect(sent['visibility'], 'anyone');
       expect(sent['description'], 'Easy pace, tea estates');
-      expect(sent['duration'], 1);
+      // Leaves today, back tomorrow: both days count.
+      expect(sent['duration'], 2);
       expect(sent['generateItinerary'], false);
       expect(sent['coverImage'], isNotEmpty);
       expect(sent.containsKey('name'), isFalse);

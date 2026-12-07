@@ -1,3 +1,4 @@
+import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
@@ -152,13 +153,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     }
   }
 
-  int get _calculatedDuration {
-    // Counted by the calendar, not the clock: leaving at 1:53:40 pm and
-    // coming back three days later at 1:53 pm is three days, not two.
-    final diff = DateUtils.dateOnly(_arrivalDate)
-        .difference(DateUtils.dateOnly(_selectedDate));
-    return diff.inDays > 0 ? diff.inDays : 1;
-  }
+  int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
 
   Future<void> _updateRide() async {
     if (!_formKey.currentState!.validate()) return;

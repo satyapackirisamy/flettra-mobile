@@ -1,3 +1,4 @@
+import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:dio/dio.dart';
@@ -178,13 +179,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     );
   }
 
-  int get _calculatedDuration {
-    // Counted by the calendar, not the clock: leaving at 1:53:40 pm and
-    // coming back three days later at 1:53 pm is three days, not two.
-    final diff = DateUtils.dateOnly(_arrivalDate)
-        .difference(DateUtils.dateOnly(_selectedDate));
-    return diff.inDays > 0 ? diff.inDays : 1;
-  }
+  int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
 
   /// The days the ride is published with: the plan's own count while the plan
   /// still describes this ride, otherwise what the two dates work out to.
