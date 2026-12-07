@@ -42,6 +42,18 @@ void main() {
       }
     });
 
+    test('a comment on your post opens that post', () {
+      expect(
+        pushTargetFor({'type': 'post_comment', 'relatedId': 'p1'}),
+        const PushTarget(PushDestination.post, 'p1'),
+      );
+      // Without the post's id there is nothing to open but the list.
+      expect(
+        pushTargetFor({'type': 'post_comment'}),
+        const PushTarget(PushDestination.notifications),
+      );
+    });
+
     test('ride_request is ambiguous, so it opens the notification list', () {
       // The server sends this type for ride joins and circle joins alike.
       expect(

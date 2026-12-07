@@ -1,3 +1,8 @@
+import '../utils/post_format.dart';
+import '../utils/share_sheet.dart';
+import '../widgets/post_card.dart';
+import '../widgets/post_options.dart';
+import 'post_detail_screen.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
@@ -92,13 +97,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         if (mounted) setState(() => _stats = res.data is Map ? res.data : null);
       }).catchError((_) {}),
 
-      _apiService.getGlobalTimeline().then((res) {
-        if (mounted) {
-          final data = res.data;
-          final allPosts = (data is Map ? data['posts'] : data) as List? ?? [];
-          setState(() => _myPosts = allPosts.take(6).toList());
-        }
-      }).catchError((_) {}),
+      // Your own posts. This used to take the newest six posts from everyone
+      // and print your name on them.
+      _loadMyPosts(),
 
       _apiService.getMyRides().then((res) {
         if (mounted) {
@@ -106,6 +107,60 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         }
       }).catchError((_) {}),
     ]);
+  }
+
+  Future<void> _loadMyPosts() async {
+    final myId = _user?['id']?.toString();
+    if (myId == null || myId.isEmpty) return;
+    try {
+      final res = await _apiService.getUserPosts(myId, limit: 30);
+      final data = res.data;
+      final list = (data is Map ? data['posts'] : data) as List? ?? const [];
+      if (!mounted) return;
+      setState(() => _myPosts = [
+            for (final item in list)
+              if (item is Map) Map<String, dynamic>.from(item),
+          ]);
+    } catch (_) {}
+  }
+
+  void _replacePost(Map<String, dynamic> post) {
+    final at = _myPosts.indexWhere((p) => p['id'] == post['id']);
+    if (at == -1 || !mounted) return;
+    setState(() => _myPosts[at] = post);
+  }
+
+  void _removePost(Object? id) {
+    if (!mounted) return;
+    setState(() => _myPosts.removeWhere((p) => p['id'] == id));
+  }
+
+  Future<void> _togglePostLike(Map<String, dynamic> post) async {
+    final myId = _user?['id']?.toString();
+    if (myId == null) return;
+    final flipped = postWithLikeToggled(post, myId);
+    _replacePost(flipped);
+    try {
+      final res = await _apiService.likePost('${post['id']}');
+      final updated = res.data;
+      if (updated is Map && updated['likes'] is List) {
+        _replacePost({...flipped, 'likes': updated['likes']});
+      }
+    } catch (_) {
+      _replacePost(post);
+    }
+  }
+
+  void _openPost(Map<String, dynamic> post, {bool comment = false}) {
+    Navigator.push(
+      context,
+      fadeThroughRoute(PostDetailScreen(
+        post: post,
+        focusComposer: comment,
+        onChanged: _replacePost,
+        onDeleted: () => _removePost(post['id']),
+      )),
+    );
   }
 
   List<dynamic> _parseList(dynamic raw) {
@@ -454,6 +509,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     required String storageKey,
     required int itemCount,
     required NullableIndexedWidgetBuilder itemBuilder,
+    EdgeInsets padding = const EdgeInsets.fromLTRB(16, 16, 16, 120),
   }) {
     // A Builder, because the overlap handle is found from below the page's
     // scroll view and this State's own context is above it.
@@ -465,7 +521,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+            padding: padding,
             sliver: SliverList.builder(
               itemCount: itemCount,
               itemBuilder: itemBuilder,
@@ -499,97 +555,38 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     return _tabList(
       storageKey: 'timeline',
+      // Post rows carry their own side margins and run edge to edge.
+      padding: const EdgeInsets.only(bottom: 120),
       itemCount: _myPosts.length,
       itemBuilder: (context, i) => _buildTimelinePost(_myPosts[i]),
     );
   }
 
-  Widget _buildTimelinePost(dynamic post) {
-    final firstName = (_user?['firstName'] ?? '').toString().trim();
-    final picPath   = (_user?['profilePicture'] ?? '').toString().trim();
-    final content   = (post['content'] ?? '').toString();
-    final imageUrl  = post['imageUrl'] != null ? ApiService.getFullImageUrl(post['imageUrl']) : null;
-    final likes     = (post['likes'] as List?)?.length ?? 0;
-    final comments  = post['commentsCount'] ?? 0;
-    final location  = post['location'] ?? 'Somewhere beautiful';
-    String timeAgo  = '';
-    try {
-      final dt   = DateTime.parse((post['createdAt'] ?? '').toString());
-      final diff = DateTime.now().difference(dt);
-      timeAgo    = diff.inHours < 24 ? '${diff.inHours}h ago' : '${diff.inDays}d ago';
-    } catch (_) {}
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Author row
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-            child: Row(
-              children: [
-                // The shared round avatar. This used to be the square-cornered
-                // header tile inside a circular tan ring left over from the old
-                // orange brand — a square poking out of a circle.
-                Avatar(imageUrl: picPath, name: firstName, size: 40),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(firstName, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink)),
-                      Row(
-                        children: [
-                          Text(timeAgo, style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3)),
-                          if (location.isNotEmpty) ...[
-                            Text(' • ', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3)),
-                            Icon(Icons.location_on_rounded, size: 10, color: context.c.brand),
-                            Flexible(child: Text(location, style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3), overflow: TextOverflow.ellipsis)),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+  /// The same row the feed draws, so a post looks the same here as there.
+  /// The old card printed "Somewhere beautiful" as the place on every post and
+  /// read a photo field the server never sends, so photos were missing.
+  Widget _buildTimelinePost(dynamic raw) {
+    final post = Map<String, dynamic>.from(raw as Map);
+    final myId = _user?['id']?.toString();
+    return Column(
+      children: [
+        PostCard(
+          post: post,
+          myId: myId,
+          onOpen: () => _openPost(post),
+          onLike: () => _togglePostLike(post),
+          onComment: () => _openPost(post, comment: true),
+          onShare: (origin) => sharePost(context, post, origin),
+          onMore: () => showPostOptions(
+            context,
+            post: post,
+            myId: myId,
+            onEdited: _loadMyPosts,
+            onDeleted: () => _removePost(post['id']),
           ),
-          // Content
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            child: Text(content, style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, height: 1.55), maxLines: 4, overflow: TextOverflow.ellipsis),
-          ),
-          // Image
-          if (imageUrl != null)
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)),
-              child: SafeNetworkImage(url: imageUrl, height: 200, width: double.infinity, fit: BoxFit.cover),
-            ),
-          // Engagement
-          if (imageUrl == null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.favorite_border_rounded, size: 18, color: Color(0xFFE53935)),
-                  const SizedBox(width: 4),
-                  Text('$likes', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2, fontWeight: FontWeight.w700)),
-                  const SizedBox(width: 12),
-                  Icon(Icons.chat_bubble_outline_rounded, size: 16, color: context.c.ink3),
-                  const SizedBox(width: 4),
-                  Text('$comments', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  Icon(Icons.ios_share_rounded, size: 16, color: context.c.ink3),
-                ],
-              ),
-            ),
-        ],
-      ),
+        ),
+        Divider(height: 1, color: context.c.rule),
+      ],
     );
   }
 

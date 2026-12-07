@@ -4,7 +4,10 @@ import '../theme/app_typography.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
+import '../utils/post_format.dart';
+import '../widgets/location_picker_sheet.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/post_card.dart';
 
 class EditPostScreen extends StatefulWidget {
   final dynamic post;
@@ -26,12 +29,16 @@ class _EditPostScreenState extends State<EditPostScreen> {
 
   bool _isLoading = false;
 
+  /// Where the post is from; null once the author removes it.
+  String? _location;
+
   @override
   void initState() {
     super.initState();
     _contentController = TextEditingController(text: widget.post['content'] ?? '');
     final raw = widget.post['imageUrls'];
     _existingImageUrls = raw != null ? List<String>.from(raw as List) : [];
+    _location = postLocation(widget.post);
   }
 
   @override
@@ -45,6 +52,12 @@ class _EditPostScreenState extends State<EditPostScreen> {
     if (images.isNotEmpty) {
       setState(() => _newImages.addAll(images));
     }
+  }
+
+  Future<void> _pickLocation() async {
+    final picked = await showLocationPicker(context, current: _location);
+    if (picked == null || !mounted) return;
+    setState(() => _location = picked.isEmpty ? null : picked);
   }
 
   void _removeExistingImage(int index) {
@@ -72,6 +85,8 @@ class _EditPostScreenState extends State<EditPostScreen> {
       await ApiService().updatePost(widget.post['id'], {
         'content': _contentController.text.trim(),
         'imageUrls': allImageUrls,
+        // Always sent: null is how a place is taken off a post.
+        'locationName': _location,
       });
 
       if (mounted) Navigator.pop(context, true);
@@ -90,7 +105,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
     return Scaffold(
       backgroundColor: context.c.surface,
       appBar: AppBar(
-        title: Text('Edit Post', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 18)),
+        title: Text('Edit Post', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 18, color: context.c.ink)),
         backgroundColor: context.c.surface,
         elevation: 0,
         leading: IconButton(
@@ -109,6 +124,11 @@ class _EditPostScreenState extends State<EditPostScreen> {
                     onPressed: _contentController.text.trim().isEmpty ? null : _submitEdit,
                     style: FilledButton.styleFrom(
                       backgroundColor: context.c.brand,
+                      foregroundColor: context.c.onBrand,
+                      // The theme makes filled buttons full width. In a top bar
+                      // that has no width to give, so the bar failed to lay out
+                      // and both this button and the title vanished.
+                      minimumSize: const Size(0, 36),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                     ),
@@ -125,17 +145,30 @@ class _EditPostScreenState extends State<EditPostScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (_location != null) ...[
+                    LocationPill(
+                      place: _location!,
+                      onRemove: () => setState(() => _location = null),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(
                     controller: _contentController,
                     maxLines: null,
                     minLines: 5,
                     autofocus: true,
                     onChanged: (_) => setState(() {}),
-                    style: AppTypography.dmSans(fontSize: 17, height: 1.6),
+                    style: AppTypography.dmSans(fontSize: 17, height: 1.6, color: context.c.ink),
                     decoration: InputDecoration(
                       hintText: "What's on your mind?",
                       hintStyle: AppTypography.dmSans(color: context.c.ink3, fontSize: 17),
+                      // Plain text on the page, as in New Post: every border
+                      // state is cleared, or the theme's box comes back.
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      filled: false,
                       contentPadding: EdgeInsets.zero,
                     ),
                   ),
@@ -243,7 +276,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
           Container(
             decoration: BoxDecoration(
               color: context.c.surfaceRaised,
-              border: Border(top: BorderSide(color: context.c.ink3)),
+              border: Border(top: BorderSide(color: context.c.rule)),
             ),
             padding: EdgeInsets.only(
               left: 12, right: 12, top: 8,
@@ -252,6 +285,11 @@ class _EditPostScreenState extends State<EditPostScreen> {
             child: Row(
               children: [
                 _toolbarButton(Icons.photo_library_rounded, 'Add Photos', _pickImages),
+                _toolbarButton(
+                  Icons.location_on_rounded,
+                  _location == null ? 'Location' : 'Change location',
+                  _pickLocation,
+                ),
                 if (_newImages.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(left: 8),

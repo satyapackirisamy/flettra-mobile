@@ -16,6 +16,9 @@ enum PushDestination {
   /// A circle's page; the id is the group.
   group,
 
+  /// A feed post with its comments; the id is the post.
+  post,
+
   /// The buddy list, where requests are answered.
   buddies,
 
@@ -74,6 +77,10 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
   }
 
   final relatedId = read('relatedId');
+  // "Someone commented on your post" opens that post, at its comments.
+  if (relatedId != null && type == 'post_comment') {
+    return PushTarget(PushDestination.post, relatedId);
+  }
   if (relatedId != null && type.startsWith('ride_') && type != 'ride_request') {
     return PushTarget(PushDestination.ride, relatedId);
   }

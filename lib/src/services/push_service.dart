@@ -10,6 +10,7 @@ import '../screens/buddies_screen.dart';
 import '../screens/chat_screen.dart';
 import '../screens/group_details_screen.dart';
 import '../screens/notifications_screen.dart';
+import '../screens/post_detail_screen.dart';
 import '../screens/ride_details_screen.dart';
 import '../utils/push_routing.dart';
 import '../widgets/motion.dart';
@@ -191,6 +192,7 @@ class PushService {
         }),
       PushDestination.ride => RideDetailsScreen(rideId: id),
       PushDestination.group => GroupDetailsScreen(groupId: id),
+      PushDestination.post => PostDetailScreen(postId: id),
       PushDestination.buddies => const BuddiesScreen(),
       PushDestination.notifications => const NotificationsScreen(),
     };

@@ -254,8 +254,18 @@ class ApiService {
   Future<Response> getBalances(String rideId) => _dio.get('/expenses/ride/$rideId/balance');
 
   // Timeline
-  Future<Response> getGlobalTimeline() => _dio.get('/timeline/global');
-  Future<Response> getFriendsTimeline() => _dio.get('/timeline/friends');
+  Future<Response> getGlobalTimeline({int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/global', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getFriendsTimeline({int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/friends', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getUserPosts(String userId, {int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/user/$userId', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getPost(String id) => _dio.get('/timeline/$id');
+  Future<Response> getPostComments(String postId) => _dio.get('/timeline/$postId/comments');
+  Future<Response> addPostComment(String postId, String content) =>
+      _dio.post('/timeline/$postId/comments', data: {'content': content});
+  Future<Response> deletePostComment(String postId, String commentId) =>
+      _dio.delete('/timeline/$postId/comments/$commentId');
   Future<Response> createPost(Map<String, dynamic> data) => _dio.post('/timeline', data: data);
   Future<Response> updatePost(String id, Map<String, dynamic> data) => _dio.patch('/timeline/$id', data: data);
   Future<Response> deletePost(String id) => _dio.delete('/timeline/$id');

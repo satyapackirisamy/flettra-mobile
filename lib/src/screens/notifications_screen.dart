@@ -5,6 +5,7 @@ import '../services/api_service.dart';
 import 'ride_details_screen.dart';
 import 'buddies_screen.dart';
 import 'group_details_screen.dart';
+import 'post_detail_screen.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
 
@@ -53,6 +54,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final message = (n['message'] ?? '').toString().toLowerCase();
 
     if (relatedId == null) return;
+
+    // Checked before the group guess below, which reads the words of the
+    // notification: a comment that happens to mention a group is still a
+    // comment, and its id is a post's, not a group's.
+    if (type == 'post_comment') {
+      Navigator.push(context, fadeThroughRoute(PostDetailScreen(postId: '$relatedId')));
+      return;
+    }
 
     // Determine if this is a group notification by checking title/message
     final isGroupNotification = title.contains('group') || message.contains('group') ||
@@ -170,6 +179,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   _NotifIcon _getIconForType(Map<String, dynamic> n) {
     final type = n['type'] ?? '';
     final title = (n['title'] ?? '').toString().toLowerCase();
+
+    if (type == 'post_comment') {
+      return _NotifIcon(Icons.mode_comment_rounded, context.c.brand, context.c.brandWash);
+    }
 
     // Group notifications
     if (title.contains('group') || title.contains('join') && !title.contains('ride')) {

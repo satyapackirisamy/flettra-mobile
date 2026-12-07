@@ -4,6 +4,7 @@ import '../utils/money.dart';
 import '../theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import '../utils/share_sheet.dart';
 import 'package:dio/dio.dart' show Options;
 import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
@@ -388,10 +389,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                   centerTitle: true,
                   actions: [
                     if (_ride?['shareToken'] != null)
-                      IconButton(
-                        icon: Icon(Icons.share_rounded, color: context.c.brand, size: 22),
-                        tooltip: 'Share ride',
-                        onPressed: _shareRide,
+                      Builder(
+                        // Its own context: iOS anchors the share sheet to this button.
+                        builder: (button) => IconButton(
+                          icon: Icon(Icons.share_rounded, color: context.c.brand, size: 22),
+                          tooltip: 'Share ride',
+                          onPressed: () => _shareRide(shareOriginOf(button)),
+                        ),
                       ),
                     if (isDriver)
                       PopupMenuButton<String>(
@@ -1230,7 +1234,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   ///
   /// It also opens the system share sheet rather than silently writing to the
   /// clipboard, because "Share" that only copies is not what the icon promises.
-  Future<void> _shareRide() async {
+  Future<void> _shareRide(Rect? origin) async {
     final token = _ride?['shareToken']?.toString();
     if (token == null || token.isEmpty) return;
 
@@ -1247,6 +1251,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
             ? 'Join me on Flettra: $name\n$url'
             : 'Join me on Flettra — $name ($route)\n$url',
         subject: 'Join my ride on Flettra',
+        sharePositionOrigin: origin,
       );
     } catch (_) {
       // Share sheet unavailable (desktop / web): fall back to the clipboard.

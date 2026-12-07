@@ -78,13 +78,6 @@ class _ModerationSheetState extends State<_ModerationSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
-            Container(
-              width: 40, height: 4,
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(color: context.c.rule, borderRadius: BorderRadius.circular(2)),
-            ),
-
             if (_loading)
               Padding(padding: EdgeInsets.symmetric(vertical: 24), child: CircularProgressIndicator(color: context.c.brand))
             else ...[
@@ -93,7 +86,7 @@ class _ModerationSheetState extends State<_ModerationSheet> {
                 _SheetTile(
                   icon: Icons.flag_outlined,
                   label: 'Report post',
-                  color: const Color(0xFFEF4444),
+                  color: context.c.bad,
                   onTap: () => _showReportDialog(context),
                 ),
                 const Divider(height: 1),
@@ -113,7 +106,7 @@ class _ModerationSheetState extends State<_ModerationSheet> {
                 icon: Icons.block_outlined,
                 label: 'Block ${widget.targetName}',
                 subtitle: 'They won\'t be able to see your profile or contact you',
-                color: const Color(0xFFEF4444),
+                color: context.c.bad,
                 onTap: () => _showBlockConfirm(context),
               ),
 
@@ -336,7 +329,8 @@ class _SheetTile extends StatelessWidget {
       leading: Container(
         width: 40, height: 40,
         decoration: BoxDecoration(
-          color: color ?? context.c.ink.withOpacity(0.08),
+          // A wash of the tile's own colour, so the icon on top stays visible.
+          color: (color ?? context.c.ink).withOpacity(0.10),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Icon(icon, color: color ?? context.c.ink, size: 20),
