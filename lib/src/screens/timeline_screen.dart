@@ -502,18 +502,25 @@ class _TimelineScreenState extends State<TimelineScreen> {
             style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, height: 1.6),
           ),
           const SizedBox(height: 14),
+          // This row used to lead with a "READ FULL STORY" link that liked the
+          // post instead: the card already shows the whole text, so there was
+          // no story to open, and the heart beside it could not be tapped.
+          // The heart is now the like button, as on the photo cards.
           Row(
             children: [
-              GestureDetector(
-                onTap: () => _toggleLike(post),
-                child: Text('READ FULL STORY →', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.brand, letterSpacing: 0.3)),
+              IconButton(
+                icon: Icon(
+                    _likedByMe(post)
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    size: 20),
+                color: const Color(0xFFE53935),
+                tooltip: _likedByMe(post) ? 'Unlike' : 'Like',
+                onPressed: () => _toggleLike(post),
+                padding: const EdgeInsets.all(8),
+                constraints: const BoxConstraints(),
               ),
-              const Spacer(),
-              const Icon(Icons.favorite_border_rounded, size: 16, color: Color(0xFFE53935)),
-              const SizedBox(width: 4),
-              Text('$likes', style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w700)),
-              const SizedBox(width: 12),
-              Icon(Icons.ios_share_rounded, size: 16, color: context.c.ink3),
+              Text('$likes', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2, fontWeight: FontWeight.w700)),
             ],
           ),
         ],
