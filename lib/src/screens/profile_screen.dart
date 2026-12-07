@@ -14,7 +14,9 @@ import '../services/auth_service.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
 import 'onboarding_screen.dart';
-import 'analytics_screen.dart';
+import 'leaderboard_screen.dart';
+import '../utils/rider_stats.dart';
+import '../widgets/stats_panel.dart';
 import 'all_rides_screen.dart';
 import 'buddies_screen.dart';
 import '../widgets/avatar.dart';
@@ -53,6 +55,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   final ApiService _apiService = ApiService();
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _stats;
+  bool _statsFailed = false;
   List<dynamic> _myPosts   = [];
   List<dynamic> _myRides   = [];
   bool _isLoading   = true;
@@ -65,7 +68,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     // Nuke image cache every time the profile screen opens so the avatar always
     // fetches fresh from the server — never from a stale in-memory entry.
     PaintingBinding.instance.imageCache.clear();
@@ -93,9 +96,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     // Load stats, posts, and rides in parallel
     await Future.wait([
-      _apiService.getMyAnalytics().then((res) {
-        if (mounted) setState(() => _stats = res.data is Map ? res.data : null);
-      }).catchError((_) {}),
+      _loadStats(),
 
       // Your own posts. This used to take the newest six posts from everyone
       // and print your name on them.
@@ -107,6 +108,35 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         }
       }).catchError((_) {}),
     ]);
+  }
+
+  /// The numbers behind the header row and the Stats tab.
+  Future<void> _loadStats() async {
+    if (mounted && _statsFailed) setState(() => _statsFailed = false);
+    try {
+      final res = await _apiService.getMyAnalytics();
+      if (!mounted) return;
+      final data = res.data;
+      setState(() {
+        _stats = data is Map ? Map<String, dynamic>.from(data) : null;
+        _statsFailed = data is! Map;
+      });
+    } catch (_) {
+      // Numbers already on screen stay; only a first load shows the failure.
+      if (mounted) setState(() => _statsFailed = _stats == null);
+    }
+  }
+
+  void _openLeaderboard() {
+    final stats = RiderStats.from(_stats);
+    Navigator.push(
+      context,
+      fadeThroughRoute(LeaderboardScreen(
+        myId: _user?['id']?.toString(),
+        myRank: stats.rank,
+        myPoints: stats.points,
+      )),
+    );
   }
 
   Future<void> _loadMyPosts() async {
@@ -446,7 +476,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             _statDivider(),
                             _statCol('${distanceKm}km', 'KILOMETERS'),
                             _statDivider(),
-                            _statCol('$compass', 'SAGE POINTS'),
+                            _statCol('$compass', 'POINTS'),
                           ],
                         ),
                       ),
@@ -478,7 +508,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 indicatorColor: context.c.brand,
                 indicatorWeight: 3,
                 dividerColor: Colors.grey[100],
-                tabs: const [Tab(text: 'TIMELINE'), Tab(text: 'BUDDIES'), Tab(text: 'JOURNAL')],
+                // Four labels share a narrow phone's width; the default side
+                // padding would squeeze the longest one.
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                tabs: const [
+                  Tab(text: 'TIMELINE'),
+                  Tab(text: 'BUDDIES'),
+                  Tab(text: 'JOURNAL'),
+                  Tab(text: 'STATS'),
+                ],
               ),
             ),
             ),
@@ -491,6 +529,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             // Search, requests and a message button beside every name.
             const BuddiesScreen(embedded: true),
             _buildJournalTab(),
+            _buildStatsTab(),
           ],
         ),
           ))),
@@ -528,6 +567,23 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // ─── Stats Tab ────────────────────────────────────────────────────────────────
+
+  /// Points, rank, ride numbers, badges and top routes. These used to sit
+  /// behind three separate Settings entries that all opened the same screen.
+  Widget _buildStatsTab() {
+    return _tabList(
+      storageKey: 'stats',
+      itemCount: 1,
+      itemBuilder: (context, _) => StatsPanel(
+        stats: _stats == null ? null : RiderStats.from(_stats),
+        failed: _statsFailed,
+        onRetry: _loadStats,
+        onOpenLeaderboard: _openLeaderboard,
       ),
     );
   }
@@ -849,18 +905,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               ),
               const SizedBox(height: 12),
               const Divider(height: 1),
-              _settingsTile(Icons.analytics_rounded, 'My Analytics', 'Stats, insights & progress', () {
-                Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
-              }),
-              _settingsTile(Icons.emoji_events_rounded, 'Leaderboard', 'See how you rank globally', () {
-                Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
-              }),
-              _settingsTile(Icons.loyalty_rounded, 'Rewards', 'Check your Compass Points', () {
-                Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const AnalyticsScreen()));
-              }),
               _settingsTile(Icons.history_rounded, 'Trip History', 'View all your past trips', () {
                 Navigator.pop(context);
                 Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
