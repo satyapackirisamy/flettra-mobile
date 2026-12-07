@@ -7,6 +7,7 @@ import '../theme/flettra_colors.dart';
 import '../utils/rider_stats.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
+import 'rider_profile_screen.dart';
 
 /// The riders with the most compass points, opened from the rank on the
 /// Stats tab.
@@ -155,6 +156,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         final map = row is Map ? row : const {};
         final mine = myId != null && '${map['id']}' == myId;
         final name = '${map['name'] ?? ''}'.trim();
+        final riderId = '${map['id'] ?? ''}';
         return FadeSlideIn(
           index: (index - 1).clamp(0, 8),
           child: _Row(
@@ -167,6 +169,17 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 : 0,
             mine: mine,
             last: index == rows.length && !showOwnRow,
+            // A rider's row opens their page. Your own row does not: your
+            // page is the You tab you came from.
+            onTap: mine || riderId.isEmpty
+                ? null
+                : () => Navigator.push(
+                      context,
+                      fadeThroughRoute(RiderProfileScreen(
+                        userId: riderId,
+                        knownName: name.isEmpty ? null : name,
+                      )),
+                    ),
           ),
         );
       },
@@ -183,7 +196,11 @@ class _Row extends StatelessWidget {
     required this.mine,
     required this.last,
     this.avatarName,
+    this.onTap,
   });
+
+  /// Opens the rider's page. Null for a row that leads nowhere.
+  final VoidCallback? onTap;
 
   final int rank;
   final String name;
@@ -204,8 +221,13 @@ class _Row extends StatelessWidget {
     return Semantics(
       container: true,
       excludeSemantics: true,
+      button: onTap != null,
+      onTap: onTap,
       label: 'Rank $rank, $name, ${formatCount(points)} points',
-      child: Container(
+      child: Pressable(
+        onTap: onTap,
+        scale: 0.985,
+        child: Container(
         constraints: const BoxConstraints(minHeight: AppTouch.min + 8),
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
@@ -248,6 +270,7 @@ class _Row extends StatelessWidget {
                   .copyWith(color: c.ink),
             ),
           ],
+        ),
         ),
       ),
     );

@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import 'package:intl/intl.dart';
+import '../screens/rider_profile_screen.dart';
+import 'motion.dart';
 
 class ChatWidget extends StatefulWidget {
   final String? rideId;
@@ -221,6 +223,15 @@ class _ChatWidgetState extends State<ChatWidget> {
     );
   }
 
+  /// Opens the page of whoever sent a message.
+  void _openRider(String? id, String name) {
+    if (id == null || id.isEmpty || id == _userId) return;
+    Navigator.push(
+      context,
+      fadeThroughRoute(RiderProfileScreen(userId: id, knownName: name)),
+    );
+  }
+
   Widget _buildBubble(dynamic msg, int index) {
     final c          = context.c;
     final sender     = msg['sender'];
@@ -310,7 +321,10 @@ class _ChatWidgetState extends State<ChatWidget> {
             children: [
               if (!isMe)
                 isFirstFromSender
-                    ? Container(
+                    ? GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _openRider(senderId, senderName),
+                        child: Container(
                         width: 30,
                         height: 30,
                         margin: const EdgeInsets.only(right: AppSpacing.xs),
@@ -326,6 +340,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                               : 'U',
                           style: AppTypography.caption.copyWith(color: c.brand),
                         ),
+                        ),
                       )
                     : const SizedBox(width: 38),
               ConstrainedBox(
@@ -339,9 +354,13 @@ class _ChatWidgetState extends State<ChatWidget> {
                       Padding(
                         padding: const EdgeInsets.only(
                             left: AppSpacing.xxs, bottom: 3),
-                        child: Text(senderName,
-                            style:
-                                AppTypography.footnote.copyWith(color: c.ink3)),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _openRider(senderId, senderName),
+                          child: Text(senderName,
+                              style: AppTypography.footnote
+                                  .copyWith(color: c.ink3)),
+                        ),
                       ),
                     Opacity(opacity: pending ? 0.6 : 1, child: bubble),
                   ],

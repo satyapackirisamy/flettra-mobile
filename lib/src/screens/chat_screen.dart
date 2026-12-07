@@ -13,6 +13,7 @@ import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import 'rider_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final Map<String, dynamic> buddy;
@@ -247,6 +248,23 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+  /// A chat between two riders, as opposed to a ride's or a group's.
+  bool get _isDirect => widget.rideId == null && widget.groupId == null;
+
+  /// Opens a rider's page. [fromThisChat] is set when it is the rider this
+  /// chat is with, so their Message button comes back here.
+  void _openRider(String? id, String name, {bool fromThisChat = false}) {
+    if (id == null || id.isEmpty || id == _userId) return;
+    Navigator.push(
+      context,
+      fadeThroughRoute(RiderProfileScreen(
+        userId: id,
+        knownName: name,
+        fromChat: fromThisChat,
+      )),
+    );
+  }
+
   String get _chatTitle {
     if (widget.rideId != null)  return widget.buddy['name'] ?? 'Ride Chat';
     if (widget.groupId != null) return widget.buddy['name'] ?? 'Group Chat';
@@ -325,7 +343,24 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(width: AppSpacing.xxs),
 
-              // Avatar + presence dot
+              // Avatar, presence dot and name. In a chat between two riders
+              // this whole block opens the other rider's page.
+              Expanded(
+                child: Semantics(
+                  button: _isDirect,
+                  excludeSemantics: _isDirect,
+                  label: _isDirect ? '$_buddyName, opens their profile' : null,
+                  child: Pressable(
+                    onTap: _isDirect
+                        ? () => _openRider(
+                              widget.buddy['id']?.toString(),
+                              _buddyName,
+                              fromThisChat: true,
+                            )
+                        : null,
+                    scale: 0.985,
+                    child: Row(
+                      children: [
               Stack(
                 children: [
                   Container(
@@ -385,6 +420,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
+                ),
+              ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
 
@@ -536,6 +576,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       size: 32,
                       imageUrl: userPicture(sender),
                       name: displayName,
+                      onTap: () => _openRider(senderId, displayName,
+                          fromThisChat: _isDirect),
                     ),
                   )
                 : const SizedBox(width: 40),
@@ -551,10 +593,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 if (!isMe && isFirstFromSender)
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 4),
-                    child: Text(
-                      displayName,
-                      style: AppTypography.dmSans(
-                        fontSize: 12, fontWeight: FontWeight.w500, color: context.c.ink3,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openRider(senderId, displayName,
+                          fromThisChat: _isDirect),
+                      child: Text(
+                        displayName,
+                        style: AppTypography.dmSans(
+                          fontSize: 12, fontWeight: FontWeight.w500, color: context.c.ink3,
+                        ),
                       ),
                     ),
                   ),

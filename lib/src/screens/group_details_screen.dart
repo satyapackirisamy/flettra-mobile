@@ -8,6 +8,8 @@ import '../widgets/chat_widget.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
 import '../widgets/motion.dart';
+import '../theme/app_spacing.dart';
+import 'rider_profile_screen.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
@@ -82,6 +84,18 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     final full = '$first $last'.trim();
     if (full.isNotEmpty) return full;
     return user['email']?.toString().split('@')[0] ?? 'User';
+  }
+
+  /// What a tap on a member does: open their page. Null when the row carries
+  /// no id to open.
+  VoidCallback? _riderOpener(dynamic user) {
+    final id = user is Map ? user['id']?.toString() ?? '' : '';
+    if (id.isEmpty) return null;
+    return () => Navigator.push(
+          context,
+          fadeThroughRoute(
+              RiderProfileScreen(userId: id, knownName: _displayName(user))),
+        );
   }
 
   @override
@@ -186,7 +200,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   if (admin != null) ...[
                     Text('Admin', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.ink2)),
                     const SizedBox(height: 8),
-                    Container(
+                    Pressable(
+                      onTap: _riderOpener(admin),
+                      scale: 0.985,
+                      child: Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(14)),
                       child: Row(
@@ -197,14 +214,15 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                             child: Text(_displayName(admin)[0].toUpperCase(), style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand)),
                           ),
                           const SizedBox(width: 12),
-                          Text(_displayName(admin), style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
-                          const Spacer(),
+                          Expanded(child: Text(_displayName(admin), maxLines: 1, overflow: TextOverflow.ellipsis, style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15))),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(color: context.c.warnWash, borderRadius: BorderRadius.circular(8)),
                             child: Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                           ),
                         ],
+                      ),
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -215,8 +233,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: 12),
                   ...members.map((m) {
                     final isGroupAdmin = m['id'] == admin?['id'];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                    // A member's row opens their page. The row is a full
+                    // touch target tall; it used to be 36 and did nothing.
+                    return Pressable(
+                      onTap: _riderOpener(m),
+                      scale: 0.985,
+                      child: Container(
+                      constraints: const BoxConstraints(minHeight: AppTouch.min),
+                      color: Colors.transparent,
                       child: Row(
                         children: [
                           CircleAvatar(
@@ -229,6 +253,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           if (isGroupAdmin)
                             Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                         ],
+                      ),
                       ),
                     );
                   }),
@@ -244,7 +269,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                       decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(14)),
                       child: Row(
                         children: [
-                          Expanded(child: Text(_displayName(req['user']), style: AppTypography.dmSans(fontWeight: FontWeight.w700))),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _riderOpener(req['user']),
+                              child: Text(_displayName(req['user']), style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
+                            ),
+                          ),
                           IconButton(icon: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 28), onPressed: () => _respondToRequest(req['id'], 'accepted')),
                           IconButton(icon: const Icon(Icons.cancel_rounded, color: Colors.red, size: 28), onPressed: () => _respondToRequest(req['id'], 'rejected')),
                         ],
