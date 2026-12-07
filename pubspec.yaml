@@ -1,7 +1,7 @@
 name: flettra_mobile
 description: Flettra mobile application.
 publish_to: 'none'
-version: 1.0.5+10
+version: 1.0.10+21
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -35,6 +35,15 @@ dependencies:
   # "Share ride" to open the app instead of a web page — see
   # lib/src/utils/deep_links.dart.
   app_links: ^7.0.0
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
+  speech_to_text: ^7.4.0
+  pdf: ^3.12.0
+  path_provider: ^2.1.6
+  # Only here to hold it back: `pdf` needs archive below 4.1, and image 4.11
+  # calls an archive method that arrives later, so the two do not compile
+  # together. Drop this line once `pdf` allows a newer archive.
+  image: ">=4.5.0 <4.11.0"
 
 dev_dependencies:
   flutter_test:
@@ -45,6 +54,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/privacy_policy.html
+    - assets/branding/app_icon.png
   fonts:
     - family: DMSans
       fonts:

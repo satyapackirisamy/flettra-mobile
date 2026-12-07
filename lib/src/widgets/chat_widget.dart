@@ -3,10 +3,12 @@ import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../services/auth_service.dart';
 import 'package:intl/intl.dart';
+import '../screens/rider_profile_screen.dart';
+import 'motion.dart';
 
 class ChatWidget extends StatefulWidget {
   final String? rideId;
@@ -28,6 +30,7 @@ class _ChatWidgetState extends State<ChatWidget> {
 
   List<dynamic> _messages = [];
   IO.Socket?    _socket;
+  LiveSocket?   _live;
   String?       _userId;
 
 
@@ -39,16 +42,17 @@ class _ChatWidgetState extends State<ChatWidget> {
 
   @override
   void dispose() {
-    _socket?.disconnect();
-    _socket?.dispose();
+    _live?.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _setupChat() async {
-    final user = await _authService.getUser();
-    _userId = user['id']?.toString();
+    try {
+      final user = await _authService.getUser();
+      _userId = user['id']?.toString();
+    } catch (_) {}
 
     // Fetch history
     try {
@@ -67,26 +71,35 @@ class _ChatWidgetState extends State<ChatWidget> {
     } catch (_) {}
 
     // Connect socket
-    final token = await const FlutterSecureStorage().read(key: 'jwt_token');
-    _socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': false,
-      'auth': {'token': token},
-    });
-    _socket!.connect();
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _live = live;
+    _socket = live.socket;
 
+    // Listen once, join on every connect. Adding the listener inside
+    // onConnect would add another on each reconnect and show a message once
+    // per reconnect.
+    if (widget.rideId != null) {
+      _socket!.on('rideMessage', _onMsg);
+    } else if (widget.groupId != null) {
+      _socket!.on('groupMessage', _onMsg);
+    } else if (widget.buddyId != null) {
+      _socket!.on('buddyMessage', _onMsg);
+    }
     _socket!.onConnect((_) {
       if (widget.rideId != null) {
         _socket!.emit('joinRide', widget.rideId);
-        _socket!.on('rideMessage', _onMsg);
       } else if (widget.groupId != null) {
         _socket!.emit('joinGroup', widget.groupId);
-        _socket!.on('groupMessage', _onMsg);
       } else if (widget.buddyId != null) {
         _socket!.emit('joinBuddyChat', {'userId': _userId, 'buddyId': widget.buddyId});
-        _socket!.on('buddyMessage', _onMsg);
       }
     });
+    live.start();
   }
 
   void _onMsg(dynamic data) {
@@ -108,6 +121,9 @@ class _ChatWidgetState extends State<ChatWidget> {
   void _sendMessage() {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _socket == null) return;
+    // The socket holds a message written while it is down and sends it on
+    // reconnect, so make sure a reconnect is on its way.
+    if (!_socket!.connected) _live?.reconnectNow();
     if (widget.rideId != null) {
       _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
     } else if (widget.groupId != null) {
@@ -219,6 +235,15 @@ class _ChatWidgetState extends State<ChatWidget> {
     );
   }
 
+  /// Opens the page of whoever sent a message.
+  void _openRider(String? id, String name) {
+    if (id == null || id.isEmpty || id == _userId) return;
+    Navigator.push(
+      context,
+      fadeThroughRoute(RiderProfileScreen(userId: id, knownName: name)),
+    );
+  }
+
   Widget _buildBubble(dynamic msg, int index) {
     final c          = context.c;
     final sender     = msg['sender'];
@@ -247,22 +272,22 @@ class _ChatWidgetState extends State<ChatWidget> {
     // A run of messages from one person shows their name and avatar once.
     final isFirstFromSender = prevSenderId != senderId || newDay;
 
-    // Own messages are outlined rather than filled. A solid lime bubble on every
-    // line is the accent shouting; an outline still reads as "mine" and lets the
-    // message text stay ink, which is easier to read at length.
+    // Sent and received are told apart by fill, not by a hairline: your own
+    // messages sit on the brand colour with its on-colour text, everyone
+    // else's on the recessed grey. An outline of the same white as the other
+    // bubbles left the two looking alike.
+    final bubbleInk = isMe ? c.onBrand : c.ink;
+    final bubbleMeta = isMe ? c.onBrand.withValues(alpha: 0.78) : c.ink3;
     final bubble = Container(
       padding: const EdgeInsets.fromLTRB(
           AppSpacing.sm + 1, AppSpacing.xs + 1, AppSpacing.sm + 1, AppSpacing.xs),
       decoration: BoxDecoration(
-        color: c.surfaceRaised,
+        color: isMe ? c.brand : c.surfaceSunken,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(16),
           topRight: const Radius.circular(16),
           bottomLeft: Radius.circular(isMe ? 16 : 5),
           bottomRight: Radius.circular(isMe ? 5 : 16),
-        ),
-        border: Border.all(
-          color: isMe ? c.brand.withValues(alpha: 0.55) : c.rule,
         ),
       ),
       child: Column(
@@ -270,7 +295,7 @@ class _ChatWidgetState extends State<ChatWidget> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(content,
-              style: AppTypography.body.copyWith(color: c.ink, height: 1.35)),
+              style: AppTypography.body.copyWith(color: bubbleInk, height: 1.35)),
           const SizedBox(height: 2),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -278,13 +303,13 @@ class _ChatWidgetState extends State<ChatWidget> {
               Text(
                 pending ? 'Sending…' : timeStr,
                 style: AppTypography.caption.copyWith(
-                  color: pending ? c.ink3 : (isMe ? c.brand : c.ink3),
+                  color: bubbleMeta,
                   fontWeight: FontWeight.w500,
                 ),
               ),
               if (isMe && !pending) ...[
                 const SizedBox(width: AppSpacing.xxs),
-                Icon(Icons.done_all_rounded, size: 12, color: c.brand),
+                Icon(Icons.done_all_rounded, size: 12, color: bubbleMeta),
               ],
             ],
           ),
@@ -308,7 +333,10 @@ class _ChatWidgetState extends State<ChatWidget> {
             children: [
               if (!isMe)
                 isFirstFromSender
-                    ? Container(
+                    ? GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _openRider(senderId, senderName),
+                        child: Container(
                         width: 30,
                         height: 30,
                         margin: const EdgeInsets.only(right: AppSpacing.xs),
@@ -324,6 +352,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                               : 'U',
                           style: AppTypography.caption.copyWith(color: c.brand),
                         ),
+                        ),
                       )
                     : const SizedBox(width: 38),
               ConstrainedBox(
@@ -337,9 +366,13 @@ class _ChatWidgetState extends State<ChatWidget> {
                       Padding(
                         padding: const EdgeInsets.only(
                             left: AppSpacing.xxs, bottom: 3),
-                        child: Text(senderName,
-                            style:
-                                AppTypography.footnote.copyWith(color: c.ink3)),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _openRider(senderId, senderName),
+                          child: Text(senderName,
+                              style: AppTypography.footnote
+                                  .copyWith(color: c.ink3)),
+                        ),
                       ),
                     Opacity(opacity: pending ? 0.6 : 1, child: bubble),
                   ],

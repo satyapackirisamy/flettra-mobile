@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
 import '../widgets/avatar.dart';
+import '../widgets/location_picker_sheet.dart';
+import '../widgets/post_card.dart';
 
 class CreatePostScreen extends StatefulWidget {
   final Map<String, dynamic>? currentUser;
@@ -21,6 +23,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final List<XFile> _selectedImages = [];
   bool _isLoading = false;
   Map<String, dynamic>? _profile;
+
+  /// Where the post is from, if the author chose to say.
+  String? _location;
 
   @override
   void initState() {
@@ -52,6 +57,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     setState(() => _selectedImages.removeAt(index));
   }
 
+  /// The Location button used to do nothing at all.
+  Future<void> _pickLocation() async {
+    final picked = await showLocationPicker(context, current: _location);
+    if (picked == null || !mounted) return;
+    setState(() => _location = picked.isEmpty ? null : picked);
+  }
+
   Future<void> _submitPost() async {
     if (!_canPost) return;
     setState(() => _isLoading = true);
@@ -64,6 +76,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       await ApiService().createPost({
         'content': _contentController.text.trim(),
         if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
+        if (_location != null) 'locationName': _location,
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -175,6 +188,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         Text(name,
                           style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 15, color: context.c.ink),
                         ),
+                        if (_location != null) ...[
+                          const SizedBox(height: 6),
+                          LocationPill(
+                            place: _location!,
+                            onRemove: () => setState(() => _location = null),
+                          ),
+                        ],
                         const SizedBox(height: 4),
                         TextField(
                           controller: _contentController,
@@ -246,8 +266,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 const SizedBox(width: 4),
                 _mediaButton(
                   icon: Icons.location_on_rounded,
-                  label: 'Location',
-                  onTap: () {},
+                  label: _location == null ? 'Location' : 'Change location',
+                  onTap: _pickLocation,
                 ),
                 const Spacer(),
                 if (charCount > 0)

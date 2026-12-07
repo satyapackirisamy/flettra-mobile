@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
+import '../screens/destination_detail_screen.dart';
+import '../screens/post_detail_screen.dart';
 import '../screens/ride_details_screen.dart';
+import '../screens/rider_profile_screen.dart';
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 import '../utils/deep_links.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/motion.dart';
@@ -15,9 +19,11 @@ import '../widgets/motion.dart';
 /// links that arrive while the app is already running.
 ///
 /// A ride link carries a *share token*, not a ride id, so the token is resolved
-/// through the public `GET /rides/share/:token` endpoint before navigating. If
-/// the link arrives before the navigator is ready — which is the normal case on
-/// a cold start — it is held in [_pending] and drained on a later frame.
+/// through the public `GET /rides/share/:token` endpoint before navigating. A
+/// post, a rider and a place are opened by what the link names, and only for
+/// someone signed in: those screens show nothing to anyone else. If the link
+/// arrives before the navigator is ready — which is the normal case on a cold
+/// start — it is held in [_pending] and drained on a later frame.
 class DeepLinkService {
   DeepLinkService._();
   static final DeepLinkService instance = DeepLinkService._();
@@ -108,7 +114,34 @@ class DeepLinkService {
     switch (link.kind) {
       case DeepLinkKind.ride:
         await _openRide(navigator, link.value);
+      case DeepLinkKind.post:
+        await _openSignedIn(
+            navigator, () => PostDetailScreen(postId: link.value));
+      case DeepLinkKind.rider:
+        await _openSignedIn(
+            navigator, () => RiderProfileScreen(userId: link.value));
+      case DeepLinkKind.place:
+        await _openSignedIn(
+            navigator, () => DestinationDetailScreen(name: link.value));
     }
+  }
+
+  /// Opens a screen that needs an account. Someone signed out is told to sign
+  /// in, where the screen itself would only show a failed load.
+  Future<void> _openSignedIn(
+      NavigatorState navigator, Widget Function() screen) async {
+    var signedIn = false;
+    try {
+      signedIn = await AuthService().isAuthenticated();
+    } catch (e) {
+      debugPrint('[DeepLink] could not read the session: $e');
+    }
+    if (!navigator.mounted) return;
+    if (!signedIn) {
+      showError(navigator.context, 'Sign in to open that link.');
+      return;
+    }
+    await navigator.push(fadeThroughRoute(screen()));
   }
 
   Future<void> _openRide(NavigatorState navigator, String token) async {

@@ -7,6 +7,10 @@ import '../utils/snackbar_helper.dart';
 import '../widgets/chat_widget.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
+import '../widgets/motion.dart';
+import '../theme/app_spacing.dart';
+import 'rider_profile_screen.dart';
+import '../widgets/add_members_sheet.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
@@ -32,7 +36,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   }
 
   Future<void> _loadData() async {
-    _currentUser = await _auth.getUser();
+    try {
+      _currentUser = await _auth.getUser();
+    } catch (_) {}
     await _fetchDetails();
   }
 
@@ -70,6 +76,58 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     } catch (_) {}
   }
 
+  /// Opens the buddy picker. The admin's picks join at once; anyone else's
+  /// wait for the admin, and the message says which happened.
+  Future<void> _addMembers(Set<String> memberIds, Set<String> pendingIds, bool isAdmin) async {
+    final result = await showAddMembersSheet(
+      context,
+      groupId: widget.groupId,
+      memberIds: memberIds,
+      pendingIds: pendingIds,
+      isAdmin: isAdmin,
+    );
+    if (result == null || !mounted) return;
+
+    String riders(int n) => n == 1 ? '1 rider' : '$n riders';
+    if (result.added > 0) {
+      showSuccess(context, '${riders(result.added)} added to the circle');
+    } else if (result.requested > 0) {
+      showSuccess(context, '${riders(result.requested)} sent to the admin to approve');
+    }
+    _fetchDetails();
+  }
+
+  Future<void> _leaveCircle() async {
+    final userId = _currentUser?['id']?.toString();
+    if (userId == null) return;
+
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Leave this circle?'),
+        content: const Text('You will stop seeing its chat. You can ask to join again later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Stay')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            style: TextButton.styleFrom(foregroundColor: context.c.bad),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (leave != true || !mounted) return;
+
+    try {
+      await _api.leaveGroup(widget.groupId, userId);
+      if (!mounted) return;
+      showSuccess(context, 'You left the circle');
+      Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) showError(context, "Couldn't leave the circle. Try again.");
+    }
+  }
+
   String _displayName(dynamic user) {
     if (user == null) return 'User';
     final name = user['name'] as String?;
@@ -79,6 +137,18 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     final full = '$first $last'.trim();
     if (full.isNotEmpty) return full;
     return user['email']?.toString().split('@')[0] ?? 'User';
+  }
+
+  /// What a tap on a member does: open their page. Null when the row carries
+  /// no id to open.
+  VoidCallback? _riderOpener(dynamic user) {
+    final id = user is Map ? user['id']?.toString() ?? '' : '';
+    if (id.isEmpty) return null;
+    return () => Navigator.push(
+          context,
+          fadeThroughRoute(
+              RiderProfileScreen(userId: id, knownName: _displayName(user))),
+        );
   }
 
   @override
@@ -183,7 +253,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   if (admin != null) ...[
                     Text('Admin', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.ink2)),
                     const SizedBox(height: 8),
-                    Container(
+                    Pressable(
+                      onTap: _riderOpener(admin),
+                      scale: 0.985,
+                      child: Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(14)),
                       child: Row(
@@ -194,14 +267,15 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                             child: Text(_displayName(admin)[0].toUpperCase(), style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand)),
                           ),
                           const SizedBox(width: 12),
-                          Text(_displayName(admin), style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
-                          const Spacer(),
+                          Expanded(child: Text(_displayName(admin), maxLines: 1, overflow: TextOverflow.ellipsis, style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15))),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(color: context.c.warnWash, borderRadius: BorderRadius.circular(8)),
                             child: Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                           ),
                         ],
+                      ),
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -210,10 +284,48 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   // Members
                   Text('Members (${members.length})', style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
+                  if (isMember) ...[
+                    Semantics(
+                      button: true,
+                      label: 'Add members',
+                      excludeSemantics: true,
+                      child: Pressable(
+                        onTap: () => _addMembers(
+                          members.map((m) => '${m['id']}').toSet(),
+                          pendingRequests.map((r) => '${r['userId']}').toSet(),
+                          isAdmin,
+                        ),
+                        scale: 0.985,
+                        child: Container(
+                          height: AppTouch.min,
+                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: context.c.brandWash,
+                            borderRadius: AppRadius.cardR,
+                            border: Border.all(color: context.c.brand),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.person_add_alt_1_rounded, size: 20, color: context.c.brand),
+                              const SizedBox(width: AppSpacing.sm),
+                              Text('Add members', style: AppTypography.bodyStrong.copyWith(color: context.c.brand)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                  ],
                   ...members.map((m) {
                     final isGroupAdmin = m['id'] == admin?['id'];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                    // A member's row opens their page. The row is a full
+                    // touch target tall; it used to be 36 and did nothing.
+                    return Pressable(
+                      onTap: _riderOpener(m),
+                      scale: 0.985,
+                      child: Container(
+                      constraints: const BoxConstraints(minHeight: AppTouch.min),
+                      color: Colors.transparent,
                       child: Row(
                         children: [
                           CircleAvatar(
@@ -226,6 +338,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           if (isGroupAdmin)
                             Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                         ],
+                      ),
                       ),
                     );
                   }),
@@ -241,7 +354,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                       decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(14)),
                       child: Row(
                         children: [
-                          Expanded(child: Text(_displayName(req['user']), style: AppTypography.dmSans(fontWeight: FontWeight.w700))),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _riderOpener(req['user']),
+                              child: Text(_displayName(req['user']), style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
+                            ),
+                          ),
                           IconButton(icon: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 28), onPressed: () => _respondToRequest(req['id'], 'accepted')),
                           IconButton(icon: const Icon(Icons.cancel_rounded, color: Colors.red, size: 28), onPressed: () => _respondToRequest(req['id'], 'rejected')),
                         ],
@@ -253,7 +372,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: 24),
                   if (isMember) ...[
                     _actionCard(Icons.chat_bubble_outline_rounded, 'Group Chat', 'Message everyone', () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
+                      Navigator.push(context, fadeThroughRoute(Scaffold(
                         backgroundColor: context.c.surface,
                         appBar: AppBar(title: Text('Group Chat', style: AppTypography.dmSans(fontWeight: FontWeight.w800)), backgroundColor: context.c.surface, elevation: 0),
                         body: ChatWidget(groupId: widget.groupId, title: 'Chat'),
@@ -261,8 +380,20 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     }),
                     const SizedBox(height: 8),
                     _actionCard(Icons.directions_car_rounded, 'Plan a Ride', 'Create a ride with this group', () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRideScreen()));
+                      Navigator.push(context, slideUpRoute(const CreateRideScreen()));
                     }),
+                  ],
+
+                  if (isMember && !isAdmin) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: _leaveCircle,
+                        style: TextButton.styleFrom(foregroundColor: context.c.bad),
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: const Text('Leave circle'),
+                      ),
+                    ),
                   ],
 
                   const SizedBox(height: 100),

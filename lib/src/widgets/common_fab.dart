@@ -21,6 +21,7 @@ class CommonFab extends StatelessWidget {
 
   void _showCreateOptions(BuildContext context) {
     showModalBottomSheet(
+      showDragHandle: false,
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
@@ -53,7 +54,7 @@ class CommonFab extends StatelessWidget {
               context.c.routeWash,
               () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const CreatePostScreen()))
+                Navigator.push(context, slideUpRoute(const CreatePostScreen()))
                     .then((_) => onPostCreated?.call());
               }
             ),
@@ -67,7 +68,7 @@ class CommonFab extends StatelessWidget {
               const Color(0xFFFFF1EB),
                () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRideScreen()))
+                Navigator.push(context, slideUpRoute(const CreateRideScreen()))
                     .then((_) => onRideCreated?.call());
               }
             ),
@@ -81,7 +82,7 @@ class CommonFab extends StatelessWidget {
               context.c.okWash,
                () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const BuddiesScreen()));
+                Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
               }
             ),
             const SizedBox(height: 16),
@@ -205,26 +206,30 @@ class CommonFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: () => _showCreateOptions(context),
-      scale: 0.92,
-      child: Container(
-        width: 64,
-        height: 64,
-        decoration: BoxDecoration(
-          color: context.c.brand,
-          shape: BoxShape.circle,
-          // Was 0.4 at 15pt blur, which on the dark canvas spread into a halo
-          // rather than reading as a shadow.
-          boxShadow: [
-            BoxShadow(
-                color: context.c.brand.withValues(alpha: 0.24),
-                blurRadius: 14,
-                offset: const Offset(0, 6)),
-          ],
-          border: Border.all(color: context.c.surface, width: 3),
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Create',
+      child: Pressable(
+        onTap: () => _showCreateOptions(context),
+        scale: 0.92,
+        child: Container(
+          width: 62,
+          height: 62,
+          decoration: BoxDecoration(
+            // The lime as a fill, with near-black on it — the same pairing as
+            // the logo, and legible on both the light and the dark canvas.
+            color: c.highlight,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                  color: c.scrim.withValues(alpha: 0.18),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8)),
+            ],
+          ),
+          child: Icon(Icons.add_rounded, color: c.onHighlight, size: 30),
         ),
-        child: Icon(Icons.add_rounded, color: context.c.onBrand, size: 32),
       ),
     );
   }

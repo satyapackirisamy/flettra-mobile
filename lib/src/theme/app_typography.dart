@@ -16,6 +16,18 @@ abstract final class AppTypography {
 
   // ── The scale ─────────────────────────────────────────────────────────────
 
+  /// The one line that greets you on Home. 34 / 36, extra bold.
+  ///
+  /// Deliberately outside the working scale below: it is used once, on one
+  /// screen, and nothing else should reach for it.
+  static const TextStyle hero = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 34,
+    height: 36 / 34,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -1.3,
+  );
+
   /// Large screen titles. 24 / 29, bold.
   static const TextStyle display = TextStyle(
     fontFamily: fontFamily,

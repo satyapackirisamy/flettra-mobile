@@ -1,12 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'src/app.dart';
+import 'src/services/api_service.dart';
+import 'src/services/push_service.dart';
+import 'src/services/session.dart';
 import 'src/theme/theme_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Start waking the server now, while the app is still drawing its first
+  // screen. Not awaited: nothing here depends on the answer.
+  unawaited(ApiService.warmUp());
+
+  // Before anything reads the session: a reinstall must not inherit the last
+  // install's login.
+  await Session.clearIfFreshInstall();
+
   await themeController.load();
+
+  // Firebase has to be up before anything touches messaging. A failure here
+  // only switches push off; the app starts regardless.
+  await PushService.instance.init();
 
   runApp(const FlettraApp());
 }

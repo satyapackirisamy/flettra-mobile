@@ -10,16 +10,18 @@ class ThemeController extends ValueNotifier<ThemeMode> {
 
   static const _key = 'appearance_mode';
 
-  /// Flettra is dark by default, not dark as an option.
+  /// Flettra opens in Daylight.
   ///
-  /// The palette was chosen dark-first: the lime accent only works against a
-  /// near-black ground, and the product is opened in a moving vehicle, often at
-  /// night, often with a map on screen. Following the system would mean most
-  /// people never see the app it was designed to be.
+  /// It was dark-first until December 2026, on the reasoning that lime only
+  /// works on near-black. The Home redesign changed the premise: on a light
+  /// ground the lime is used as a fill ([FlettraColors.highlight]) rather than
+  /// as text, and the owner chose the bright look as the one people should
+  /// meet first.
   ///
-  /// Light remains available and is a real, legible theme — just not the
-  /// starting point.
-  static const ThemeMode defaultMode = ThemeMode.dark;
+  /// Dark (Nightshift) remains a real, complete theme under Appearance, and
+  /// anyone who already picked a mode keeps it — this only decides what a
+  /// person with no stored preference sees.
+  static const ThemeMode defaultMode = ThemeMode.light;
 
   /// Reads the stored preference. Safe to call before `runApp`; a failure here
   /// falls back to the default rather than blocking launch.
@@ -53,7 +55,7 @@ class ThemeController extends ValueNotifier<ThemeMode> {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
         'system' => ThemeMode.system,
-        // No stored preference yet — a first launch gets Nightshift.
+        // No stored preference yet — a first launch gets Daylight.
         _ => defaultMode,
       };
 

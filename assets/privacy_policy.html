@@ -5,18 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Privacy Policy – Flettra</title>
 <style>
+  /* Tokens mirror lib/src/theme/flettra_colors.dart. The lime only reads on
+     dark, which is why the light set swaps it for the deep olive the app's
+     own light theme uses. This page follows the device theme rather than the
+     app's toggle — a static asset cannot see ThemeController — so it must
+     stay legible either way. */
+  :root {
+    --brand: #43600A;
+    --header-bg: #43600A;
+    --header-ink: #FFFFFF;
+    --bg: #FFFFFF;
+    --ink: #12140F;
+    --ink2: #5C6156;
+    --ink3: #8D9385;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --brand: #B9F227;
+      --header-bg: #232D0C;
+      /* lime on the dark wash — the light theme's white would vanish here,
+         and on-brand near-black would be invisible */
+      --header-ink: #B9F227;
+      --bg: #0B0D0A;
+      --ink: #EDF2E6;
+      --ink2: #9AA692;
+      --ink3: #6B7565;
+    }
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-         background: #fff; color: #1a1a1a; line-height: 1.7; font-size: 15px; }
-  .header { background: #FF6B2C; padding: 40px 24px 32px; }
-  .header h1 { color: #fff; font-size: 26px; font-weight: 800; }
-  .header p  { color: rgba(255,255,255,0.85); font-size: 13px; margin-top: 6px; }
+         background: var(--bg); color: var(--ink); line-height: 1.7; font-size: 15px; }
+  .header { background: var(--header-bg); padding: 40px 24px 32px; }
+  .header h1 { color: var(--header-ink); font-size: 26px; font-weight: 800; }
+  .header p  { color: var(--header-ink); opacity: 0.85; font-size: 13px; margin-top: 6px; }
   .content { max-width: 720px; margin: 0 auto; padding: 32px 24px 60px; }
-  h2 { font-size: 17px; font-weight: 700; margin: 28px 0 10px; color: #FF6B2C; }
-  p, li { color: #444; margin-bottom: 8px; }
+  h2 { font-size: 17px; font-weight: 700; margin: 28px 0 10px; color: var(--brand); }
+  p, li { color: var(--ink2); margin-bottom: 8px; }
   ul { padding-left: 20px; margin-bottom: 8px; }
-  a { color: #FF6B2C; }
-  .updated { font-size: 12px; color: #999; margin-top: 40px; }
+  a { color: var(--brand); }
+  .updated { font-size: 12px; color: var(--ink3); margin-top: 40px; }
 </style>
 </head>
 <body>

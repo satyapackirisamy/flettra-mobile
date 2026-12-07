@@ -1,12 +1,17 @@
+import '../utils/ride_days.dart';
+import '../utils/ride_price.dart';
+import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
-import '../constants/locations.dart';
+import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/ride_cover.dart';
+import '../widgets/ride_form_parts.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
 
 class EditRideScreen extends StatefulWidget {
@@ -36,6 +41,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late DateTime _arrivalDate;
   late TransportMode _transportMode;
   late GenderPreference _genderPreference;
+  late RidePriceType _priceType;
   bool _isPrivateCircle = false;
   bool _isLoading   = false;
   bool _isUploading = false;
@@ -54,7 +60,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _priceController       = TextEditingController(text: (r['pricePerSeat']    ?? 0).toString());
     _descriptionController = TextEditingController(text: r['description'] as String? ?? '');
     _rulesController       = TextEditingController(text: r['rules']       as String? ?? '');
-    _coverImageController  = TextEditingController(text: r['coverImage']  as String? ?? '');
+    // The stock photo old rides were saved with counts as no photo here too.
+    final cover = r['coverImage'] as String? ?? '';
+    _coverImageController  = TextEditingController(text: cover == oldDefaultRideCover ? '' : cover);
+    _priceType             = ridePriceType(r);
 
     _selectedDate = _parseDateTime(r['departureDate'], r['departureTime']);
     _arrivalDate  = _parseDateTime(r['arrivalDate'],   r['arrivalTime'],
@@ -121,7 +130,8 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
   Future<void> _selectDateTime(bool isArrival) async {
     final initial = isArrival ? _arrivalDate : _selectedDate;
-    final date    = await showDatePicker(
+    // A same-day trip is back on the day it leaves, so only the time is asked.
+    final date    = isArrival && _sameDay ? _selectedDate : await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime.now().subtract(const Duration(days: 365)),
@@ -143,14 +153,27 @@ class _EditRideScreenState extends State<EditRideScreen> {
               _arrivalDate = _selectedDate.add(const Duration(hours: 4));
             }
           }
+          if (_sameDay) _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
         });
       }
     }
   }
 
-  int get _calculatedDuration {
-    final diff = _arrivalDate.difference(_selectedDate);
-    return diff.inDays > 0 ? diff.inDays : 1;
+  int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
+
+  /// "Same day trip?" is ticked: the ride comes back on the day it leaves.
+  /// It opens ticked for a ride that already does.
+  late bool _sameDay = rideDays(_selectedDate, _arrivalDate) == 1;
+
+  void _setSameDay(bool on) {
+    setState(() {
+      _sameDay = on;
+      if (on) {
+        _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
+      } else if (rideDays(_selectedDate, _arrivalDate) == 1) {
+        _arrivalDate = _arrivalDate.add(const Duration(days: 1));
+      }
+    });
   }
 
   Future<void> _updateRide() async {
@@ -174,6 +197,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
         'arrivalTime':     DateFormat('HH:mm').format(_arrivalDate),
         'seatsAvailable':  seats,
         'pricePerSeat':    price,
+        'priceType':       _priceType.apiValue,
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty)       'rules':       _rulesController.text.trim(),
         'transportMode':   _transportMode.value,
@@ -354,7 +378,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
                   Expanded(child: _buildDateCard('ARRIVAL', _arrivalDate, context.c.brand, true)),
                 ],
               ),
-              const SizedBox(height: 8),
+              SameDayCheck(value: _sameDay, onChanged: _setSameDay),
               Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -370,10 +394,28 @@ class _EditRideScreenState extends State<EditRideScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
+                  Expanded(flex: 2, child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
                   const SizedBox(width: 12),
-                  Expanded(child: _buildField(controller: _priceController, label: 'Est. Budget (₹)', icon: Icons.currency_rupee, keyboard: TextInputType.number, validator: null)),
+                  Expanded(
+                    flex: 3,
+                    child: _buildField(
+                      controller: _priceController,
+                      label: 'Per person',
+                      icon: Icons.currency_rupee,
+                      keyboard: TextInputType.number,
+                      validator: null,
+                      suffix: PriceTypeMenu(
+                        value: _priceType,
+                        onChanged: (type) => setState(() => _priceType = type),
+                      ),
+                    ),
+                  ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_priceType.label} per person. ${_priceType.organiserHint}',
+                style: AppTypography.footnote.copyWith(color: context.c.ink3),
               ),
               const SizedBox(height: 12),
 
@@ -615,18 +657,24 @@ class _EditRideScreenState extends State<EditRideScreen> {
     int maxLines = 1,
     TextInputType? keyboard,
     String? Function(String?)? validator,
+    Widget? suffix,
   }) {
     return TextFormField(
       controller: controller,
       maxLines: maxLines,
       keyboardType: keyboard,
       validator: validator,
+      style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
         prefixIcon: icon != null ? Icon(icon) : null,
+        suffixIcon: suffix == null
+            ? null
+            : Padding(padding: const EdgeInsets.only(right: 8), child: suffix),
+        suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
         alignLabelWithHint: maxLines > 1,
-        fillColor: Colors.grey[100],
+        fillColor: context.c.surfaceSunken,
         filled: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
@@ -642,10 +690,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
   }) {
     return DropdownButtonFormField<T>(
       value: value,
+      style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon),
-        fillColor: Colors.grey[100],
+        fillColor: context.c.surfaceSunken,
         filled: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
@@ -659,68 +708,20 @@ class _EditRideScreenState extends State<EditRideScreen> {
     required IconData icon,
     required TextEditingController controller,
   }) {
-    return Autocomplete<String>(
-      optionsBuilder: (TextEditingValue v) async {
-        if (v.text.length < 2) return const Iterable<String>.empty();
-        final local = indianCities
-            .where((c) => c.toLowerCase().contains(v.text.toLowerCase()))
-            .toList();
-        try {
-          final res = await Dio().get(
-            'https://nominatim.openstreetmap.org/search',
-            queryParameters: {'q': v.text, 'format': 'json', 'addressdetails': 1, 'limit': 10, 'countrycodes': 'in'},
-          );
-          if (res.statusCode == 200) {
-            final networkCities = (res.data as List).map((item) {
-              final addr = item['address'];
-              return addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['state'] ?? item['display_name'];
-            }).whereType<String>().toSet();
-            return {...local, ...networkCities}.toList();
-          }
-        } catch (_) {}
-        return local;
-      },
-      onSelected: (s) => controller.text = s,
-      fieldViewBuilder: (ctx, textCtrl, focusNode, _) {
-        if (textCtrl.text != controller.text) textCtrl.text = controller.text;
-        textCtrl.addListener(() => controller.text = textCtrl.text);
-        return TextFormField(
-          controller: textCtrl,
-          focusNode: focusNode,
-          decoration: InputDecoration(
-            labelText: label,
-            prefixIcon: Icon(icon),
-            fillColor: Colors.grey[100],
-            filled: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-          ),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-        );
-      },
-      optionsViewBuilder: (ctx, onSel, options) => Align(
-        alignment: Alignment.topLeft,
-        child: Material(
-          elevation: 8,
-          borderRadius: BorderRadius.circular(16),
-          child: SizedBox(
-            width: (MediaQuery.of(ctx).size.width - 64) / 2,
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: options.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) {
-                final opt = options.elementAt(i);
-                return ListTile(
-                  dense: true,
-                  title: Text(opt, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  onTap: () => onSel(opt),
-                );
-              },
-            ),
-          ),
-        ),
+    return PlacesAutocompleteField(
+      controller: controller,
+      hint: label,
+      icon: icon,
+      textStyle: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
+      decorationBuilder: (hint, ico) => InputDecoration(
+        labelText: hint,
+        prefixIcon: Icon(ico),
+        fillColor: context.c.surfaceSunken,
+        filled: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
       ),
+      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+      dropdownMaxWidth: (MediaQuery.of(context).size.width - 64) / 2,
     );
   }
 }

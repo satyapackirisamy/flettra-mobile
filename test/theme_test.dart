@@ -23,11 +23,22 @@ void main() {
     }
   });
 
-  test('Flettra is dark by default', () {
-    // Nightshift is a dark-first palette: the lime accent only works against a
-    // near-black ground. Defaulting to system would mean most people never see
-    // the app as designed.
-    expect(ThemeController.defaultMode, ThemeMode.dark);
+  test('Flettra opens in Daylight by default', () {
+    // Changed from dark in December 2026 with the Home redesign. Defaulting to
+    // system would mean the look depends on the phone rather than on a choice.
+    expect(ThemeController.defaultMode, ThemeMode.light);
+  });
+
+  test('the lime highlight is a fill in both themes, never the text brand', () {
+    for (final c in [FlettraColors.light, FlettraColors.dark]) {
+      expect(c.highlight.computeLuminance(), greaterThan(0.6),
+          reason: 'highlight must stay the bright lime');
+      expect(c.onHighlight.computeLuminance(), lessThan(0.05),
+          reason: 'only near-black is legible on the lime');
+      expect((c.onInk.computeLuminance() - c.ink.computeLuminance()).abs(),
+          greaterThan(0.6),
+          reason: 'onInk must contrast with an ink fill');
+    }
   });
 
   test('light and dark are actually different', () {

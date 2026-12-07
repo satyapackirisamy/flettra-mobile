@@ -23,7 +23,11 @@ case "$TARGET" in
     ;;
   --chrome)
     API_URL="http://localhost:${PORT}"
-    DEVICE_ARGS=(-d chrome)
+    # Flutter picks a random web dev-server port every run unless pinned,
+    # which breaks the Google Maps API key's HTTP-referrer allowlist on
+    # every single launch. Pin it so the referrer only has to be
+    # whitelisted once, at http://localhost:61704/*.
+    DEVICE_ARGS=(-d chrome --web-port=61704)
     ;;
   --macos)
     API_URL="http://localhost:${PORT}"

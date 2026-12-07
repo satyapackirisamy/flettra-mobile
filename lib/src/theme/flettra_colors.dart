@@ -15,11 +15,14 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     required this.brand,
     required this.brandWash,
     required this.onBrand,
+    required this.highlight,
+    required this.onHighlight,
     required this.route,
     required this.routeWash,
     required this.ink,
     required this.ink2,
     required this.ink3,
+    required this.onInk,
     required this.surface,
     required this.surfaceSunken,
     required this.surfaceRaised,
@@ -43,6 +46,18 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
   /// Foreground on top of [brand].
   final Color onBrand;
 
+  /// The logo's lime, as a fill. One emphatic thing per screen: the create
+  /// button, the stub of a ticket, the mark under a headline word.
+  ///
+  /// Separate from [brand] because in the light theme [brand] has to be the
+  /// deep olive — lime is unreadable as text or as a small label on white —
+  /// while a lime *fill* with [onHighlight] on it reads well on both grounds.
+  /// Never use it as a text colour.
+  final Color highlight;
+
+  /// Foreground on top of [highlight].
+  final Color onHighlight;
+
   /// "Something is moving" — live tracking, map polylines, the departure
   /// timeline, shared location. Distinct from [brand], which means "act".
   final Color route;
@@ -56,6 +71,11 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
 
   /// Tertiary text — metadata, placeholders, disabled glyphs.
   final Color ink3;
+
+  /// Foreground on top of an [ink] fill — the selected filter chip, a "Full"
+  /// badge, a "+11" bubble. Surface tokens are backgrounds and must not be
+  /// borrowed for this, which is why it has its own name.
+  final Color onInk;
 
   /// Default screen background.
   final Color surface;
@@ -85,18 +105,21 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
   // ── Light ────────────────────────────────────────────────────────────────
 
   static const FlettraColors light = FlettraColors(
-    // Nightshift's daylight counterpart. Lime is unreadable as text on a light
-    // ground, so in this mode the brand resolves to the deep olive end of the
-    // same hue — legible as a label and usable as a fill with white on top.
-    // Dark is the default; this exists for anyone who forces light.
+    // Daylight — the default. Lime is unreadable as text on a light ground, so
+    // here the brand resolves to the deep olive end of the same hue: legible
+    // as a label and usable as a fill with white on top. The lime itself
+    // survives as [highlight], a fill that always carries [onHighlight].
     brand: Color(0xFF43600A),
     brandWash: Color(0xFFEDF6D5),
     onBrand: Color(0xFFFFFFFF),
+    highlight: Color(0xFFC5F12E),
+    onHighlight: Color(0xFF11150D),
     route: Color(0xFF1A56B8),
     routeWash: Color(0xFFE6EEFB),
     ink: Color(0xFF12140F),
     ink2: Color(0xFF5C6156),
     ink3: Color(0xFF8D9385),
+    onInk: Color(0xFFFFFFFF),
     surface: Color(0xFFFFFFFF),
     surfaceSunken: Color(0xFFF3F4EF),
     surfaceRaised: Color(0xFFFFFFFF),
@@ -120,12 +143,15 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     brand: Color(0xFFB9F227),
     brandWash: Color(0xFF232D0C),
     onBrand: Color(0xFF0F1405),
+    highlight: Color(0xFFB9F227),
+    onHighlight: Color(0xFF0F1405),
     // Movement reads blue so it never competes with the lime for attention.
     route: Color(0xFF7FB2FF),
     routeWash: Color(0xFF121C2E),
     ink: Color(0xFFEDF2E6),
     ink2: Color(0xFF9AA692),
     ink3: Color(0xFF6B7565),
+    onInk: Color(0xFF0B0D0A),
     surface: Color(0xFF161915),
     surfaceSunken: Color(0xFF0B0D0A),
     surfaceRaised: Color(0xFF161915),
@@ -145,11 +171,14 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     Color? brand,
     Color? brandWash,
     Color? onBrand,
+    Color? highlight,
+    Color? onHighlight,
     Color? route,
     Color? routeWash,
     Color? ink,
     Color? ink2,
     Color? ink3,
+    Color? onInk,
     Color? surface,
     Color? surfaceSunken,
     Color? surfaceRaised,
@@ -167,11 +196,14 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       brand: brand ?? this.brand,
       brandWash: brandWash ?? this.brandWash,
       onBrand: onBrand ?? this.onBrand,
+      highlight: highlight ?? this.highlight,
+      onHighlight: onHighlight ?? this.onHighlight,
       route: route ?? this.route,
       routeWash: routeWash ?? this.routeWash,
       ink: ink ?? this.ink,
       ink2: ink2 ?? this.ink2,
       ink3: ink3 ?? this.ink3,
+      onInk: onInk ?? this.onInk,
       surface: surface ?? this.surface,
       surfaceSunken: surfaceSunken ?? this.surfaceSunken,
       surfaceRaised: surfaceRaised ?? this.surfaceRaised,
@@ -195,11 +227,14 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       brand: l(brand, other.brand),
       brandWash: l(brandWash, other.brandWash),
       onBrand: l(onBrand, other.onBrand),
+      highlight: l(highlight, other.highlight),
+      onHighlight: l(onHighlight, other.onHighlight),
       route: l(route, other.route),
       routeWash: l(routeWash, other.routeWash),
       ink: l(ink, other.ink),
       ink2: l(ink2, other.ink2),
       ink3: l(ink3, other.ink3),
+      onInk: l(onInk, other.onInk),
       surface: l(surface, other.surface),
       surfaceSunken: l(surfaceSunken, other.surfaceSunken),
       surfaceRaised: l(surfaceRaised, other.surfaceRaised),

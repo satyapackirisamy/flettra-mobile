@@ -1,3 +1,6 @@
+import '../utils/ride_days.dart';
+import '../utils/ride_price.dart';
+import '../widgets/price_type_menu.dart';
 import 'package:dio/dio.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
@@ -10,6 +13,11 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
+import '../utils/ride_plan.dart';
+import '../widgets/plan_ride_box.dart';
+import '../widgets/ride_cover.dart';
+import '../widgets/ride_form_parts.dart';
+import 'ride_plan_screen.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -36,7 +44,17 @@ class CreateRideScreen extends StatefulWidget {
   final List<dynamic>? selectedMembers;
   final String? initialDestination;
   final String? initialImage;
-  const CreateRideScreen({super.key, this.selectedMembers, this.initialDestination, this.initialImage});
+
+  /// Where "Plan it for me" asks for plans. Tests pass their own.
+  final PlannerApi plannerApi;
+
+  const CreateRideScreen({
+    super.key,
+    this.selectedMembers,
+    this.initialDestination,
+    this.initialImage,
+    this.plannerApi = const PlannerApi(),
+  });
 
   @override
   State<CreateRideScreen> createState() => _CreateRideScreenState();
@@ -49,7 +67,6 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   final _originController = TextEditingController();
   final _destinationController = TextEditingController();
   final _nameController = TextEditingController();
-  final _seatsController = TextEditingController(text: '3');
   final _priceController = TextEditingController(text: '0');
   final _descriptionController = TextEditingController();
   final _rulesController = TextEditingController();
@@ -58,29 +75,43 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(hours: 1));
   DateTime _arrivalDate = DateTime.now().add(const Duration(days: 1, hours: 1));
   TransportMode _transportMode = TransportMode.bike;
+  RidePriceType _priceType = RidePriceType.budget;
   GenderPreference _genderPreference = GenderPreference.any;
   bool _isPrivateCircle = false; // Visibility: false = ANYONE, true = CIRCLE
-  bool _generateItinerary = false;
+
+  /// Seats on offer. The stepper keeps it between these two.
+  static const int _minSeats = 1;
+  static const int _maxSeats = 20;
+  int _seats = 3;
   bool _isLoading   = false;
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
+
+  /// The plan the rider chose with "Use this plan", kept so it can be saved
+  /// as the ride's itinerary once the ride exists.
+  RidePlan? _plan;
 
   final Map<String, String> _themes = {
     'Mountain': 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=800&auto=format&fit=crop',
     'Beach': 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=800&auto=format&fit=crop',
     'City': 'https://images.unsplash.com/photo-1449824913935-59a10b8d2000?q=80&w=800&auto=format&fit=crop',
-    'Road Trip': 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=800&auto=format&fit=crop',
+    // The same photograph the form used to save for every ride nobody chose
+    // a cover for. The marker on the end tells a ride that picked it on
+    // purpose from those, which now show the placeholder.
+    'Road Trip': 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=800&auto=format&fit=crop&chosen=1',
     'Countryside': 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?q=80&w=800&auto=format&fit=crop',
   };
 
   @override
   void initState() {
     super.initState();
-    _coverImageController.text = widget.initialImage ?? _themes['Road Trip']!;
+    // No cover until the rider picks one. A ride without one is drawn with
+    // the placeholder, never with a stock photograph of somewhere else.
+    _coverImageController.text = widget.initialImage ?? '';
     _destinationController.text = widget.initialDestination ?? '';
     _currentSelectedMembers = widget.selectedMembers != null ? List.from(widget.selectedMembers!) : [];
     if (_currentSelectedMembers.isNotEmpty) {
-      _seatsController.text = (4 - _currentSelectedMembers.length).clamp(1, 4).toString();
+      _seats = (4 - _currentSelectedMembers.length).clamp(1, 4);
       _descriptionController.text = "Group ride for: ${_currentSelectedMembers.map((m) => m['name']).join(', ')}";
     }
   }
@@ -90,7 +121,6 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     _originController.dispose();
     _destinationController.dispose();
     _nameController.dispose();
-    _seatsController.dispose();
     _priceController.dispose();
     _descriptionController.dispose();
     _rulesController.dispose();
@@ -101,21 +131,17 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   Future<void> _selectDateTime(BuildContext context, bool isArrival) async {
     final initial = isArrival ? _arrivalDate : _selectedDate;
     final first = isArrival ? _selectedDate : DateTime.now();
-    
-    final date = await showDatePicker(
+
+    // A same-day trip is back on the day it leaves, so only the time is asked.
+    final date = isArrival && _sameDay
+        ? _selectedDate
+        : await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: first,
       lastDate: DateTime.now().add(const Duration(days: 365)),
       builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(
-            primary: context.c.brand,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: context.c.ink,
-          ),
-        ),
+        data: Theme.of(context).copyWith(colorScheme: _pickerColorScheme(context)),
         child: child!,
       ),
     );
@@ -124,14 +150,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         context: context,
         initialTime: TimeOfDay.fromDateTime(initial),
         builder: (context, child) => Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: context.c.brand,
-              onPrimary: Colors.white,
-              surface: Colors.white,
-              onSurface: context.c.ink,
-            ),
-          ),
+          data: Theme.of(context).copyWith(colorScheme: _pickerColorScheme(context)),
           child: child!,
         ),
       );
@@ -145,14 +164,101 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                _arrivalDate = _selectedDate.add(const Duration(hours: 4));
             }
           }
+          // A same-day trip comes back on the day it leaves, whichever of
+          // the two was just changed.
+          if (_sameDay) _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
         });
       }
     }
   }
 
-  int get _calculatedDuration {
-    final diff = _arrivalDate.difference(_selectedDate);
-    return diff.inDays > 0 ? diff.inDays : 1;
+  /// Colour scheme for the date/time picker dialogs.
+  ///
+  /// This used to hard-code a light [ColorScheme] with `onSurface:
+  /// context.c.ink` — fine in light mode, but in the app's dark theme
+  /// `ink` is near-white, so it rendered near-white text on the
+  /// hard-coded white surface. Build the scheme from the app's own
+  /// tokens for whichever brightness is active so text always contrasts
+  /// with its surface.
+  ColorScheme _pickerColorScheme(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final base = isDark ? ColorScheme.dark() : ColorScheme.light();
+    return base.copyWith(
+      primary: context.c.brand,
+      onPrimary: context.c.onBrand,
+      surface: context.c.surfaceRaised,
+      onSurface: context.c.ink,
+    );
+  }
+
+  int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
+
+  /// "Same-day trip" is ticked: the ride comes back on the day it leaves.
+  bool _sameDay = false;
+
+  void _setSameDay(bool on) {
+    setState(() {
+      _sameDay = on;
+      if (on) {
+        _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
+      } else if (rideDays(_selectedDate, _arrivalDate) == 1) {
+        // Unticking means it is not a day trip after all: back the next day.
+        _arrivalDate = _arrivalDate.add(const Duration(days: 1));
+      }
+    });
+  }
+
+  /// The days the ride is published with: the plan's own count while the plan
+  /// still describes this ride, otherwise what the two dates work out to.
+  int get _days => _planStillFits ? _plan!.days : _calculatedDuration;
+
+  /// Shows a plan and, when the rider takes it, fills the form from it.
+  /// Everything it fills stays editable.
+  Future<void> _reviewPlan(RidePlan plan) async {
+    final use = await Navigator.of(context).push<bool>(
+      slideUpRoute<bool>(RidePlanScreen(plan: plan)),
+    );
+    if (use != true || !mounted) return;
+
+    final now = DateTime.now();
+    final day = plan.startDate;
+    // Rides leave early: 6 am on the day named, or tomorrow when none was.
+    var start = day != null
+        ? DateTime(day.year, day.month, day.day, 6)
+        : DateTime(now.year, now.month, now.day + 1, 6);
+    if (!start.isAfter(now)) start = now.add(const Duration(hours: 1));
+    final lastDay = start.add(Duration(days: plan.days - 1));
+
+    setState(() {
+      _plan = plan;
+      _nameController.text = plan.title;
+      _originController.text = plan.origin;
+      _destinationController.text = plan.destination;
+      _transportMode = plan.bike ? TransportMode.bike : TransportMode.car;
+      if (_currentSelectedMembers.isEmpty) {
+        _seats = plan.seatsToOffer.clamp(_minSeats, _maxSeats);
+      }
+      if (plan.perHeadInr > 0) {
+        _priceController.text = '${plan.perHeadInr}';
+        _priceType = RidePriceType.budget;
+      }
+      // A short description only. The days go to the ride's itinerary when
+      // it is published, and the packing and safety notes to its rules.
+      _descriptionController.text = plan.about;
+      if (plan.tips.isNotEmpty) _rulesController.text = plan.asRules;
+      _selectedDate = start;
+      _sameDay = plan.days == 1;
+      _arrivalDate = DateTime(lastDay.year, lastDay.month, lastDay.day, 20);
+    });
+    showSuccess(context, 'Plan added. Check the dates, then publish.');
+  }
+
+  /// The plan still describes this ride if the rider kept its two towns.
+  bool get _planStillFits {
+    final plan = _plan;
+    return plan != null &&
+        _originController.text.trim() == plan.origin &&
+        _destinationController.text.trim() == plan.destination;
   }
 
   Future<void> _pickAndUploadImage() async {
@@ -172,20 +278,20 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   Future<void> _submitRide() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final seats = int.tryParse(_seatsController.text.trim());
-    final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
-
-    if (seats == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid number of seats')),
-      );
+    // The description lives in a sheet now, so a missing one cannot be marked
+    // on the form. The sheet opens with the message instead.
+    if (_descriptionController.text.trim().isEmpty) {
+      await _openNotesSheet(askForDescription: true);
       return;
     }
+
+    final seats = _seats;
+    final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
 
     setState(() => _isLoading = true);
     try {
       // Send separated departureDate (YYYY-MM-DD) and departureTime (HH:mm)
-      await _apiService.client.post('/rides', data: {
+      final created = await _apiService.client.post('/rides', data: {
         if (_nameController.text.trim().isNotEmpty) 'name': _nameController.text.trim(),
         'origin': _originController.text.trim(),
         'destination': _destinationController.text.trim(),
@@ -195,17 +301,35 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         'arrivalTime': DateFormat('HH:mm').format(_arrivalDate),
         'seatsAvailable': seats,
         'pricePerSeat': price,
+        'priceType': _priceType.apiValue,
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty) 'rules': _rulesController.text.trim(),
         'transportMode': _transportMode.value,
         'genderPreference': _genderPreference.value,
         'visibility': _isPrivateCircle ? 'circle' : 'anyone',
-        'duration': _calculatedDuration,
-        'generateItinerary': _generateItinerary,
+        'duration': _days,
+        // "Plan it for me" writes the itinerary; the server is not asked for
+        // a second one.
+        'generateItinerary': false,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
         if (_currentSelectedMembers.isNotEmpty)
           'passengerIds': _currentSelectedMembers.map((m) => m['id']).toList(),
       });
+
+      // Saved as the ride's itinerary so joiners see the same day-by-day
+      // plan. The ride is already created, so a failure here is not an error
+      // for the rider: the host can still write the days on the ride page.
+      if (_planStillFits) {
+        final body = created.data;
+        final ride = body is Map && body['data'] is Map ? body['data'] : body;
+        final rideId = ride is Map ? ride['id'] : null;
+        if (rideId != null) {
+          try {
+            await _apiService.client
+                .patch('/itinerary/ride/$rideId', data: _plan!.asItinerary);
+          } catch (_) {}
+        }
+      }
 
       if (mounted) {
         showSuccess(context, 'Ride created successfully!');
@@ -233,468 +357,144 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     }
   }
 
+  // ─── What the option rows say ─────────────────────────────────────────────
 
+  String get _coverSummary {
+    final url = _coverImageController.text;
+    if (url.isEmpty) return 'Add';
+    for (final entry in _themes.entries) {
+      if (entry.value == url) return entry.key;
+    }
+    return 'Your photo';
+  }
 
-  // ─── Colors ───────────────────────────────────────────────────────────────
+  static const Map<GenderPreference, String> _genderLabels = {
+    GenderPreference.any: 'Any',
+    GenderPreference.maleOnly: 'Men only',
+    GenderPreference.femaleOnly: 'Women only',
+  };
+
+  String get _whoSummary {
+    final who = _isPrivateCircle ? 'My circle' : 'Anyone';
+    if (_genderPreference == GenderPreference.any) return who;
+    return '$who · ${_genderLabels[_genderPreference]}';
+  }
+
+  String get _notesSummary {
+    final name = _nameController.text.trim();
+    if (name.isNotEmpty) return name;
+    final about = _descriptionController.text.trim();
+    if (about.isNotEmpty) return about.split('\n').first;
+    return 'Add';
+  }
+
+  void _swapTowns() {
+    final from = _originController.text;
+    setState(() {
+      _originController.text = _destinationController.text;
+      _destinationController.text = from;
+    });
+  }
 
   // ─── Build ────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
+    final c = context.c;
     return Scaffold(
-      backgroundColor: context.c.surface,
+      backgroundColor: c.surface,
       appBar: AppBar(
-        backgroundColor: context.c.surface,
+        backgroundColor: c.surface,
         elevation: 0,
+        scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: GestureDetector(
-          onTap: () => Navigator.pop(context),
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: context.c.surfaceSunken,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(Icons.arrow_back_ios_new_rounded, size: 16, color: context.c.ink),
-          ),
+        toolbarHeight: 52,
+        centerTitle: true,
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => Navigator.pop(context),
+          icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: c.ink),
         ),
         title: Text(
-          'Create Ride',
-          style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 18, color: context.c.ink, letterSpacing: -0.4),
+          'New ride',
+          style: AppTypography.title.copyWith(color: c.ink),
         ),
-        centerTitle: true,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
-            child: GestureDetector(
-              onTap: _isLoading ? null : _submitRide,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                decoration: BoxDecoration(
-                  color: context.c.brand,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Center(
-                  child: _isLoading
-                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: context.c.surfaceRaised, strokeWidth: 2))
-                      : Text('Publish', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
+      // Pinned, and under the keyboard while one is open: the form keeps the
+      // room and the button is back as soon as the keyboard goes.
+      bottomNavigationBar: _publishBar(),
+      // Scrolls only when it has to: a short phone, a large text size, or an
+      // open keyboard. On an ordinary phone the whole form is on screen.
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.xxs,
+          AppSpacing.md,
+          AppSpacing.sm,
+        ),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-
-              // ── Cover Photo ───────────────────────────────────────────
-              _card([
-                _label('Cover Photo', Icons.photo_camera_rounded),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 96,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      GestureDetector(
-                        onTap: _isUploading ? null : _pickAndUploadImage,
-                        child: Container(
-                          width: 106,
-                          margin: const EdgeInsets.only(right: 10),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            color: context.c.brand.withOpacity(0.06),
-                            border: Border.all(color: context.c.brand.withOpacity(0.35), width: 1.5),
-                          ),
-                          child: _isUploading
-                              ? Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: context.c.brand, strokeWidth: 2)))
-                              : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                  Icon(Icons.add_photo_alternate_rounded, color: context.c.brand, size: 24),
-                                  const SizedBox(height: 5),
-                                  Text('Upload', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
-                                ]),
-                        ),
-                      ),
-                      ..._themes.entries.map((entry) {
-                        final isSelected = _coverImageController.text == entry.value;
-                        return GestureDetector(
-                          onTap: () => setState(() => _coverImageController.text = entry.value),
-                          child: Container(
-                            width: 140,
-                            margin: const EdgeInsets.only(right: 10),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              border: isSelected
-                                  ? Border.all(color: context.c.brand, width: 2.5)
-                                  : Border.all(color: Colors.transparent),
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(isSelected ? 12 : 14),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  SafeNetworkImage(url: entry.value, fit: BoxFit.cover),
-                                  Container(
-                                    color: Colors.black.withOpacity(isSelected ? 0.3 : 0.45),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      entry.key,
-                                      style: AppTypography.dmSans(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
-                                    ),
-                                  ),
-                                  if (isSelected)
-                                    Positioned(
-                                      top: 6, right: 6,
-                                      child: Container(
-                                        width: 20, height: 20,
-                                        decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle),
-                                        child: Icon(Icons.check_rounded, color: context.c.onBrand, size: 13),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ],
+              // Shown only when the server has planning on.
+              PlanRidePill(onPlan: _reviewPlan, api: widget.plannerApi),
+              _routeCard(),
+              const SizedBox(height: AppSpacing.sm - 2),
+              _datesCard(),
+              const SizedBox(height: AppSpacing.sm - 2),
+              _seatsAndBudget(),
+              const SizedBox(height: AppSpacing.sm - 2),
+              SegmentedChoice<TransportMode>(
+                value: _transportMode,
+                onChanged: (mode) => setState(() => _transportMode = mode),
+                options: const [
+                  SegmentOption(
+                    value: TransportMode.bike,
+                    label: 'Bike',
+                    icon: Icons.two_wheeler_rounded,
                   ),
-                ),
-                if (_coverImageController.text.isNotEmpty && !_themes.values.contains(_coverImageController.text)) ...[
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Stack(
-                      children: [
-                        SafeNetworkImage(url: _coverImageController.text, height: 140, width: double.infinity, fit: BoxFit.cover),
-                        Positioned(
-                          bottom: 8, right: 8,
-                          child: GestureDetector(
-                            onTap: _pickAndUploadImage,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(16)),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                const Icon(Icons.photo_camera_rounded, color: Colors.white, size: 12),
-                                const SizedBox(width: 4),
-                                Text('Change', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
-                              ]),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  SegmentOption(
+                    value: TransportMode.car,
+                    label: 'Car',
+                    icon: Icons.directions_car_rounded,
                   ),
                 ],
-              ]),
-
-              // ── Passengers (if pre-selected) ──────────────────────────
-              if (_currentSelectedMembers.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _card([
-                  _label('Passengers', Icons.people_alt_rounded),
-                  const SizedBox(height: 10),
-                  ..._currentSelectedMembers.map((member) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 34, height: 34,
-                          decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(10)),
-                          child: Center(
-                            child: Text(
-                              (member['name'] as String).isNotEmpty ? member['name'][0].toUpperCase() : '?',
-                              style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.onBrand, fontSize: 14),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(member['name'] as String, style: AppTypography.dmSans(fontWeight: FontWeight.w600, color: context.c.ink))),
-                        GestureDetector(
-                          onTap: () => setState(() => _currentSelectedMembers.remove(member)),
-                          child: const Icon(Icons.remove_circle_outline_rounded, color: Colors.redAccent, size: 20),
-                        ),
-                      ],
-                    ),
-                  )),
-                ]),
-              ],
-
-              // ── Route ─────────────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('Route', Icons.route_rounded),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _nameController,
-                  style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
-                  decoration: _fieldDecor('Ride name (optional)', Icons.drive_file_rename_outline_rounded),
-                ),
-                const SizedBox(height: 10),
-                Row(
+              ),
+              const SizedBox(height: AppSpacing.sm - 2),
+              FormCard(
+                child: Column(
                   children: [
-                    Expanded(child: _buildLocationAutocomplete(label: 'From', icon: Icons.my_location_rounded, controller: _originController)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _buildLocationAutocomplete(label: 'To', icon: Icons.location_on_rounded, controller: _destinationController)),
-                  ],
-                ),
-              ]),
-
-              // ── Schedule ──────────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('Schedule', Icons.calendar_month_rounded),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(child: _dateTile(
-                      label: 'Departure',
-                      icon: Icons.flight_takeoff_rounded,
-                      date: _selectedDate,
-                      onTap: () => _selectDateTime(context, false),
-                    )),
-                    const SizedBox(width: 10),
-                    Expanded(child: _dateTile(
-                      label: 'Arrival',
-                      icon: Icons.flight_land_rounded,
-                      date: _arrivalDate,
-                      onTap: () => _selectDateTime(context, true),
-                    )),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: context.c.brand.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '$_calculatedDuration day${_calculatedDuration != 1 ? 's' : ''} trip',
-                      style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w700, color: context.c.brand),
-                    ),
-                  ),
-                ),
-              ]),
-
-              // ── Details ───────────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('Details', Icons.tune_rounded),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _seatsController,
-                        keyboardType: TextInputType.number,
-                        style: AppTypography.dmSans(fontWeight: FontWeight.w600, fontSize: 14, color: context.c.ink),
-                        decoration: _fieldDecor('Seats available', Icons.event_seat_rounded),
-                        validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                    if (_currentSelectedMembers.isNotEmpty)
+                      OptionRow(
+                        icon: Icons.group_rounded,
+                        title: 'Riding with',
+                        value: _currentSelectedMembers.length == 1
+                            ? '${_currentSelectedMembers.first['name']}'
+                            : '${_currentSelectedMembers.length} riders',
+                        onTap: _openMembersSheet,
                       ),
+                    OptionRow(
+                      icon: Icons.image_outlined,
+                      title: 'Cover photo',
+                      value: _coverSummary,
+                      onTap: _openCoverSheet,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _priceController,
-                        keyboardType: TextInputType.number,
-                        style: AppTypography.dmSans(fontWeight: FontWeight.w600, fontSize: 14, color: context.c.ink),
-                        decoration: _fieldDecor('Price per seat (₹, 0 = free)', Icons.currency_rupee_rounded),
-                        validator: (v) {
-                          if (v == null || v.trim().isEmpty) return null;
-                          final n = double.tryParse(v.trim());
-                          if (n == null || n < 0) return 'Enter a valid price';
-                          return null;
-                        },
-                      ),
+                    OptionRow(
+                      icon: Icons.groups_2_outlined,
+                      title: 'Who can join',
+                      value: _whoSummary,
+                      onTap: _openWhoSheet,
+                    ),
+                    OptionRow(
+                      icon: Icons.notes_rounded,
+                      title: 'Name, notes and rules',
+                      value: _notesSummary,
+                      onTap: _openNotesSheet,
+                      divider: false,
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                // Transport mode
-                Text('Transport', style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-                const SizedBox(height: 8),
-                Row(
-                  children: TransportMode.values.map((mode) {
-                    final selected = _transportMode == mode;
-                    return Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _transportMode = mode),
-                        child: Container(
-                          margin: EdgeInsets.only(right: mode != TransportMode.values.last ? 8 : 0),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          decoration: BoxDecoration(
-                            color: selected ? context.c.brand : context.c.surfaceSunken,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(mode.emoji, style: const TextStyle(fontSize: 16)),
-                              const SizedBox(width: 6),
-                              Text(mode.label, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: selected ? context.c.onBrand : context.c.ink2)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 12),
-                // Gender preference
-                Text('Traveler preference', style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-                const SizedBox(height: 8),
-                Row(
-                  children: GenderPreference.values.map((pref) {
-                    final selected = _genderPreference == pref;
-                    return Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _genderPreference = pref),
-                        child: Container(
-                          margin: EdgeInsets.only(right: pref != GenderPreference.values.last ? 6 : 0),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: selected ? context.c.brand.withOpacity(0.12) : context.c.surfaceSunken,
-                            borderRadius: BorderRadius.circular(10),
-                            border: selected ? Border.all(color: context.c.brand, width: 1.5) : null,
-                          ),
-                          child: Text(
-                            pref.label,
-                            textAlign: TextAlign.center,
-                            style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: selected ? context.c.brand : const Color(0xFF6B7280)),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ]),
-
-              // ── Preferences ───────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('Preferences', Icons.settings_rounded),
-                const SizedBox(height: 4),
-                _toggleRow(
-                  icon: _isPrivateCircle ? Icons.lock_outline_rounded : Icons.public_rounded,
-                  title: _isPrivateCircle ? 'Buddies & Groups Only' : 'Open to Anyone',
-                  subtitle: 'Who can see and join this ride',
-                  value: _isPrivateCircle,
-                  onChanged: (v) => setState(() => _isPrivateCircle = v),
-                ),
-                const Divider(height: 1),
-                _toggleRow(
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'AI Itinerary',
-                  subtitle: 'Auto-generate a travel plan',
-                  value: _generateItinerary,
-                  onChanged: (v) => setState(() => _generateItinerary = v),
-                  activeColor: const Color(0xFFF59E0B),
-                ),
-              ]),
-
-              // ── Description ───────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('About the Trip', Icons.description_rounded),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _descriptionController,
-                  maxLines: 3,
-                  style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
-                  decoration: InputDecoration(
-                    hintText: 'What\'s this trip about? Who should join?',
-                    hintStyle: AppTypography.dmSans(fontSize: 13, color: const Color(0xFFAFB8C4)),
-                    filled: true,
-                    fillColor: context.c.surfaceSunken,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    contentPadding: const EdgeInsets.all(14),
-                  ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please describe the trip' : null,
-                ),
-              ]),
-
-              // ── Rules ─────────────────────────────────────────────────
-              const SizedBox(height: 12),
-              _card([
-                _label('Rules & Guidelines', Icons.gavel_rounded),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _rulesController,
-                  maxLines: 2,
-                  style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
-                  decoration: InputDecoration(
-                    hintText: 'Optional — safety rules, packing list, etc.',
-                    hintStyle: AppTypography.dmSans(fontSize: 13, color: const Color(0xFFAFB8C4)),
-                    filled: true,
-                    fillColor: context.c.surfaceSunken,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    contentPadding: const EdgeInsets.all(14),
-                  ),
-                ),
-              ]),
-
-              // ── Submit ────────────────────────────────────────────────
-              const SizedBox(height: 24),
-              // The button had no fill at all: `gradient: _isLoading ? null :
-              // null` and `color: _isLoading ? grey : null` left the enabled
-              // state transparent, so all that rendered was a 16pt lime glow
-              // behind near-black label text on a near-black page. That is the
-              // "blurred and weird" button — it was, quite literally, only a
-              // blur. It is now a solid brand fill with a tight shadow.
-              Pressable(
-                onTap: _isLoading ? null : _submitRide,
-                scale: 0.985,
-                child: AnimatedContainer(
-                  duration: AppDuration.base,
-                  curve: Curves.easeOut,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: _isLoading ? context.c.surfaceSunken : context.c.brand,
-                    borderRadius: BorderRadius.circular(16),
-                    border: _isLoading
-                        ? Border.all(color: context.c.rule)
-                        : null,
-                    boxShadow: _isLoading
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: context.c.brand.withValues(alpha: 0.22),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                  ),
-                  child: Center(
-                    child: _isLoading
-                        ? SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                                color: context.c.brand, strokeWidth: 2.5))
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.rocket_launch_rounded,
-                                  color: context.c.onBrand, size: 18),
-                              const SizedBox(width: 10),
-                              Text('Publish Ride',
-                                  style: AppTypography.dmSans(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: context.c.onBrand,
-                                      letterSpacing: -0.2)),
-                            ],
-                          ),
-                  ),
                 ),
               ),
-              const SizedBox(height: 16),
             ],
           ),
         ),
@@ -702,125 +502,756 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     );
   }
 
-  // ─── Helpers ──────────────────────────────────────────────────────────────
+  // ─── Blocks of the form ───────────────────────────────────────────────────
 
-  Widget _card(List<Widget> children) {
+  Widget _publishBar() {
+    final c = context.c;
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 8, offset: Offset(0, 2))],
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-    );
-  }
-
-  Widget _label(String text, IconData icon) {
-    return Row(
-      children: [
-        Container(
-          width: 3, height: 16,
-          decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(2)),
+      decoration: BoxDecoration(color: c.surface),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.xs,
+          AppSpacing.md,
+          AppSpacing.sm,
         ),
-        const SizedBox(width: 8),
-        Icon(icon, size: 15, color: context.c.brand),
-        const SizedBox(width: 6),
-        Flexible(child: Text(text, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink, letterSpacing: -0.2))),
-      ],
-    );
-  }
-
-  InputDecoration _fieldDecor(String hint, IconData icon) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: AppTypography.dmSans(fontSize: 13, color: const Color(0xFFAFB8C4)),
-      prefixIcon: Icon(icon, size: 18, color: const Color(0xFFAFB8C4)),
-      filled: true,
-      fillColor: context.c.surfaceSunken,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: context.c.brand, width: 1.5)),
-      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFF43F5E), width: 1)),
-    );
-  }
-
-  Widget _dateTile({required String label, required IconData icon, required DateTime date, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: context.c.surfaceSunken,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+        child: FilledButton(
+          onPressed: _isLoading ? null : _submitRide,
+          style: FilledButton.styleFrom(
+            backgroundColor: c.brand,
+            foregroundColor: c.onBrand,
+            disabledBackgroundColor: c.surfaceSunken,
+            disabledForegroundColor: c.ink3,
+            minimumSize: const Size.fromHeight(52),
+            shape: const RoundedRectangleBorder(borderRadius: AppRadius.pillR),
+            textStyle: AppTypography.bodyStrong,
+          ),
+          child: _isLoading
+              ? SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.5,
+                    color: c.brand,
+                    semanticsLabel: 'Publishing',
+                  ),
+                )
+              : const Text('Publish ride'),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(icon, size: 12, color: context.c.brand),
-            const SizedBox(width: 4),
-            Text(label.toUpperCase(), style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w800, color: context.c.brand, letterSpacing: 0.6)),
-          ]),
-          const SizedBox(height: 6),
-          Text(DateFormat('dd MMM').format(date), style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700, color: context.c.ink)),
-          Text(DateFormat('HH:mm').format(date), style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-        ]),
       ),
     );
   }
 
-  Widget _toggleRow({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    Color? activeColor,
-  }) {
-    final color = activeColor ?? context.c.brand;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
+  Widget _routeCard() {
+    final c = context.c;
+    return FormCard(
+      child: Stack(
         children: [
-          Container(
-            width: 36, height: 36,
-            decoration: BoxDecoration(
-              color: value ? color.withOpacity(0.1) : context.c.surfaceSunken,
-              borderRadius: BorderRadius.circular(10),
+          Column(
+            children: [
+              _placeField(
+                label: 'From',
+                icon: Icons.my_location_rounded,
+                controller: _originController,
+                action: TextInputAction.next,
+              ),
+              Divider(height: 1, thickness: 1, indent: 44, color: c.ruleSoft),
+              _placeField(
+                label: 'To',
+                icon: Icons.location_on_rounded,
+                controller: _destinationController,
+                action: TextInputAction.done,
+              ),
+            ],
+          ),
+          Positioned(
+            right: AppSpacing.xxs,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: Semantics(
+                button: true,
+                label: 'Swap from and to',
+                child: Pressable(
+                  onTap: _swapTowns,
+                  child: SizedBox(
+                    width: AppTouch.min,
+                    height: AppTouch.min,
+                    child: Center(
+                      child: Container(
+                        key: const ValueKey('swap-towns'),
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.surfaceRaised,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: c.rule),
+                        ),
+                        child: Icon(Icons.swap_vert_rounded,
+                            size: 18, color: c.ink2),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            child: Icon(icon, size: 18, color: value ? color : const Color(0xFF9CA3AF)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.ink)),
-              Text(subtitle, style: AppTypography.dmSans(fontSize: 11, color: const Color(0xFF9CA3AF))),
-            ]),
-          ),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            activeColor: color,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildLocationAutocomplete({
+  Widget _placeField({
     required String label,
     required IconData icon,
     required TextEditingController controller,
+    required TextInputAction action,
   }) {
+    final c = context.c;
     return PlacesAutocompleteField(
       controller: controller,
       hint: label,
       icon: icon,
-      textStyle: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
-      decorationBuilder: (hint, ico) => _fieldDecor(hint, ico),
+      textInputAction: action,
+      // Room for five towns between the field and an open keyboard.
+      dropdownMaxHeight: 200,
+      textStyle: AppTypography.bodyStrong.copyWith(color: c.ink),
       validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-      dropdownMaxWidth: (MediaQuery.of(context).size.width - 52) / 2,
+      decorationBuilder: (hint, ico) => InputDecoration(
+        labelText: hint,
+        labelStyle: AppTypography.body.copyWith(color: c.ink3),
+        // Drawn at three quarters of its size once it floats: 12 pt.
+        floatingLabelStyle: AppTypography.heading
+            .copyWith(color: c.ink3, fontWeight: FontWeight.w500),
+        prefixIcon: Icon(ico, size: 20, color: c.brand),
+        prefixIconConstraints:
+            const BoxConstraints(minWidth: 44, minHeight: AppTouch.min),
+        filled: false,
+        isDense: true,
+        // The swap button sits over the right end of both fields.
+        contentPadding: const EdgeInsets.fromLTRB(
+            0, AppSpacing.xs, AppTouch.min + AppSpacing.xs, AppSpacing.xs),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        errorStyle: AppTypography.footnote.copyWith(color: c.bad),
+      ),
+    );
+  }
+
+  Widget _datesCard() {
+    final c = context.c;
+    final days = _days;
+    return FormCard(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _dateSide(
+                  label: 'Leave',
+                  date: _selectedDate,
+                  onTap: () => _selectDateTime(context, false),
+                  end: false,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + 2,
+                  vertical: AppSpacing.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: c.brandWash,
+                  borderRadius: AppRadius.pillR,
+                ),
+                child: Text(
+                  '$days ${days == 1 ? 'day' : 'days'}',
+                  style: AppTypography.footnote
+                      .copyWith(color: c.brand, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Expanded(
+                child: _dateSide(
+                  label: 'Back',
+                  date: _arrivalDate,
+                  onTap: () => _selectDateTime(context, true),
+                  end: true,
+                ),
+              ),
+            ],
+          ),
+          Divider(height: 1, thickness: 1, color: c.ruleSoft),
+          SameDayCheck(value: _sameDay, onChanged: _setSameDay),
+        ],
+      ),
+    );
+  }
+
+  Widget _dateSide({
+    required String label,
+    required DateTime date,
+    required VoidCallback onTap,
+    required bool end,
+  }) {
+    final c = context.c;
+    final day = DateFormat('EEE d MMM').format(date);
+    final time = DateFormat('h:mm a').format(date).toLowerCase();
+    return Semantics(
+      button: true,
+      label: '$label, $day, $time',
+      hint: 'Change the date and time',
+      child: Pressable(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(color: c.surfaceRaised),
+          child: ExcludeSemantics(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment:
+                  end ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                FormLabel(label),
+                Text(
+                  day,
+                  textAlign: end ? TextAlign.end : TextAlign.start,
+                  style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                ),
+                Text(
+                  time,
+                  style: AppTypography.footnote.copyWith(color: c.ink3),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _seatsAndBudget() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final seats = SeatStepper(
+          value: _seats,
+          min: _minSeats,
+          max: _maxSeats,
+          onChanged: (value) => setState(() => _seats = value),
+        );
+        final budget = _budgetTile();
+        // Side by side wherever both fit; one over the other on a very narrow
+        // phone or at a large text size, where each needs the full width.
+        final scale = MediaQuery.textScalerOf(context).scale(1);
+        if (constraints.maxWidth / scale < 310) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              seats,
+              const SizedBox(height: AppSpacing.sm - 2),
+              budget,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: seats),
+            const SizedBox(width: AppSpacing.sm - 2),
+            Expanded(child: budget),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _budgetTile() {
+    final c = context.c;
+    return FormCard(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.sm, AppSpacing.xs - 2, AppSpacing.xs, AppSpacing.xs - 2),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const FormLabel('Per head'),
+            Row(
+              children: [
+                ExcludeSemantics(
+                  child: Text('₹',
+                      style: AppTypography.heading.copyWith(color: c.ink2)),
+                ),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: Semantics(
+                    label: '${_priceType.label} per head, in rupees',
+                    child: TextFormField(
+                      controller: _priceController,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      style: AppTypography.heading.copyWith(color: c.ink),
+                      // "0" is a placeholder for "not decided": typing over
+                      // it should replace it, not follow it.
+                      onTap: () {
+                        if (_priceController.text == '0') {
+                          _priceController.selection = const TextSelection(
+                              baseOffset: 0, extentOffset: 1);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        hintText: '0',
+                        hintStyle:
+                            AppTypography.heading.copyWith(color: c.ink3),
+                        filled: false,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        errorStyle:
+                            AppTypography.footnote.copyWith(color: c.bad),
+                        errorMaxLines: 2,
+                      ),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) return null;
+                        final n = double.tryParse(v.trim());
+                        if (n == null || n < 0) return 'Enter a valid price';
+                        return null;
+                      },
+                    ),
+                  ),
+                ),
+                // The amount and what it means are one answer, so the
+                // Budget / Cost choice sits beside it.
+                PriceTypeMenu(
+                  value: _priceType,
+                  onChanged: (type) => setState(() => _priceType = type),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─── Sheets ───────────────────────────────────────────────────────────────
+
+  InputDecoration _sheetField(String hint, {String? error}) {
+    final c = context.c;
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: AppRadius.chipR,
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: AppTypography.body.copyWith(color: c.ink3),
+      errorText: error,
+      errorStyle: AppTypography.footnote.copyWith(color: c.bad),
+      filled: true,
+      fillColor: c.surfaceSunken,
+      contentPadding: const EdgeInsets.all(AppSpacing.sm),
+      border: border(c.rule),
+      enabledBorder: border(c.rule),
+      focusedBorder: border(c.brand, 1.5),
+      errorBorder: border(c.bad),
+      focusedErrorBorder: border(c.bad, 1.5),
+    );
+  }
+
+  Widget _sheetLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.xxs + 2),
+        child: Text(
+          text,
+          style: AppTypography.footnote.copyWith(color: context.c.ink2),
+        ),
+      );
+
+  Future<void> _openCoverSheet() async {
+    await showFormSheet(
+      context,
+      title: 'Cover photo',
+      builder: (_) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          final c = sheetContext.c;
+          final current = _coverImageController.text;
+          final ownPhoto =
+              current.isNotEmpty && !_themes.values.contains(current);
+
+          Future<void> upload() async {
+            final done = _pickAndUploadImage();
+            setSheet(() {});
+            await done;
+            if (sheetContext.mounted) setSheet(() {});
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 96,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    Semantics(
+                      button: true,
+                      label: 'Upload your own photo',
+                      child: Pressable(
+                        onTap: _isUploading ? null : upload,
+                        child: Container(
+                          width: 104,
+                          margin: const EdgeInsets.only(right: AppSpacing.xs),
+                          decoration: BoxDecoration(
+                            color: c.brandWash,
+                            borderRadius: AppRadius.cardR,
+                            border: Border.all(color: c.brand),
+                          ),
+                          child: ExcludeSemantics(
+                            child: _isUploading
+                                ? Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2, color: c.brand),
+                                    ),
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.add_photo_alternate_rounded,
+                                          color: c.brand, size: 24),
+                                      const SizedBox(height: AppSpacing.xxs),
+                                      Text(
+                                        'Upload',
+                                        style: AppTypography.footnote.copyWith(
+                                          color: c.brand,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final entry in _themes.entries)
+                      Semantics(
+                        button: true,
+                        selected: current == entry.value,
+                        label: entry.key,
+                        child: Pressable(
+                          onTap: () {
+                            setState(
+                                () => _coverImageController.text = entry.value);
+                            setSheet(() {});
+                          },
+                          child: Container(
+                            width: 136,
+                            margin:
+                                const EdgeInsets.only(right: AppSpacing.xs),
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: c.surfaceSunken,
+                              borderRadius: AppRadius.cardR,
+                              border: Border.all(
+                                color: current == entry.value
+                                    ? c.brand
+                                    : c.rule,
+                                width: current == entry.value ? 2.5 : 1,
+                              ),
+                            ),
+                            child: ExcludeSemantics(
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  SafeNetworkImage(
+                                      url: entry.value, fit: BoxFit.cover),
+                                  // Darkened so the name reads over any photo.
+                                  ColoredBox(
+                                    color: c.scrim,
+                                    child: Center(
+                                      child: Text(
+                                        entry.key,
+                                        style: AppTypography.footnote.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (current == entry.value)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        width: 20,
+                                        height: 20,
+                                        decoration: BoxDecoration(
+                                          color: c.brand,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(Icons.check_rounded,
+                                            color: c.onBrand, size: 14),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (ownPhoto) ...[
+                const SizedBox(height: AppSpacing.sm),
+                ClipRRect(
+                  borderRadius: AppRadius.cardR,
+                  child: SafeNetworkImage(
+                    url: current,
+                    height: 140,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  'Your photo is the cover. Upload again to change it.',
+                  style: AppTypography.footnote.copyWith(color: c.ink2),
+                ),
+              ],
+              if (current.isEmpty) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: AppRadius.cardR,
+                      child: const SizedBox(
+                        width: 96,
+                        height: 64,
+                        child: RideCoverPlaceholder(),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        'No photo yet. Riders see this drawing until you add one.',
+                        style: AppTypography.footnote.copyWith(color: c.ink2),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () {
+                      setState(() => _coverImageController.text = '');
+                      setSheet(() {});
+                    },
+                    child: const Text('Remove photo'),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openWhoSheet() async {
+    await showFormSheet(
+      context,
+      title: 'Who can join',
+      builder: (_) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          void set(VoidCallback change) {
+            setState(change);
+            setSheet(() {});
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _sheetLabel('Visible to'),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: ChoiceCard(
+                        icon: Icons.public_rounded,
+                        title: 'Anyone',
+                        subtitle: 'All riders on Flettra',
+                        selected: !_isPrivateCircle,
+                        onTap: () => set(() => _isPrivateCircle = false),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: ChoiceCard(
+                        icon: Icons.lock_outline_rounded,
+                        title: 'My circle',
+                        subtitle: 'Buddies and groups only',
+                        selected: _isPrivateCircle,
+                        onTap: () => set(() => _isPrivateCircle = true),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              _sheetLabel('Riders'),
+              SegmentedChoice<GenderPreference>(
+                value: _genderPreference,
+                onChanged: (pref) => set(() => _genderPreference = pref),
+                options: [
+                  for (final pref in GenderPreference.values)
+                    SegmentOption(value: pref, label: _genderLabels[pref]!),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// Ride name, description and rules. With [askForDescription] the sheet
+  /// opens saying the description is missing, which is how Publish reports it.
+  Future<void> _openNotesSheet({bool askForDescription = false}) async {
+    var missing = askForDescription;
+    await showFormSheet(
+      context,
+      title: 'Name, notes and rules',
+      builder: (_) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          final c = sheetContext.c;
+          final style = AppTypography.body.copyWith(color: c.ink);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _sheetLabel('Ride name (optional)'),
+              TextField(
+                controller: _nameController,
+                style: style,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                decoration: _sheetField('Winter Spiti ride'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              _sheetLabel('About the trip'),
+              TextField(
+                controller: _descriptionController,
+                style: style,
+                autofocus: askForDescription,
+                minLines: 3,
+                maxLines: 5,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) {
+                  if (missing) setSheet(() => missing = false);
+                },
+                decoration: _sheetField(
+                  "What's this trip about? Who should join?",
+                  error: missing ? 'Please describe the trip' : null,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              _sheetLabel('Rules (optional)'),
+              TextField(
+                controller: _rulesController,
+                style: style,
+                minLines: 2,
+                maxLines: 4,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: _sheetField('Safety rules, packing list'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openMembersSheet() async {
+    await showFormSheet(
+      context,
+      title: 'Riding with',
+      builder: (_) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          final c = sheetContext.c;
+          if (_currentSelectedMembers.isEmpty) {
+            return Text(
+              'No one is added to this ride yet.',
+              style: AppTypography.callout.copyWith(color: c.ink2),
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final member in List<dynamic>.of(_currentSelectedMembers))
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: c.brandWash,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '${member['name'] ?? ''}'.isNotEmpty
+                            ? '${member['name']}'[0].toUpperCase()
+                            : '?',
+                        style:
+                            AppTypography.bodyStrong.copyWith(color: c.brand),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        '${member['name'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove ${member['name'] ?? 'rider'}',
+                      onPressed: () {
+                        setState(() => _currentSelectedMembers.remove(member));
+                        setSheet(() {});
+                      },
+                      icon: Icon(Icons.remove_circle_outline_rounded,
+                          color: c.bad),
+                    ),
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

@@ -5,7 +5,9 @@ import '../services/api_service.dart';
 import 'ride_details_screen.dart';
 import 'buddies_screen.dart';
 import 'group_details_screen.dart';
+import 'post_detail_screen.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/motion.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -53,17 +55,26 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     if (relatedId == null) return;
 
+    // Checked before the group guess below, which reads the words of the
+    // notification: a comment that happens to mention a group is still a
+    // comment, and its id is a post's, not a group's.
+    if (type == 'post_comment') {
+      Navigator.push(context, fadeThroughRoute(PostDetailScreen(postId: '$relatedId')));
+      return;
+    }
+
     // Determine if this is a group notification by checking title/message
     final isGroupNotification = title.contains('group') || message.contains('group') ||
+        title.contains('circle') ||
         title.contains('join') && !title.contains('ride');
 
     if (type == 'buddy_request' || type == 'buddy_accepted') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const BuddiesScreen()));
+      Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
     } else if (isGroupNotification) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => GroupDetailsScreen(groupId: relatedId)));
+      Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: relatedId)));
     } else if (type == 'ride_request' || type == 'ride_joined' || type == 'ride_accepted' ||
                type == 'ride_cancelled' || type == 'ride_completed' || type == 'ride_started') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => RideDetailsScreen(rideId: relatedId)));
+      Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: relatedId)));
     }
   }
 
@@ -169,6 +180,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   _NotifIcon _getIconForType(Map<String, dynamic> n) {
     final type = n['type'] ?? '';
     final title = (n['title'] ?? '').toString().toLowerCase();
+
+    if (type == 'post_comment') {
+      return _NotifIcon(Icons.mode_comment_rounded, context.c.brand, context.c.brandWash);
+    }
 
     // Group notifications
     if (title.contains('group') || title.contains('join') && !title.contains('ride')) {

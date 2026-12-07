@@ -20,6 +20,7 @@ class CloudinaryService {
   }) async {
     // 1. Ask user: gallery or camera
     final source = await showModalBottomSheet<ImageSource>(
+      showDragHandle: false,
       context: context,
       backgroundColor: Colors.transparent,
       builder: (_) => Container(

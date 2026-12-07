@@ -43,6 +43,10 @@ abstract final class AppRadius {
   static const double sheet = 20;
 
   /// Pills and avatars.
+  /// Photo-led feature cards and tickets — the few large objects on a screen
+  /// that are meant to be noticed. Not for list rows.
+  static const double feature = 28;
+
   static const double pill = 999;
 
   static const BorderRadius chipR = BorderRadius.all(Radius.circular(chip));
@@ -50,6 +54,12 @@ abstract final class AppRadius {
   static const BorderRadius sheetR =
       BorderRadius.vertical(top: Radius.circular(sheet));
   static const BorderRadius pillR = BorderRadius.all(Radius.circular(pill));
+
+  /// [sheet]'s radius on all four corners, for free-standing panels: a search
+  /// field, a soft list card, the floating tab bar's cousins.
+  static const BorderRadius panelR = BorderRadius.all(Radius.circular(sheet));
+  static const BorderRadius featureR =
+      BorderRadius.all(Radius.circular(feature));
 }
 
 /// Minimum interactive target sizes.

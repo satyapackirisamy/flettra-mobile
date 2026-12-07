@@ -147,13 +147,18 @@ class _AdminDestinationFormScreenState extends State<AdminDestinationFormScreen>
                     ),
                   ),
                   const SizedBox(width: 12),
+                  // Fixed width as well as height: the themed button asks to be
+                  // as wide as it can, which inside a Row is infinite and left
+                  // this whole screen blank.
                   SizedBox(
+                    width: 56,
                     height: 56,
                     child: ElevatedButton(
                       onPressed: _isUploading ? null : _pickAndUploadImage,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: context.c.brand,
                         foregroundColor: context.c.onBrand,
+                        padding: EdgeInsets.zero,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
                       child: _isUploading 

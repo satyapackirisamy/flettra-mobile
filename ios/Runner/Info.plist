@@ -49,6 +49,10 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Flettra needs your location to show nearby rides and personalize your feed.</string>
 
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Flettra uses the microphone only while you hold the mic open in trip expenses, to hear the expense you say.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Flettra turns the expense you say into text so it can fill in the amount, who paid and who shares it for you to confirm.</string>
 <key>NSCameraUsageDescription</key>
 <string>Flettra uses the camera so you can add photos of a trip to your ride journal and posts.</string>
 
@@ -92,6 +96,11 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<!-- Lets a push reach the app while it is in the background. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

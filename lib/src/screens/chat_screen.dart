@@ -3,16 +3,19 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
+import 'dart:async';
+
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../utils/snackbar_helper.dart';
 import '../services/auth_service.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import 'rider_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final Map<String, dynamic> buddy;
@@ -30,10 +33,9 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ApiService           _apiService   = ApiService();
   final AuthService          _authService  = AuthService();
-  final FlutterSecureStorage _storage      = const FlutterSecureStorage();
   final TextEditingController _msgCtrl     = TextEditingController();
   final ScrollController       _scrollCtrl = ScrollController();
 
@@ -42,6 +44,17 @@ class _ChatScreenState extends State<ChatScreen> {
   String?       _userId;
   bool          _isLoading  = true;
   bool          _isConnected = false;
+  /// Whether the buddy has the app open. Only for one-to-one chats.
+  bool          _buddyOnline = false;
+  LiveSocket?   _live;
+
+  /// Messages written while the connection was down, sent as soon as it is
+  /// back. Each is also on screen as a pending bubble.
+  final List<String> _outbox = [];
+  Timer? _outboxTimeout;
+
+  /// How long a message waits for the connection before it is handed back.
+  static const _outboxPatience = Duration(seconds: 12);
 
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -49,13 +62,21 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _setupChat();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The system closes the connection while the app is in the background.
+    if (state == AppLifecycleState.resumed) _live?.reconnectNow();
+  }
+
+  @override
   void dispose() {
-    _socket?.disconnect();
-    _socket?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _outboxTimeout?.cancel();
+    _live?.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -64,8 +85,10 @@ class _ChatScreenState extends State<ChatScreen> {
   // ─── Setup ────────────────────────────────────────────────────────────────────
 
   Future<void> _setupChat() async {
-    final user = await _authService.getUser();
-    _userId = user['id']?.toString();
+    try {
+      final user = await _authService.getUser();
+      _userId = user['id']?.toString();
+    } catch (_) {}
     await _fetchHistory();
     await _connectSocket();
   }
@@ -83,7 +106,14 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       if (mounted) {
         setState(() {
-          _messages  = (response.data is List) ? response.data : [];
+          final history = (response.data is List)
+              ? List<dynamic>.from(response.data)
+              : <dynamic>[];
+          // A message still waiting for the connection is not on the server
+          // yet, so the server's list must not wipe its bubble.
+          final waiting = _messages.where((m) =>
+              m is Map && m['_pending'] == true && _outbox.contains(m['content']));
+          _messages  = [...history, ...waiting];
           _isLoading = false;
         });
         _scrollToBottom();
@@ -94,17 +124,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _connectSocket() async {
-    final token = await _storage.read(key: 'jwt_token');
-    if (token == null) return;
-
-    _socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      // Websocket first, but keep polling as a fallback. Websocket-only meant a
-      // blocked or failed upgrade left the chat permanently silent, with no
-      // indication of why.
-      'transports': ['websocket', 'polling'],
-      'autoConnect': false,
-      'auth': {'token': token},
-    });
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _live = live;
+    _socket = live.socket;
 
     _socket!.onConnect((_) {
       if (mounted) setState(() => _isConnected = true);
@@ -117,8 +144,19 @@ class _ChatScreenState extends State<ChatScreen> {
           'userId': _userId,
           'buddyId': widget.buddy['id']?.toString(),
         });
+        _loadBuddyPresence();
       }
+      _flushOutbox();
     });
+
+    if (_isBuddyChat) {
+      // The server says when a buddy opens or closes the app.
+      _socket!.on('presence', (data) {
+        if (!mounted || data is! Map) return;
+        if (data['userId']?.toString() != widget.buddy['id']?.toString()) return;
+        setState(() => _buddyOnline = data['online'] == true);
+      });
+    }
 
     if (widget.rideId != null) {
       _socket!.on('rideMessage', _onMessage);
@@ -141,11 +179,21 @@ class _ChatScreenState extends State<ChatScreen> {
     _socket!.onConnectError((_) {
       if (mounted) setState(() => _isConnected = false);
     });
-    _socket!.connect();
+    live.start();
   }
 
   void _onMessage(dynamic data) {
     if (!mounted || data is! Map) return;
+
+    // A buddy's message that lands while this chat is open has been seen.
+    // Saying so now keeps it from counting as unread in the chat list.
+    if (widget.rideId == null && widget.groupId == null) {
+      final id = data['id']?.toString();
+      if (id != null && _senderIdOf(data) != _userId) {
+        _socket?.emit('markAsRead', {'messageId': id});
+      }
+    }
+
     setState(() {
       final id = data['id']?.toString();
 
@@ -193,11 +241,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void _sendMessage() {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty) return;
-    if (_socket == null || !_isConnected) {
-      showError(context, 'Not connected — your message was not sent.');
-      return;
-    }
-
     // Show it straight away. The sender's own message previously appeared only
     // once the server echoed it back to the room, so if the room join had been
     // rejected or the echo was lost, the message was saved on the server and
@@ -214,14 +257,18 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _scrollToBottom();
 
-    if (widget.rideId != null) {
-      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
-    } else if (widget.groupId != null) {
-      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
-    } else {
-      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), 'content': text});
-    }
     _msgCtrl.clear();
+
+    // Down for the moment (the phone just woke, the network blinked, the
+    // server restarted): hold the message and bring the connection back,
+    // instead of refusing it on the spot.
+    if (_socket == null || !_isConnected) {
+      _outbox.add(text);
+      _live?.reconnectNow();
+      _outboxTimeout ??= Timer(_outboxPatience, _giveUpOnOutbox);
+      return;
+    }
+    _emitMessage(text);
 
     // Safety net: if the echo never lands, reconcile with the server so the
     // list ends up correct instead of stuck on a pending bubble.
@@ -233,7 +280,77 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  void _emitMessage(String text) {
+    if (widget.rideId != null) {
+      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
+    } else if (widget.groupId != null) {
+      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
+    } else {
+      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), 'content': text});
+    }
+  }
+
+  /// The connection is back: send what was waiting, in the order written.
+  void _flushOutbox() {
+    _outboxTimeout?.cancel();
+    _outboxTimeout = null;
+    if (_outbox.isEmpty || _socket == null) return;
+    final waiting = List<String>.from(_outbox);
+    _outbox.clear();
+    for (final text in waiting) {
+      _emitMessage(text);
+    }
+  }
+
+  /// The connection did not come back in time. Take the bubbles down and put
+  /// the words back in the box, so nothing looks sent that was not.
+  void _giveUpOnOutbox() {
+    _outboxTimeout = null;
+    if (!mounted || _outbox.isEmpty) return;
+    final unsent = List<String>.from(_outbox);
+    _outbox.clear();
+    setState(() {
+      _messages.removeWhere((m) =>
+          m is Map && m['_pending'] == true && unsent.contains(m['content']));
+    });
+    if (_msgCtrl.text.trim().isEmpty) _msgCtrl.text = unsent.join('\n');
+    showError(context, 'Not connected — your message was not sent.');
+  }
+
   // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+  /// A chat between two riders, as opposed to a ride's or a group's.
+  bool get _isDirect => widget.rideId == null && widget.groupId == null;
+
+  /// Opens a rider's page. [fromThisChat] is set when it is the rider this
+  /// chat is with, so their Message button comes back here.
+  void _openRider(String? id, String name, {bool fromThisChat = false}) {
+    if (id == null || id.isEmpty || id == _userId) return;
+    Navigator.push(
+      context,
+      fadeThroughRoute(RiderProfileScreen(
+        userId: id,
+        knownName: name,
+        fromChat: fromThisChat,
+      )),
+    );
+  }
+
+  bool get _isBuddyChat => widget.rideId == null && widget.groupId == null;
+
+  /// Asked on every connect: the socket only reports changes from then on.
+  Future<void> _loadBuddyPresence() async {
+    final buddyId = widget.buddy['id']?.toString();
+    if (buddyId == null) return;
+    try {
+      final res = await _apiService.getBuddyPresence(buddyId);
+      if (mounted && res.data is Map) {
+        setState(() => _buddyOnline = res.data['online'] == true);
+      }
+    } catch (_) {
+      // Older servers have no presence; the header then just says nothing.
+    }
+  }
 
   String get _chatTitle {
     if (widget.rideId != null)  return widget.buddy['name'] ?? 'Ride Chat';
@@ -246,7 +363,10 @@ class _ChatScreenState extends State<ChatScreen> {
   String get _chatSubtitle {
     if (widget.rideId != null)  return '${_messages.length} messages • Ride';
     if (widget.groupId != null) return '${_messages.length} messages • Group';
-    return _isConnected ? 'Online now' : 'Offline';
+    // This line is about the buddy. It used to follow this phone's own
+    // connection, so it said "Online now" about someone who was not there.
+    if (!_isConnected) return 'Connecting…';
+    return _buddyOnline ? 'Online now' : 'Offline';
   }
 
   bool _isDifferentDay(dynamic a, dynamic b) {
@@ -313,7 +433,24 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(width: AppSpacing.xxs),
 
-              // Avatar + presence dot
+              // Avatar, presence dot and name. In a chat between two riders
+              // this whole block opens the other rider's page.
+              Expanded(
+                child: Semantics(
+                  button: _isDirect,
+                  excludeSemantics: _isDirect,
+                  label: _isDirect ? '$_buddyName, opens their profile' : null,
+                  child: Pressable(
+                    onTap: _isDirect
+                        ? () => _openRider(
+                              widget.buddy['id']?.toString(),
+                              _buddyName,
+                              fromThisChat: true,
+                            )
+                        : null,
+                    scale: 0.985,
+                    child: Row(
+                      children: [
               Stack(
                 children: [
                   Container(
@@ -328,7 +465,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       name: _buddyName,
                     ),
                   ),
-                  if (_isConnected)
+                  if (_isBuddyChat && _buddyOnline)
                     Positioned(
                       bottom: 0,
                       right: 0,
@@ -373,6 +510,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
+                ),
+              ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
 
@@ -524,6 +666,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       size: 32,
                       imageUrl: userPicture(sender),
                       name: displayName,
+                      onTap: () => _openRider(senderId, displayName,
+                          fromThisChat: _isDirect),
                     ),
                   )
                 : const SizedBox(width: 40),
@@ -539,10 +683,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 if (!isMe && isFirstFromSender)
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 4),
-                    child: Text(
-                      displayName,
-                      style: AppTypography.dmSans(
-                        fontSize: 12, fontWeight: FontWeight.w500, color: context.c.ink3,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openRider(senderId, displayName,
+                          fromThisChat: _isDirect),
+                      child: Text(
+                        displayName,
+                        style: AppTypography.dmSans(
+                          fontSize: 12, fontWeight: FontWeight.w500, color: context.c.ink3,
+                        ),
                       ),
                     ),
                   ),
@@ -550,25 +699,22 @@ class _ChatScreenState extends State<ChatScreen> {
                 // Message bubble
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  // Yours on the brand colour, theirs on grey: told apart
+                  // by fill. Both used to be white with a hairline.
                   decoration: BoxDecoration(
-                    color: context.c.surfaceRaised,
+                    color: isMe ? context.c.brand : context.c.surfaceSunken,
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(16),
                       topRight: const Radius.circular(16),
                       bottomLeft: Radius.circular(isMe ? 16 : 5),
                       bottomRight: Radius.circular(isMe ? 5 : 16),
                     ),
-                    border: Border.all(
-                      color: isMe
-                          ? context.c.brand.withValues(alpha: 0.55)
-                          : context.c.rule,
-                    ),
                   ),
                   child: Text(
                     content,
                     style: AppTypography.dmSans(
                       fontSize: 14,
-                      color: context.c.ink,
+                      color: isMe ? context.c.onBrand : context.c.ink,
                       height: 1.45,
                     ),
                   ),
@@ -588,7 +734,13 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                       if (isMe) ...[
                         const SizedBox(width: 4),
-                        Icon(Icons.done_all_rounded, size: 12, color: context.c.brand),
+                        // A message still waiting to go out has not been
+                        // delivered, so it does not get the delivered ticks.
+                        Icon(
+                          msg['_pending'] == true ? Icons.schedule_rounded : Icons.done_all_rounded,
+                          size: 12,
+                          color: msg['_pending'] == true ? context.c.ink3 : context.c.brand,
+                        ),
                       ],
                     ],
                   ),

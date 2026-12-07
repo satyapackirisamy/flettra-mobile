@@ -1,38 +1,70 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import '../utils/money.dart';
-import '../theme/flettra_colors.dart';
-import '../theme/app_typography.dart';
-import 'package:intl/intl.dart';
+import 'package:flutter/services.dart';
+
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
-import '../widgets/network_image_widget.dart';
-import 'ride_details_screen.dart';
+import '../services/ride_locator.dart';
 import '../theme/app_spacing.dart';
-import '../widgets/skeleton.dart';
+import '../theme/app_typography.dart';
+import '../theme/flettra_colors.dart';
+import '../utils/money.dart';
+import '../utils/ride_filters.dart';
+import '../utils/ride_status.dart';
+import '../widgets/main_dock.dart';
 import '../widgets/motion.dart';
+import '../widgets/place_nudge.dart';
+import '../widgets/ride_row.dart';
+import '../widgets/skeleton.dart';
+import 'main_screen.dart';
+import 'ride_details_screen.dart';
+import 'ride_search_screen.dart';
 
+/// Whose rides, and at what stage, the list is showing.
+enum _Scope {
+  all('All'),
+  mine('My rides'),
+  ongoing('Ongoing'),
+  history('History');
+
+  const _Scope(this.label);
+  final String label;
+}
+
+/// Every ride, with the ways to narrow them down.
+///
+/// Reached from "See all" on Home and, as Trip history, from Settings. It
+/// carries the app's menu bar: it used to be a page with no way to another
+/// tab but backing out of it.
 class AllRidesScreen extends StatefulWidget {
-  const AllRidesScreen({super.key});
+  const AllRidesScreen({super.key, this.history = false});
+
+  /// Opened as "Trip History" from Settings: starts on the rider's own past
+  /// rides instead of everyone's.
+  final bool history;
 
   @override
   State<AllRidesScreen> createState() => _AllRidesScreenState();
 }
 
 class _AllRidesScreenState extends State<AllRidesScreen> {
-  final ApiService  _apiService  = ApiService();
+  final ApiService _apiService = ApiService();
   final AuthService _authService = AuthService();
 
   List<dynamic> _allRides = [];
-  List<dynamic> _myRides  = [];
-  bool   _isLoading      = true;
-  String _selectedFilter = 'ALL';
-  String _searchQuery    = '';
+  List<dynamic> _myRides = [];
+  List<Map<String, String>> _places = const [];
+  bool _isLoading = true;
   String? _myUserId;
+  String? _homeCity;
 
-  final TextEditingController _searchController = TextEditingController();
+  late _Scope _scope = widget.history ? _Scope.history : _Scope.all;
+  RideFilter _filter = const RideFilter();
 
-
-  static const List<String> _filters = ['ALL', 'MY RIDES', 'ONGOING', 'HISTORY'];
+  /// Where "nearby" is measured from, and how far each ride starts from it.
+  RiderPlace? _place;
+  Map<String, double> _distances = const {};
 
   @override
   void initState() {
@@ -40,11 +72,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
     _fetch();
   }
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
+  // ─── Data ───────────────────────────────────────────────────────────────────
 
   Future<void> _fetch({bool showSkeleton = true}) async {
     if (showSkeleton) setState(() => _isLoading = true);
@@ -60,11 +88,57 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
     if (!mounted) return;
     final user = results[0];
     setState(() {
-      if (user is Map) _myUserId = user['id']?.toString();
-      if (results[1] != null) _allRides = _parseList(results[1]);
-      if (results[2] != null) _myRides  = _parseList(results[2]);
+      if (user is Map) {
+        _myUserId = user['id']?.toString();
+        _homeCity = user['location']?.toString();
+      }
+      // Rides to go on: finished and called-off ones are left out. Your own
+      // past rides are under My rides and History.
+      if (results[1] != null) {
+        _allRides = _parseList(results[1]).where((r) => !rideIsOver(r)).toList();
+      }
+      if (results[2] != null) _myRides = _parseList(results[2]);
       _isLoading = false;
     });
+
+    unawaited(_locate());
+    unawaited(_loadPlaces());
+  }
+
+  /// Finds the rider's place and how far away each ride starts. The list is
+  /// already on screen; this only re-orders it when the answer arrives.
+  Future<void> _locate() async {
+    final place = await RideLocator.instance.place(homeCity: _homeCity);
+    if (!mounted) return;
+    setState(() => _place = place);
+    if (place == null) return;
+
+    final distances =
+        await RideLocator.instance.distances([..._allRides, ..._myRides], place);
+    if (mounted) setState(() => _distances = distances);
+  }
+
+  /// Places for the search page. A search works without them.
+  Future<void> _loadPlaces() async {
+    try {
+      final res = await _apiService.getDestinations();
+      final places = _parseList(res.data)
+          .whereType<Map>()
+          .map((d) => {
+                'id': d['id']?.toString() ?? '',
+                'name': d['name']?.toString() ?? '',
+                'tag': '${d['location'] ?? d['kind'] ?? ''}'.trim(),
+                'image': ApiService.getFullImageUrl(d['imageUrl'] ?? d['coverImage'] ?? ''),
+              })
+          .where((p) => p['name']!.isNotEmpty)
+          .toList();
+      if (mounted) setState(() => _places = places);
+    } catch (_) {}
+  }
+
+  Future<void> _turnOnLocation() async {
+    final allowed = await RideLocator.instance.askForLocation();
+    if (allowed && mounted) await _locate();
   }
 
   List<dynamic> _parseList(dynamic raw) {
@@ -77,443 +151,645 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
     return [];
   }
 
-  List<dynamic> get _filteredRides {
-    List<dynamic> base;
-    switch (_selectedFilter) {
-      case 'MY RIDES':
-        base = _myRides;
-        break;
-      case 'ONGOING':
-        base = _myRides.where((r) {
-          final dep = DateTime.tryParse(r['departureDate'] ?? '');
-          if (dep == null) return false;
-          return dep.isAfter(DateTime.now().subtract(const Duration(hours: 12)));
-        }).toList();
-        break;
-      case 'HISTORY':
-        base = _myRides.where((r) {
-          final dep = DateTime.tryParse(r['departureDate'] ?? '');
-          if (dep == null) return false;
-          return dep.isBefore(DateTime.now());
-        }).toList();
-        break;
-      default:
-        base = _allRides;
-    }
+  // ─── What the list shows ────────────────────────────────────────────────────
 
-    if (_searchQuery.isEmpty) return base;
-    final q = _searchQuery.toLowerCase();
-    return base.where((r) =>
-      (r['name'] ?? '').toString().toLowerCase().contains(q) ||
-      (r['origin'] ?? '').toString().toLowerCase().contains(q) ||
-      (r['destination'] ?? '').toString().toLowerCase().contains(q),
-    ).toList();
+  double? _kmOf(dynamic ride) => _distances['${ride['id']}'];
+
+  bool _isNear(dynamic ride) => rideIsNearby(ride, km: _kmOf(ride), city: _place?.city);
+
+  /// A ride of mine that is finished, called off, or left before today
+  /// without ever being started.
+  bool _isPast(dynamic ride) =>
+      rideIsOver(ride) || (!rideIsOnRoad(ride) && !rideIsUpcoming(ride));
+
+  List<dynamic> _inScope(_Scope scope) => switch (scope) {
+        _Scope.all => _allRides,
+        _Scope.mine => _myRides,
+        _Scope.ongoing => _allRides.where(rideIsOnRoad).toList(),
+        _Scope.history => _myRides.where(_isPast).toList(),
+      };
+
+  int _latestFirst(dynamic a, dynamic b) {
+    final leavesA = rideDeparture(a), leavesB = rideDeparture(b);
+    if (leavesA == null || leavesB == null) return leavesA == null ? 1 : -1;
+    return leavesB.compareTo(leavesA);
   }
+
+  List<dynamic> _shown([RideFilter? filter]) {
+    final using = filter ?? _filter;
+    final list = _inScope(_scope)
+        .where((r) => using.matches(r, km: _kmOf(r), city: _place?.city))
+        .toList();
+
+    switch (_scope) {
+      case _Scope.history:
+        return list..sort(_latestFirst);
+      case _Scope.mine:
+        // What is still to come leads, soonest first; then what is behind,
+        // most recent first.
+        final ahead = list.where((r) => !_isPast(r)).toList()..sort(compareSoonest);
+        final behind = list.where(_isPast).toList()..sort(_latestFirst);
+        return [...ahead, ...behind];
+      case _Scope.all:
+      case _Scope.ongoing:
+        return nearbyThenSoonest(list, _isNear);
+    }
+  }
+
+  /// Every vehicle the rides in view come by, for the filter sheet.
+  List<String> get _modes {
+    final seen = <String>{for (final r in _inScope(_scope)) rideMode(r)};
+    const order = ['bike', 'car', 'bus', 'train'];
+    return [
+      ...order.where(seen.contains),
+      ...seen.where((mode) => !order.contains(mode)),
+    ];
+  }
+
+  // ─── Leaving the page ───────────────────────────────────────────────────────
+
+  void _openRide(dynamic ride) => Navigator.push(
+      context, fadeThroughRoute(RideDetailsScreen(rideId: '${ride['id']}')));
+
+  void _openSearch() {
+    final seen = <String>{};
+    final rides = [
+      for (final ride in [..._allRides, ..._myRides])
+        if (ride is Map && seen.add('${ride['id']}')) ride,
+    ];
+    Navigator.push(
+      context,
+      fadeThroughRoute(RideSearchScreen(
+        rides: rides,
+        places: _places,
+        distances: _distances,
+        city: _place?.city,
+        myId: _myUserId,
+      )),
+    );
+  }
+
+  /// A press on the menu bar: back to the main page, on the tab pressed.
+  void _goToTab(int index, {bool refresh = false}) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    MainScreen.showTab(index, refresh: refresh);
+  }
+
+  Future<void> _openFilters() async {
+    final picked = await showModalBottomSheet<RideFilter>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _FilterSheet(
+        filter: _filter,
+        modes: _modes,
+        countFor: (filter) => _shown(filter).length,
+      ),
+    );
+    if (picked != null && mounted) setState(() => _filter = picked);
+  }
+
+  // ─── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    final c = context.c;
     return Scaffold(
-      backgroundColor: context.c.surface,
+      backgroundColor: c.surfaceSunken,
+      // The list runs under the menu bar, as it does on Home.
+      extendBody: true,
+      bottomNavigationBar: MainDock(
+        // The tab this page belongs to: Rides, or You for Trip history.
+        currentIndex: widget.history ? 3 : 0,
+        floating: true,
+        onTab: _goToTab,
+        onPostCreated: () => _goToTab(1, refresh: true),
+        onRideCreated: () {
+          MainScreen.refreshRides();
+          _fetch(showSkeleton: false);
+        },
+      ),
       body: SafeArea(
+        bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(),
-            _buildSearchBar(),
-            _buildFilterPills(),
-            Expanded(child: _buildList()),
+            _buildHeader(c),
+            _buildSearchBar(c),
+            _buildScopes(c),
+            _buildQuickFilters(c),
+            Expanded(child: _buildList(c)),
           ],
         ),
       ),
     );
   }
 
-  // ─── Header ───────────────────────────────────────────────────────────────────
+  // ─── Header ─────────────────────────────────────────────────────────────────
 
-  Widget _buildHeader() {
-    return Container(
-      color: context.c.surfaceRaised,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildHeader(FlettraColors c) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.xxs, AppSpacing.xxs, AppSpacing.md, 0),
+      child: Row(
         children: [
-          Text(
-            'Rides',
-            style: AppTypography.dmSans(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              color: context.c.ink,
-              letterSpacing: -0.8,
+          if (Navigator.of(context).canPop())
+            IconButton(
+              tooltip: 'Back',
+              icon: Icon(Icons.arrow_back_rounded, color: c.ink),
+              onPressed: () => Navigator.of(context).maybePop(),
+            )
+          else
+            const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              widget.history ? 'Trip history' : 'All rides',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.display.copyWith(color: c.ink),
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            'Discover and join adventures',
-            style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(height: 16),
         ],
       ),
     );
   }
 
-  // ─── Search ───────────────────────────────────────────────────────────────────
-
-  Widget _buildSearchBar() {
-    return Container(
-      color: context.c.surfaceRaised,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.c.surfaceSunken,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: TextField(
-          controller: _searchController,
-          onChanged: (v) => setState(() => _searchQuery = v),
-          style: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
-          decoration: InputDecoration(
-            hintText: 'Search by name, origin or destination...',
-            hintStyle: AppTypography.dmSans(color: context.c.ink3, fontSize: 13),
-            prefixIcon: Icon(Icons.search_rounded, size: 20, color: context.c.ink3),
-            suffixIcon: _searchQuery.isNotEmpty
-                ? GestureDetector(
-                    onTap: () { _searchController.clear(); setState(() => _searchQuery = ''); },
-                    child: Icon(Icons.close_rounded, size: 18, color: context.c.ink3),
-                  )
-                : null,
-            border: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+  /// Looks like a field, opens the search page: search has its own page with
+  /// room for grouped results, where a box above this list had none.
+  Widget _buildSearchBar(FlettraColors c) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+      child: Semantics(
+        button: true,
+        label: 'Search rides and places',
+        child: Pressable(
+          onTap: _openSearch,
+          scale: 0.985,
+          child: ExcludeSemantics(
+            child: Container(
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              decoration: BoxDecoration(
+                color: c.surfaceRaised,
+                borderRadius: AppRadius.panelR,
+                border: Border.all(color: c.rule),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.search_rounded, color: c.ink2, size: 22),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text('A city, a place or a ride',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.body.copyWith(color: c.ink3)),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  // ─── Filter pills ──────────────────────────────────────────────────────────────
+  // ─── Scopes ─────────────────────────────────────────────────────────────────
 
-  Widget _buildFilterPills() {
-    return Container(
-      color: context.c.surfaceRaised,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-      child: SingleChildScrollView(
+  Widget _buildScopes(FlettraColors c) {
+    return SizedBox(
+      height: AppTouch.iosMin + AppSpacing.xs,
+      child: ListView(
         scrollDirection: Axis.horizontal,
-        child: Row(
-          children: _filters.map((filter) {
-            final isActive = _selectedFilter == filter;
-            return GestureDetector(
-              onTap: () => setState(() => _selectedFilter = filter),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                margin: const EdgeInsets.only(right: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-                decoration: BoxDecoration(
-                  // Same defect as the Publish button: the gradient sweep left
-                  // `? null : null`, and `color` was null for the active case —
-                  // so the *selected* filter pill painted nothing and its
-                  // onBrand label was near-black on the page background.
-                  color: isActive ? context.c.brand : context.c.surfaceSunken,
-                  borderRadius: AppRadius.pillR,
-                  border: isActive
-                      ? null
-                      : Border.all(color: context.c.rule),
-                ),
-                child: Text(
-                  filter,
-                  style: AppTypography.dmSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: isActive ? context.c.onBrand : context.c.ink2,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ),
-    );
-  }
-
-  // ─── List ─────────────────────────────────────────────────────────────────────
-
-  Widget _buildList() {
-    if (_isLoading) {
-      return const ListSkeleton(count: 6, avatarSize: 52);
-    }
-
-    final rides = _filteredRides;
-
-    if (rides.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: context.c.brand.withOpacity(0.08),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.directions_bike_rounded, size: 40, color: context.c.brand),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              _selectedFilter == 'ALL' ? 'No rides available' : 'No rides here',
-              style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w800, color: context.c.ink),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _selectedFilter == 'ALL' ? 'Check back soon for new adventures' : 'Try a different filter',
-              style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3),
-            ),
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+        children: [
+          for (final scope in _Scope.values) ...[
+            _scopeChip(c, scope),
+            const SizedBox(width: AppSpacing.xs),
           ],
-        ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: () => _fetch(showSkeleton: false),
-      color: context.c.brand,
-      backgroundColor: context.c.surfaceRaised,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        itemCount: rides.length,
-        itemBuilder: (context, i) => FadeSlideIn(
-          index: i.clamp(0, 8),
-          child: _buildCard(rides[i]),
-        ),
+        ],
       ),
     );
   }
 
-  // ─── Ride card ────────────────────────────────────────────────────────────────
-
-  Widget _buildCard(dynamic r) {
-    final name   = r['name'] ?? '${r['origin'] ?? ''} → ${r['destination'] ?? ''}';
-    final origin = r['origin'] ?? '';
-    final dest   = r['destination'] ?? '';
-    final price  = r['pricePerSeat'];
-    final seats  = r['seatsAvailable'] ?? 0;
-    final cover  = ApiService.getFullImageUrl(r['coverImage'] ?? '');
-    final driver = r['creator'] ?? r['driver'] ?? {};
-    final driverName = driver is Map
-        ? '${driver['firstName'] ?? ''} ${driver['lastName'] ?? ''}'.trim()
-        : 'Driver';
-
-    String dateStr = '';
-    try {
-      final dt = DateTime.parse((r['departureDate'] ?? '').toString()).toLocal();
-      dateStr = DateFormat('d MMM, HH:mm').format(dt);
-    } catch (_) {}
-
-    final status  = (r['status'] ?? '').toString().toLowerCase();
-    final isOwner = r['creatorId']?.toString() == _myUserId;
-
-    return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RideDetailsScreen(rideId: r['id']))),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        decoration: BoxDecoration(
-          color: context.c.surfaceRaised,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── Hero image ────────────────────────────────────────────
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  child: SafeNetworkImage(
-                    url: cover,
-                    height: 160,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorWidget: Container(
-                      height: 160,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [context.c.ink, Color(0xFF3D1A0E)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                      ),
-                      child: const Center(child: Icon(Icons.directions_bike_rounded, size: 48, color: Colors.white24)),
-                    ),
-                  ),
-                ),
-                // Gradient overlay
-                Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Colors.black54],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                // Status / owner badge
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Row(
-                    children: [
-                      if (isOwner)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                      color: context.c.brand,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text('MY RIDE', style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.onBrand, letterSpacing: 0.8)),
-                        ),
-                      if (status == 'ongoing' || status == 'in_progress') ...[
-                        if (isOwner) const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.green,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(width: 6, height: 6, decoration: BoxDecoration(color: context.c.surfaceRaised, shape: BoxShape.circle)),
-                              const SizedBox(width: 5),
-                              Text('LIVE', style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                // Price badge
-                if (price != null)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.6),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '₹${formatRupees(price)}',
-                        style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                // Route name on image
-                Positioned(
-                  bottom: 12,
-                  left: 14,
-                  right: 14,
-                  child: Text(
-                    name,
-                    style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white, shadows: [const Shadow(color: Colors.black45, blurRadius: 8)]),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-
-            // ── Info row ──────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _scopeChip(FlettraColors c, _Scope scope) {
+    final selected = _scope == scope;
+    final count = _isLoading ? 0 : _inScope(scope).length;
+    final live = scope == _Scope.ongoing && count > 0;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: count > 0 ? '${scope.label}, $count' : scope.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _scope = scope);
+        },
+        // 36 pt of chip inside a 44 pt tap target.
+        child: Center(
+          child: ExcludeSemantics(
+            child: AnimatedContainer(
+              duration: AppDuration.base,
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
+              decoration: BoxDecoration(
+                color: selected ? c.ink : c.surfaceRaised,
+                borderRadius: AppRadius.pillR,
+                border: Border.all(color: selected ? c.ink : c.rule),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Origin → Destination
-                  if (origin.isNotEmpty)
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(5),
-                          decoration: BoxDecoration(color: context.c.brand.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
-                          child: Icon(Icons.near_me_rounded, size: 13, color: context.c.brand),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '$origin → $dest',
-                            style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.ink),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                  if (live) ...[
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(color: c.ok, shape: BoxShape.circle),
                     ),
-                  const SizedBox(height: 10),
-                  // Bottom row: date + seats + driver
-                  Row(
-                    children: [
-                      // Date
-                      Icon(Icons.calendar_today_rounded, size: 12, color: context.c.ink3),
-                      const SizedBox(width: 5),
-                      Text(dateStr, style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 12),
-                      // Seats
-                      Icon(Icons.event_seat_rounded, size: 12, color: context.c.ink3),
-                      const SizedBox(width: 4),
-                      Text('$seats seats', style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w600)),
-                      const Spacer(),
-                      // Book button
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                        decoration: BoxDecoration(
-                      color: context.c.brand,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          isOwner ? 'View' : 'Book Spot',
-                          style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.onBrand),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (driverName.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Container(
-                          width: 22, height: 22,
-                          decoration: BoxDecoration(
-                      color: context.c.brand,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Center(
-                            child: Text(
-                              driverName.isNotEmpty ? driverName[0].toUpperCase() : 'D',
-                              style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.onBrand),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          'by $driverName',
-                          style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
+                    const SizedBox(width: AppSpacing.xxs + 2),
+                  ],
+                  Text(scope.label,
+                      style: AppTypography.callout.copyWith(
+                          color: selected ? c.onInk : c.ink2, fontWeight: FontWeight.w600)),
+                  if (count > 0) ...[
+                    const SizedBox(width: AppSpacing.xxs + 2),
+                    Text('$count',
+                        style: AppTypography.callout.copyWith(
+                            color: (selected ? c.onInk : c.ink3)
+                                .withValues(alpha: selected ? 0.65 : 1))),
                   ],
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Quick filters ──────────────────────────────────────────────────────────
+
+  Widget _buildQuickFilters(FlettraColors c) {
+    final more = _filter.sheetCount;
+    return SizedBox(
+      height: AppTouch.iosMin,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        children: [
+          _FilterChip(
+            label: more > 0 ? 'Filters · $more' : 'Filters',
+            icon: Icons.tune_rounded,
+            selected: more > 0,
+            tick: false,
+            onTap: _openFilters,
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          for (final chip in RideQuick.values) ...[
+            _FilterChip(
+              label: chip.label,
+              selected: _filter.quick.contains(chip),
+              onTap: () => setState(() => _filter = _filter.toggled(chip)),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ─── List ───────────────────────────────────────────────────────────────────
+
+  Widget _buildList(FlettraColors c) {
+    if (_isLoading) return const ListSkeleton(count: 6, avatarSize: 58);
+
+    final rides = _shown();
+    final bottom = MediaQuery.paddingOf(context).bottom + AppSpacing.xl;
+    // Distance only means something for rides still to be joined.
+    final byPlace = _scope == _Scope.all || _scope == _Scope.ongoing;
+
+    return RefreshIndicator(
+      onRefresh: () => _fetch(showSkeleton: false),
+      color: c.brand,
+      backgroundColor: c.surfaceRaised,
+      child: ListView(
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: EdgeInsets.only(bottom: bottom),
+        children: [
+          if (byPlace)
+            PlaceNudge(
+              place: _place,
+              onTurnOn: _turnOnLocation,
+              padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xxs, AppSpacing.xxs, 0),
+            ),
+          _buildCount(c, rides.length, byPlace),
+          if (rides.isEmpty)
+            _buildEmpty(c)
+          else
+            for (var i = 0; i < rides.length; i++)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+                child: FadeSlideIn(
+                  // Keyed by ride, so a filter change moves rows rather than
+                  // replaying every entrance.
+                  key: ValueKey('${rides[i]['id']}'),
+                  index: i.clamp(0, 8),
+                  child: RideRow(
+                    ride: rides[i] as Map,
+                    distance: byPlace
+                        ? rideWhere(rides[i],
+                            km: _kmOf(rides[i]), city: _place?.city, short: true)
+                        : null,
+                    mine: rideIsHostedBy(rides[i], _myUserId),
+                    onTap: () => _openRide(rides[i]),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCount(FlettraColors c, int count, bool byPlace) {
+    final order = switch (_scope) {
+      _Scope.history => 'latest first',
+      _Scope.mine => 'coming up first',
+      _ => _place != null ? 'nearest first, then soonest' : 'soonest first',
+    };
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          AppSpacing.md, byPlace ? 0 : AppSpacing.sm, AppSpacing.xxs, AppSpacing.xxs),
+      child: SizedBox(
+        height: AppTouch.iosMin,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$count ${count == 1 ? 'ride' : 'rides'} · $order',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.footnote.copyWith(color: c.ink3),
+              ),
+            ),
+            if (!_filter.isEmpty)
+              TextButton(
+                onPressed: () => setState(() => _filter = const RideFilter()),
+                style: TextButton.styleFrom(
+                  foregroundColor: c.brand,
+                  minimumSize: const Size(AppTouch.iosMin, AppTouch.iosMin),
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                  textStyle: AppTypography.footnote.copyWith(fontWeight: FontWeight.w700),
+                ),
+                child: const Text('Clear filters'),
+              )
+            else
+              const SizedBox(width: AppSpacing.sm),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildEmpty(FlettraColors c) {
+    final filtered = !_filter.isEmpty;
+    final wantsNearby = _filter.quick.contains(RideQuick.nearby);
+    final (title, detail) = filtered
+        ? wantsNearby && _place == null
+            ? ('Nearby needs a place', 'Turn on location, or add your home city to your profile.')
+            : ('No rides match these filters', 'Take one off to see more.')
+        : switch (_scope) {
+            _Scope.all => ('No rides yet', 'Post the first one with +'),
+            _Scope.mine => ('No rides of yours yet', 'Rides you post or join show up here.'),
+            _Scope.ongoing => ('Nobody is on the road', 'Rides appear here once they set off.'),
+            _Scope.history => ('No past rides yet', 'Finished rides are kept here.'),
+          };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl, vertical: AppSpacing.xxl),
+      child: Column(
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(color: c.brandWash, shape: BoxShape.circle),
+            child: Icon(
+                filtered ? Icons.filter_alt_off_rounded : Icons.two_wheeler_rounded,
+                color: c.brand,
+                size: 32),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(title,
+              textAlign: TextAlign.center, style: AppTypography.heading.copyWith(color: c.ink)),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(detail,
+              textAlign: TextAlign.center, style: AppTypography.callout.copyWith(color: c.ink3)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A filter that is on or off. On is the brand wash with a tick, so the state
+/// is told by shape as well as colour.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.tick = true,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+
+  /// Whether being on adds a tick. The Filters button shows a count instead.
+  final bool tick;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final lead = selected && tick ? Icons.check_rounded : icon;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        // 34 pt of chip inside a 44 pt tap target, and no wider than its
+        // label: in the filter sheet these sit side by side and wrap.
+        child: SizedBox(
+          height: AppTouch.iosMin,
+          child: Center(
+          widthFactor: 1,
+          child: ExcludeSemantics(
+            child: AnimatedContainer(
+              duration: AppDuration.base,
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: selected ? c.brandWash : c.surfaceSunken,
+                borderRadius: AppRadius.pillR,
+                border: Border.all(color: selected ? c.brand : c.rule, width: selected ? 1.5 : 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (lead != null) ...[
+                    Icon(lead, size: 16, color: selected ? c.brand : c.ink2),
+                    const SizedBox(width: AppSpacing.xxs),
+                  ],
+                  Text(label,
+                      style: AppTypography.callout.copyWith(
+                          color: selected ? c.brand : c.ink2, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The choices behind the Filters button. Nothing changes on the page until
+/// "Show rides" is pressed; the button counts what each choice would leave.
+class _FilterSheet extends StatefulWidget {
+  const _FilterSheet({required this.filter, required this.modes, required this.countFor});
+
+  final RideFilter filter;
+  final List<String> modes;
+  final int Function(RideFilter filter) countFor;
+
+  @override
+  State<_FilterSheet> createState() => _FilterSheetState();
+}
+
+class _FilterSheetState extends State<_FilterSheet> {
+  static const _budgets = [1000, 2500, 5000, 10000];
+
+  late Set<TripLength> _lengths = {...widget.filter.lengths};
+  late Set<String> _modes = {...widget.filter.modes};
+  late int? _maxBudget = widget.filter.maxBudget;
+  late bool _seatsOpen = widget.filter.seatsOpen;
+
+  RideFilter get _picked => widget.filter.withSheet(
+      lengths: _lengths, modes: _modes, maxBudget: _maxBudget, seatsOpen: _seatsOpen);
+
+  void _toggle<T>(Set<T> set, T value) => setState(() {
+        if (!set.remove(value)) set.add(value);
+      });
+
+  static String _modeName(String mode) => mode[0].toUpperCase() + mode.substring(1);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final count = widget.countFor(_picked);
+
+    Widget heading(String text) => Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.lg, bottom: AppSpacing.xs),
+          child: Text(text, style: AppTypography.heading.copyWith(color: c.ink)),
+        );
+
+    Widget chips(List<Widget> children) => Wrap(spacing: AppSpacing.xs, children: children);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md,
+          MediaQuery.viewInsetsOf(context).bottom + AppSpacing.md),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Filters', style: AppTypography.title.copyWith(color: c.ink)),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  heading('Trip length'),
+                  chips([
+                    for (final length in TripLength.values)
+                      _FilterChip(
+                        label: length.label,
+                        selected: _lengths.contains(length),
+                        onTap: () => _toggle(_lengths, length),
+                      ),
+                  ]),
+                  heading('Budget for each rider'),
+                  chips([
+                    _FilterChip(
+                      label: 'Any',
+                      selected: _maxBudget == null,
+                      onTap: () => setState(() => _maxBudget = null),
+                    ),
+                    for (final budget in _budgets)
+                      _FilterChip(
+                        label: 'Up to ₹${formatRupees(budget)}',
+                        selected: _maxBudget == budget,
+                        onTap: () => setState(() => _maxBudget = budget),
+                      ),
+                  ]),
+                  if (widget.modes.length > 1) ...[
+                    heading('Vehicle'),
+                    chips([
+                      for (final mode in widget.modes)
+                        _FilterChip(
+                          label: _modeName(mode),
+                          icon: rideModeIcon({'transportMode': mode}),
+                          selected: _modes.contains(mode),
+                          onTap: () => _toggle(_modes, mode),
+                        ),
+                    ]),
+                  ],
+                  const SizedBox(height: AppSpacing.sm),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _seatsOpen,
+                    onChanged: (on) => setState(() => _seatsOpen = on),
+                    title: Text('Seats open',
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    subtitle: Text('Leave out rides that are full or already on the road',
+                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              TextButton(
+                onPressed: _picked.sheetCount == 0
+                    ? null
+                    : () => setState(() {
+                          _lengths = {};
+                          _modes = {};
+                          _maxBudget = null;
+                          _seatsOpen = false;
+                        }),
+                child: const Text('Clear'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.of(context).pop(_picked),
+                  child: Text(count == 0
+                      ? 'No rides match'
+                      : 'Show $count ${count == 1 ? 'ride' : 'rides'}'),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

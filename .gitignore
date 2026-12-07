@@ -49,6 +49,18 @@ android/local.properties
 ios/Flutter/AppEnvironment.xcconfig
 lib/src/config.dart
 
+# Firebase app config. Not secret in the way a server key is, but each holds an
+# API key that secret scanners flag, so they stay local like config.dart.
+# Download again from Firebase console > Project settings > Your apps.
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+
+# fastlane: store credentials and run output
+fastlane/.env
+fastlane/keys/
+fastlane/report.xml
+*.p8
+
 logo-source.png
 logo1.png
 logo-size-check.png

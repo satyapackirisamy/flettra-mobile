@@ -2,7 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../config.dart';
+import 'session.dart';
+import '../utils/api_errors.dart';
+import '../utils/jwt_expiry.dart';
 import '../widgets/network_image_widget.dart' as img_helper;
+
+/// What came of asking the server for a fresh access token.
+enum _Renewal {
+  /// New tokens are stored; the request can be sent again.
+  renewed,
+
+  /// The server said no. The session is over and has been cleared.
+  refused,
+
+  /// No answer either way — offline, a timeout, a server error. The session may
+  /// still be good, so it is left alone.
+  failed,
+}
 
 class ApiService {
   late Dio _dio;
@@ -12,59 +28,192 @@ class ApiService {
   // New devs: cp lib/src/config.example.dart lib/src/config.dart
   static const String baseUrl = apiUrl;
 
+  /// Lets a test answer requests without a network.
+  @visibleForTesting
+  static HttpClientAdapter? debugAdapter;
+
+  static const String _retriedKey = 'flettra.retried';
+  static const String _wakeRetriedKey = 'flettra.wakeRetried';
+
+  /// How long to wait before the one automatic retry of a request the server
+  /// did not answer. Long enough for a host that is starting up to get a
+  /// little further; short enough that someone who is simply offline is told
+  /// so quickly.
+  @visibleForTesting
+  static Duration wakeRetryPause = const Duration(seconds: 2);
+
+  static DateTime? _lastWarmUp;
+
+  /// Pokes the server so it is awake by the time the first real request goes.
+  ///
+  /// The API host stops after a quiet spell and takes half a minute or more to
+  /// start again. Whoever opened the app first after that used to spend the
+  /// whole wait staring at the sign-in button, and sometimes got "Cannot reach
+  /// server". Calling this as the app opens moves the wait to the seconds the
+  /// person spends looking at the first screen and typing.
+  ///
+  /// Never throws and never needs awaiting: it is a courtesy, not a step.
+  static Future<void> warmUp({DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    final last = _lastWarmUp;
+    // The host stays up for several minutes after any request.
+    if (last != null && at.difference(last) < const Duration(minutes: 5)) return;
+    _lastWarmUp = at;
+    try {
+      final dio = Dio(_baseOptions);
+      final adapter = debugAdapter;
+      if (adapter != null) dio.httpClientAdapter = adapter;
+      await dio.get('/health');
+    } catch (_) {
+      // Asleep, offline, or mid-deploy: the real request will find out.
+    }
+  }
+
+  @visibleForTesting
+  static void debugResetWarmUp() => _lastWarmUp = null;
+
+  /// The renewal in flight, shared by every ApiService. Each screen builds its
+  /// own instance, and they all load at once behind the tab bar.
+  static Future<_Renewal>? _renewing;
+
+  static BaseOptions get _baseOptions => BaseOptions(
+        baseUrl: baseUrl,
+        connectTimeout: const Duration(seconds: 60),
+        receiveTimeout: const Duration(seconds: 60),
+        headers: {'Content-Type': 'application/json'},
+      );
+
   ApiService() {
-    _dio = Dio(BaseOptions(
-      baseUrl: baseUrl,
-      connectTimeout: const Duration(seconds: 60),
-      receiveTimeout: const Duration(seconds: 60),
-      headers: {'Content-Type': 'application/json'},
-    ));
+    _dio = Dio(_baseOptions);
+    final adapter = debugAdapter;
+    if (adapter != null) _dio.httpClientAdapter = adapter;
 
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) async {
-        final token = await _storage.read(key: 'jwt_token');
+        final token = await _storage.read(key: Session.accessKey);
         if (token != null) {
           options.headers['Authorization'] = 'Bearer $token';
         }
         return handler.next(options);
       },
       onResponse: (response, handler) {
-        // Unwrap { success, data, timestamp } envelope from backend
-        if (response.data is Map && response.data['success'] != null && response.data.containsKey('data')) {
-          response.data = response.data['data'];
-        }
+        response.data = _unwrap(response.data);
         return handler.next(response);
       },
       onError: (DioException e, handler) async {
-        // Auto-refresh token on 401
-        if (e.response?.statusCode == 401 && !e.requestOptions.path.contains('/auth/')) {
+        final opts = e.requestOptions;
+
+        // The server did not answer. Most often it was asleep and is now
+        // starting, so one more try a moment later usually goes through.
+        // Once only, and only for requests that are safe to send twice.
+        if (isServerUnreachable(e) &&
+            isSafeToRepeat(e) &&
+            opts.extra[_wakeRetriedKey] != true) {
+          opts.extra[_wakeRetriedKey] = true;
+          await Future<void>.delayed(wakeRetryPause);
           try {
-            final refreshToken = await _storage.read(key: 'refresh_token');
-            if (refreshToken != null) {
-              final refreshRes = await Dio(BaseOptions(baseUrl: baseUrl)).post(
-                '/auth/refresh',
-                data: {'refreshToken': refreshToken},
-              );
-              final newData = refreshRes.data;
-              // Unwrap envelope if present
-              final payload = (newData is Map && newData['success'] != null && newData.containsKey('data')) ? newData['data'] : newData;
-              if (payload['access_token'] != null) {
-                await _storage.write(key: 'jwt_token', value: payload['access_token']);
-                if (payload['refresh_token'] != null) {
-                  await _storage.write(key: 'refresh_token', value: payload['refresh_token']);
-                }
-                // Retry the original request
-                final opts = e.requestOptions;
-                opts.headers['Authorization'] = 'Bearer ${payload['access_token']}';
-                final retryRes = await _dio.fetch(opts);
-                return handler.resolve(retryRes);
-              }
-            }
-          } catch (_) {}
+            return handler.resolve(await _dio.fetch(opts));
+          } on DioException catch (retryError) {
+            return handler.next(retryError);
+          }
         }
-        return handler.next(e);
+
+        final rejected = e.response?.statusCode == 401;
+        final isAuthCall = opts.path.contains('/auth/');
+        final alreadyRetried = opts.extra[_retriedKey] == true;
+        if (!rejected || isAuthCall || alreadyRetried) return handler.next(e);
+
+        // If the stored token is no longer the one this request carried, another
+        // request renewed the session while this one was in the air. Renewing
+        // again would spend a refresh token that has already been rotated.
+        final sent = opts.headers['Authorization'];
+        final current = await _storage.read(key: Session.accessKey);
+        final renewedElsewhere = current != null && sent != 'Bearer $current';
+
+        if (!renewedElsewhere && await _renewSession() != _Renewal.renewed) {
+          return handler.next(e);
+        }
+
+        try {
+          opts.extra[_retriedKey] = true;
+          return handler.resolve(await _dio.fetch(opts));
+        } on DioException catch (retryError) {
+          return handler.next(retryError);
+        }
       },
     ));
+  }
+
+  /// Unwraps the `{ success, data, timestamp }` envelope the backend sends.
+  static dynamic _unwrap(dynamic body) {
+    if (body is Map && body['success'] != null && body.containsKey('data')) {
+      return body['data'];
+    }
+    return body;
+  }
+
+  /// The access token to open a socket with, renewed first when it has run out
+  /// or is about to. An HTTP call that is refused renews and goes again; a
+  /// socket gets no second chance, the server simply hangs up on it.
+  static Future<String?> freshAccessToken() async {
+    const storage = FlutterSecureStorage();
+    final token = await storage.read(key: Session.accessKey);
+    if (token == null || token.isEmpty) return null;
+    if (!jwtExpiresWithin(token, const Duration(seconds: 60))) return token;
+    await _renewSession();
+    return storage.read(key: Session.accessKey);
+  }
+
+  /// One renewal at a time. The server rotates the refresh token on every use,
+  /// so when several requests were rejected together and each renewed on its
+  /// own, the first one won and the rest presented a token that had just been
+  /// revoked — and failed even though the session was fine.
+  static Future<_Renewal> _renewSession() {
+    return _renewing ??= _renew().whenComplete(() => _renewing = null);
+  }
+
+  static Future<_Renewal> _renew() async {
+    const storage = FlutterSecureStorage();
+    try {
+      final refreshToken = await storage.read(key: Session.refreshKey);
+      if (refreshToken == null || refreshToken.isEmpty) {
+        // An access token with nothing to renew it is a session that cannot
+        // continue. No tokens at all is simply "not signed in".
+        if (await storage.read(key: Session.accessKey) == null) {
+          return _Renewal.failed;
+        }
+        await Session.end();
+        return _Renewal.refused;
+      }
+
+      // A bare client: no auth header, and none of the handling above.
+      final dio = Dio(_baseOptions);
+      final adapter = debugAdapter;
+      if (adapter != null) dio.httpClientAdapter = adapter;
+
+      final res = await dio.post('/auth/refresh', data: {'refreshToken': refreshToken});
+      final payload = _unwrap(res.data);
+      final access = payload is Map ? payload['access_token'] : null;
+      if (access is! String || access.isEmpty) return _Renewal.failed;
+
+      await storage.write(key: Session.accessKey, value: access);
+      final rotated = payload['refresh_token'];
+      if (rotated is String && rotated.isNotEmpty) {
+        await storage.write(key: Session.refreshKey, value: rotated);
+      }
+      return _Renewal.renewed;
+    } on DioException catch (e) {
+      // Only a clear "no" from the server ends the session. Anything else is a
+      // connection problem, and signing someone out for that would be wrong.
+      final status = e.response?.statusCode;
+      if (status == 400 || status == 401 || status == 403) {
+        await Session.end();
+        return _Renewal.refused;
+      }
+      return _Renewal.failed;
+    } catch (_) {
+      return _Renewal.failed;
+    }
   }
 
   Dio get client => _dio;
@@ -105,20 +254,41 @@ class ApiService {
   Future<Response> getGroupDetails(String id) => _dio.get('/groups/$id');
   Future<Response> createGroup(Map<String, dynamic> data) => _dio.post('/groups', data: data);
   Future<Response> joinGroup(String id) => _dio.post('/groups/$id/join');
+  Future<Response> addGroupMembers(String id, List<String> userIds) =>
+      _dio.post('/groups/$id/members', data: {'userIds': userIds});
+  Future<Response> leaveGroup(String id, String userId) => _dio.delete('/groups/$id/members/$userId');
   Future<Response> respondToGroupRequest(String groupId, String requestId, String status) => _dio.put('/groups/requests/$requestId', data: {'status': status});
 
   // Chat
   Future<Response> getRideMessages(String rideId) => _dio.get('/chat/ride/$rideId');
   Future<Response> getBuddyMessages(String buddyId) => _dio.get('/chat/buddy/$buddyId');
+  Future<Response> getConversations() => _dio.get('/chat/conversations');
+  Future<Response> getBuddyPresence(String buddyId) => _dio.get('/chat/buddy/$buddyId/presence');
   Future<Response> getGroupMessages(String groupId) => _dio.get('/chat/group/$groupId');
 
   // Expenses
   Future<Response> getExpenses(String rideId) => _dio.get('/expenses/ride/$rideId');
   Future<Response> getBalances(String rideId) => _dio.get('/expenses/ride/$rideId/balance');
+  Future<Response> createExpense(Map<String, dynamic> data) => _dio.post('/expenses', data: data);
+  Future<Response> updateExpense(String id, Map<String, dynamic> data) => _dio.patch('/expenses/$id', data: data);
+  Future<Response> deleteExpense(String id) => _dio.delete('/expenses/$id');
+  /// Reads a spoken sentence into an expense to confirm. Saves nothing.
+  Future<Response> understandExpense(String rideId, String text) =>
+      _dio.post('/expenses/ride/$rideId/understand', data: {'text': text});
 
   // Timeline
-  Future<Response> getGlobalTimeline() => _dio.get('/timeline/global');
-  Future<Response> getFriendsTimeline() => _dio.get('/timeline/friends');
+  Future<Response> getGlobalTimeline({int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/global', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getFriendsTimeline({int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/friends', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getUserPosts(String userId, {int page = 1, int limit = 10}) =>
+      _dio.get('/timeline/user/$userId', queryParameters: {'page': page, 'limit': limit});
+  Future<Response> getPost(String id) => _dio.get('/timeline/$id');
+  Future<Response> getPostComments(String postId) => _dio.get('/timeline/$postId/comments');
+  Future<Response> addPostComment(String postId, String content) =>
+      _dio.post('/timeline/$postId/comments', data: {'content': content});
+  Future<Response> deletePostComment(String postId, String commentId) =>
+      _dio.delete('/timeline/$postId/comments/$commentId');
   Future<Response> createPost(Map<String, dynamic> data) => _dio.post('/timeline', data: data);
   Future<Response> updatePost(String id, Map<String, dynamic> data) => _dio.patch('/timeline/$id', data: data);
   Future<Response> deletePost(String id) => _dio.delete('/timeline/$id');
@@ -161,6 +331,7 @@ class ApiService {
 
   // FCM Token
   Future<Response> registerFcmToken(String token, String platform) => _dio.post('/notifications/register-token', data: {'token': token, 'platform': platform});
+  Future<Response> removeFcmToken(String token) => _dio.delete('/notifications/token/${Uri.encodeComponent(token)}');
 
   // Onboarding
   Future<Response> completeOnboarding() => _dio.patch('/users/onboarding/complete');

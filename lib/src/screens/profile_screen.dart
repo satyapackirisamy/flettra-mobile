@@ -1,16 +1,28 @@
+import '../utils/post_format.dart';
+import '../utils/share_sheet.dart';
+import '../widgets/post_card.dart';
+import '../widgets/post_options.dart';
+import 'post_detail_screen.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/app_spacing.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/cloudinary_service.dart';
 import '../services/auth_service.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/ride_cover.dart';
 import 'onboarding_screen.dart';
-import 'analytics_screen.dart';
+import 'leaderboard_screen.dart';
+import '../utils/rider_stats.dart';
+import '../widgets/stats_panel.dart';
 import 'all_rides_screen.dart';
-import 'rider_profile_screen.dart';
+import 'buddies_screen.dart';
 import '../widgets/avatar.dart';
+import '../widgets/motion.dart';
+import '../widgets/places_autocomplete_field.dart';
 
 class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
   const _StickyTabBarDelegate(this.tabBar);
@@ -45,22 +57,20 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   final ApiService _apiService = ApiService();
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _stats;
+  bool _statsFailed = false;
   List<dynamic> _myPosts   = [];
   List<dynamic> _myRides   = [];
-  List<dynamic> _myBuddies = [];
   bool _isLoading   = true;
+  bool _loadFailed  = false;
   bool _isUploading = false;
   int  _avatarVersion = 0;
   late TabController _tabController;
-  final ScrollController _timelineScrollCtrl = ScrollController();
-  final ScrollController _buddiesScrollCtrl  = ScrollController();
-  final ScrollController _journalScrollCtrl  = ScrollController();
 
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     // Nuke image cache every time the profile screen opens so the avatar always
     // fetches fresh from the server — never from a stale in-memory entry.
     PaintingBinding.instance.imageCache.clear();
@@ -71,43 +81,118 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   @override
   void dispose() {
     _tabController.dispose();
-    _timelineScrollCtrl.dispose();
-    _buddiesScrollCtrl.dispose();
-    _journalScrollCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _fetch() async {
-    setState(() => _isLoading = true);
-    final u = await _authService.getUser();
-    if (mounted) setState(() { _user = u; _isLoading = false; });
+    setState(() { _isLoading = true; _loadFailed = false; });
+    try {
+      final u = await _authService.getUser();
+      if (mounted) setState(() { _user = u; _isLoading = false; });
+    } catch (_) {
+      // This used to be unguarded, so a failed request left the spinner — and
+      // with it the only Sign Out button in the app — out of reach for good.
+      if (mounted) setState(() { _isLoading = false; _loadFailed = _user == null; });
+      return;
+    }
 
     // Load stats, posts, and rides in parallel
     await Future.wait([
-      _apiService.getMyAnalytics().then((res) {
-        if (mounted) setState(() => _stats = res.data is Map ? res.data : null);
-      }).catchError((_) {}),
+      _loadStats(),
 
-      _apiService.getGlobalTimeline().then((res) {
-        if (mounted) {
-          final data = res.data;
-          final allPosts = (data is Map ? data['posts'] : data) as List? ?? [];
-          setState(() => _myPosts = allPosts.take(6).toList());
-        }
-      }).catchError((_) {}),
+      // Your own posts. This used to take the newest six posts from everyone
+      // and print your name on them.
+      _loadMyPosts(),
 
       _apiService.getMyRides().then((res) {
         if (mounted) {
           setState(() => _myRides = _parseList(res.data));
         }
       }).catchError((_) {}),
-
-      _apiService.getBuddies().then((res) {
-        if (mounted) {
-          setState(() => _myBuddies = _parseList(res.data));
-        }
-      }).catchError((_) {}),
     ]);
+  }
+
+  /// The numbers behind the header row and the Stats tab.
+  Future<void> _loadStats() async {
+    if (mounted && _statsFailed) setState(() => _statsFailed = false);
+    try {
+      final res = await _apiService.getMyAnalytics();
+      if (!mounted) return;
+      final data = res.data;
+      setState(() {
+        _stats = data is Map ? Map<String, dynamic>.from(data) : null;
+        _statsFailed = data is! Map;
+      });
+    } catch (_) {
+      // Numbers already on screen stay; only a first load shows the failure.
+      if (mounted) setState(() => _statsFailed = _stats == null);
+    }
+  }
+
+  void _openLeaderboard() {
+    final stats = RiderStats.from(_stats);
+    Navigator.push(
+      context,
+      fadeThroughRoute(LeaderboardScreen(
+        myId: _user?['id']?.toString(),
+        myRank: stats.rank,
+        myPoints: stats.points,
+      )),
+    );
+  }
+
+  Future<void> _loadMyPosts() async {
+    final myId = _user?['id']?.toString();
+    if (myId == null || myId.isEmpty) return;
+    try {
+      final res = await _apiService.getUserPosts(myId, limit: 30);
+      final data = res.data;
+      final list = (data is Map ? data['posts'] : data) as List? ?? const [];
+      if (!mounted) return;
+      setState(() => _myPosts = [
+            for (final item in list)
+              if (item is Map) Map<String, dynamic>.from(item),
+          ]);
+    } catch (_) {}
+  }
+
+  void _replacePost(Map<String, dynamic> post) {
+    final at = _myPosts.indexWhere((p) => p['id'] == post['id']);
+    if (at == -1 || !mounted) return;
+    setState(() => _myPosts[at] = post);
+  }
+
+  void _removePost(Object? id) {
+    if (!mounted) return;
+    setState(() => _myPosts.removeWhere((p) => p['id'] == id));
+  }
+
+  Future<void> _togglePostLike(Map<String, dynamic> post) async {
+    final myId = _user?['id']?.toString();
+    if (myId == null) return;
+    final flipped = postWithLikeToggled(post, myId);
+    _replacePost(flipped);
+    try {
+      final res = await _apiService.likePost('${post['id']}');
+      final updated = res.data;
+      if (updated is Map && updated['likes'] is List) {
+        _replacePost({...flipped, 'likes': updated['likes']});
+      }
+    } catch (_) {
+      _replacePost(post);
+    }
+  }
+
+  void _openPost(Map<String, dynamic> post, {bool comment = false}) {
+    Navigator.push(
+      context,
+      fadeThroughRoute(PostDetailScreen(
+        post: post,
+        focusComposer: comment,
+        onChanged: _replacePost,
+        onDeleted: () => _removePost(post['id']),
+      )),
+    );
   }
 
   List<dynamic> _parseList(dynamic raw) {
@@ -160,11 +245,51 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     }
   }
 
+  /// Shown when the profile could not be fetched at all. Sign-out stays
+  /// reachable here: it must never depend on a request succeeding.
+  Widget _buildLoadFailed() {
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xxxl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                decoration: BoxDecoration(color: context.c.surfaceSunken, shape: BoxShape.circle),
+                child: Icon(Icons.cloud_off_rounded, size: 48, color: context.c.ink3),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text("Couldn't load your profile", style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center),
+              const SizedBox(height: AppSpacing.xs),
+              Text('Check your connection and try again.', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
+              const SizedBox(height: AppSpacing.xl),
+              ElevatedButton(onPressed: _fetch, child: const Text('Try again')),
+              const SizedBox(height: AppSpacing.xs),
+              TextButton(onPressed: _signOut, child: const Text('Sign out')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _signOut() async {
+    await _authService.logout();
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+      fadeThroughRoute(const OnboardingScreen()),
+      (route) => false,
+    );
+  }
+
   // ─── Build ────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) return Center(child: CircularProgressIndicator(color: context.c.brand));
+    if (_loadFailed) return _buildLoadFailed();
 
     // Safely extract name fields — the server may return empty strings instead of null
     final rawFirst  = (_user?['firstName'] ?? '').toString().trim();
@@ -198,11 +323,22 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
     }
 
+    // The page scrolls below the status bar, not under it: once the header has
+    // folded away the tab bar pins there, and pinned at the very top of the
+    // screen its labels sat behind the clock and the camera cutout. The strip
+    // above carries the cover's colour, so the cover still reads as reaching
+    // the top of the screen.
+    final topInset = MediaQuery.paddingOf(context).top;
+
     return Scaffold(
       backgroundColor: context.c.surface,
       body: Column(
         children: [
+          Container(height: topInset, color: context.c.brandWash),
           Expanded(
+            child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
             child: NestedScrollView(
             physics: const BouncingScrollPhysics(),
         headerSliverBuilder: (context, innerBoxIsScrolled) => [
@@ -215,7 +351,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                   children: [
                     // Cover illustration
                     Container(
-                      height: 180,
+                      // With the strip above, the cover is as tall as before.
+                      height: math.max(96.0, 180 - topInset),
                       width: double.infinity,
                       decoration: BoxDecoration(color: context.c.brandWash),
                       child: Stack(
@@ -227,24 +364,30 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           // Settings icon top-left
                           SafeArea(
                             child: Padding(
-                              padding: const EdgeInsets.all(12),
+                              // 6 + the button's own 6 keeps it 12 from the edge.
+                              padding: const EdgeInsets.all(6),
                               child: Row(
                                 children: [
-                                  GestureDetector(
-                                    onTap: () => _showSettings(context, plan),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
-                                      child: const Icon(Icons.settings_outlined, color: Colors.white, size: 20),
-                                    ),
-                                  ),
                                   const Spacer(),
-                                  GestureDetector(
-                                    onTap: () => _showSettings(context, plan),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
-                                      child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                                  // The one way into Settings. A gear on the
+                                  // left used to open the same sheet.
+                                  Semantics(
+                                    button: true,
+                                    label: 'Settings',
+                                    excludeSemantics: true,
+                                    child: Pressable(
+                                      onTap: () => _showSettings(context, plan),
+                                      child: Container(
+                                        width: AppTouch.min,
+                                        height: AppTouch.min,
+                                        alignment: Alignment.center,
+                                        color: Colors.transparent,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
+                                          child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -314,10 +457,28 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             ),
                           ),
                           const SizedBox(width: 10),
-                          Container(
-                            padding: const EdgeInsets.all(11),
-                            decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.c.ink3)),
-                            child: Icon(Icons.share_outlined, size: 18, color: context.c.ink),
+                          // This button was drawn with nothing behind it: a tap
+                          // did nothing.
+                          Builder(
+                            builder: (button) => Semantics(
+                              button: true,
+                              label: 'Share your profile',
+                              excludeSemantics: true,
+                              child: Pressable(
+                                onTap: () => shareProfile(
+                                  context,
+                                  name: fullName,
+                                  userId: (_user?['id'] ?? '').toString(),
+                                  origin: shareOriginOf(button),
+                                ),
+                                child: Container(
+                                  constraints: const BoxConstraints(minWidth: AppTouch.min, minHeight: AppTouch.min),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.c.ink3)),
+                                  child: Icon(Icons.share_outlined, size: 18, color: context.c.ink),
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -341,7 +502,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             _statDivider(),
                             _statCol('${distanceKm}km', 'KILOMETERS'),
                             _statDivider(),
-                            _statCol('$compass', 'SAGE POINTS'),
+                            _statCol('$compass', 'POINTS'),
                           ],
                         ),
                       ),
@@ -357,7 +518,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               ],
             ),
           ),
-          SliverPersistentHeader(
+          // Absorbed so each tab's list can keep its first row clear of the
+          // pinned tab bar (see SliverOverlapInjector in the tabs).
+          SliverOverlapAbsorber(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+            sliver: SliverPersistentHeader(
             pinned: true,
             delegate: _StickyTabBarDelegate(
               TabBar(
@@ -369,8 +534,17 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 indicatorColor: context.c.brand,
                 indicatorWeight: 3,
                 dividerColor: Colors.grey[100],
-                tabs: const [Tab(text: 'TIMELINE'), Tab(text: 'BUDDIES'), Tab(text: 'JOURNAL')],
+                // Four labels share a narrow phone's width; the default side
+                // padding would squeeze the longest one.
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                tabs: const [
+                  Tab(text: 'TIMELINE'),
+                  Tab(text: 'BUDDIES'),
+                  Tab(text: 'JOURNAL'),
+                  Tab(text: 'STATS'),
+                ],
               ),
+            ),
             ),
           ),
         ],
@@ -378,12 +552,66 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           controller: _tabController,
           children: [
             _buildTimelineTab(),
-            _buildBuddiesTab(),
+            // Search, requests and a message button beside every name.
+            // Its search bar pins under the tab menu, so it needs the
+            // menu's height: 46 for a row of text tabs plus the indicator.
+            const BuddiesScreen(embedded: true, pinnedInset: 46 + 3),
             _buildJournalTab(),
+            _buildStatsTab(),
           ],
         ),
-          )),
+          ))),
         ],
+      ),
+    );
+  }
+
+  /// A tab's list, scrolling as one with the page.
+  ///
+  /// It uses the page's own scroll rather than a controller of its own.
+  /// With its own controller a drag on the list never reached the header: the
+  /// list scrolled inside the strip under it, and once the header had folded
+  /// away there was no pulling it back down.
+  Widget _tabList({
+    required String storageKey,
+    required int itemCount,
+    required NullableIndexedWidgetBuilder itemBuilder,
+    EdgeInsets padding = const EdgeInsets.fromLTRB(16, 16, 16, 120),
+  }) {
+    // A Builder, because the overlap handle is found from below the page's
+    // scroll view and this State's own context is above it.
+    return Builder(
+      builder: (context) => CustomScrollView(
+        key: PageStorageKey(storageKey),
+        slivers: [
+          SliverOverlapInjector(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          ),
+          SliverPadding(
+            padding: padding,
+            sliver: SliverList.builder(
+              itemCount: itemCount,
+              itemBuilder: itemBuilder,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Stats Tab ────────────────────────────────────────────────────────────────
+
+  /// Points, rank, ride numbers, badges and top routes. These used to sit
+  /// behind three separate Settings entries that all opened the same screen.
+  Widget _buildStatsTab() {
+    return _tabList(
+      storageKey: 'stats',
+      itemCount: 1,
+      itemBuilder: (context, _) => StatsPanel(
+        stats: _stats == null ? null : RiderStats.from(_stats),
+        failed: _statsFailed,
+        onRetry: _loadStats,
+        onOpenLeaderboard: _openLeaderboard,
       ),
     );
   }
@@ -409,237 +637,40 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       );
     }
 
-    return ListView.builder(
-      key: const PageStorageKey('timeline'),
-      controller: _timelineScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
+    return _tabList(
+      storageKey: 'timeline',
+      // Post rows carry their own side margins and run edge to edge.
+      padding: const EdgeInsets.only(bottom: 120),
       itemCount: _myPosts.length,
       itemBuilder: (context, i) => _buildTimelinePost(_myPosts[i]),
     );
   }
 
-  Widget _buildTimelinePost(dynamic post) {
-    final firstName = (_user?['firstName'] ?? '').toString().trim();
-    final picPath   = (_user?['profilePicture'] ?? '').toString().trim();
-    final avatarUrl = Avatar.resolveUrl(picPath) ?? '';
-    final content   = (post['content'] ?? '').toString();
-    final imageUrl  = post['imageUrl'] != null ? ApiService.getFullImageUrl(post['imageUrl']) : null;
-    final likes     = (post['likes'] as List?)?.length ?? 0;
-    final comments  = post['commentsCount'] ?? 0;
-    final location  = post['location'] ?? 'Somewhere beautiful';
-    String timeAgo  = '';
-    try {
-      final dt   = DateTime.parse((post['createdAt'] ?? '').toString());
-      final diff = DateTime.now().difference(dt);
-      timeAgo    = diff.inHours < 24 ? '${diff.inHours}h ago' : '${diff.inDays}d ago';
-    } catch (_) {}
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Author row
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-            child: Row(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFD4A76B), width: 2),
-                  ),
-                  child: _buildAvatarImage(avatarUrl, firstName, 36),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(firstName, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink)),
-                      Row(
-                        children: [
-                          Text(timeAgo, style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3)),
-                          if (location.isNotEmpty) ...[
-                            Text(' • ', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3)),
-                            Icon(Icons.location_on_rounded, size: 10, color: context.c.brand),
-                            Flexible(child: Text(location, style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3), overflow: TextOverflow.ellipsis)),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Content
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            child: Text(content, style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, height: 1.55), maxLines: 4, overflow: TextOverflow.ellipsis),
-          ),
-          // Image
-          if (imageUrl != null)
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)),
-              child: SafeNetworkImage(url: imageUrl, height: 200, width: double.infinity, fit: BoxFit.cover),
-            ),
-          // Engagement
-          if (imageUrl == null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.favorite_border_rounded, size: 18, color: Color(0xFFE53935)),
-                  const SizedBox(width: 4),
-                  Text('$likes', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2, fontWeight: FontWeight.w700)),
-                  const SizedBox(width: 12),
-                  Icon(Icons.chat_bubble_outline_rounded, size: 16, color: context.c.ink3),
-                  const SizedBox(width: 4),
-                  Text('$comments', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  Icon(Icons.ios_share_rounded, size: 16, color: context.c.ink3),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBuddiesTab() {
-    if (_myBuddies.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(padding: EdgeInsets.all(20), decoration: BoxDecoration(color: context.c.brand.withOpacity(0.10), shape: BoxShape.circle), child: Icon(Icons.people_outline_rounded, size: 48, color: context.c.brand)),
-              const SizedBox(height: 16),
-              Text('Your Travel Circle', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink)),
-              const SizedBox(height: 8),
-              Text('Connect with fellow adventurers to build your circle', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
-            ],
+  /// The same row the feed draws, so a post looks the same here as there.
+  /// The old card printed "Somewhere beautiful" as the place on every post and
+  /// read a photo field the server never sends, so photos were missing.
+  Widget _buildTimelinePost(dynamic raw) {
+    final post = Map<String, dynamic>.from(raw as Map);
+    final myId = _user?['id']?.toString();
+    return Column(
+      children: [
+        PostCard(
+          post: post,
+          myId: myId,
+          onOpen: () => _openPost(post),
+          onLike: () => _togglePostLike(post),
+          onComment: () => _openPost(post, comment: true),
+          onShare: (origin) => sharePost(context, post, origin),
+          onMore: () => showPostOptions(
+            context,
+            post: post,
+            myId: myId,
+            onEdited: _loadMyPosts,
+            onDeleted: () => _removePost(post['id']),
           ),
         ),
-      );
-    }
-
-    return GridView.builder(
-      key: const PageStorageKey('buddies'),
-      controller: _buddiesScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 0.78,
-      ),
-      itemCount: _myBuddies.length,
-      itemBuilder: (context, i) => _buildBuddyCard(_myBuddies[i]),
-    );
-  }
-
-  Widget _buildBuddyCard(dynamic buddy) {
-    final first  = (buddy['firstName'] ?? '').toString().trim();
-    final last   = (buddy['lastName']  ?? '').toString().trim();
-    final name   = '$first $last'.trim().isNotEmpty ? '$first $last'.trim() : (buddy['name'] ?? 'Buddy').toString().trim();
-    final location = (buddy['location'] ?? '').toString().trim();
-    final picField = buddy['profilePicture'] ?? buddy['profile_picture'] ?? buddy['avatar'];
-    final userId = (buddy['id'] ?? buddy['_id'] ?? '').toString();
-
-    final rawInterests = buddy['interests'];
-    final interests = rawInterests is List
-        ? rawInterests.map((e) => e.toString().toUpperCase()).toList()
-        : <String>[];
-
-    return GestureDetector(
-      onTap: userId.isNotEmpty
-          ? () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => RiderProfileScreen(userId: userId, knownName: name)))
-          : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.c.surfaceRaised,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(height: 20),
-            Stack(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: context.c.brandWash,
-                    boxShadow: [BoxShadow(color: context.c.brand.withOpacity(0.15), blurRadius: 12, offset: const Offset(0, 4))],
-                  ),
-                  padding: const EdgeInsets.all(4),
-                  child: Avatar(
-                    size: 68,
-                    imageUrl: picField?.toString(),
-                    name: name,
-                  ),
-                ),
-                Positioned(
-                  bottom: 2, right: 2,
-                  child: Container(
-                    width: 20, height: 20,
-                    decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle, border: Border.all(color: context.c.surfaceRaised, width: 2)),
-                    child: Icon(Icons.check_rounded, color: context.c.onBrand, size: 11),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(name, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            if (location.isNotEmpty)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.location_on_rounded, size: 11, color: context.c.ink3),
-                  const SizedBox(width: 2),
-                  Flexible(child: Text(location, style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-                ],
-              ),
-            const SizedBox(height: 8),
-            if (interests.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Wrap(
-                  spacing: 4, runSpacing: 4, alignment: WrapAlignment.center,
-                  children: interests.take(2).map((tag) => Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(8)),
-                    child: Text(tag, style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
-                  )).toList(),
-                ),
-              ),
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => RiderProfileScreen(userId: userId, knownName: name))),
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(30)),
-                child: Center(child: Text('View Profile', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: context.c.onBrand))),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-        ),
-      ),
+        Divider(height: 1, color: context.c.rule),
+      ],
     );
   }
 
@@ -662,12 +693,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       );
     }
 
-    return ListView.builder(
-      key: const PageStorageKey('journal'),
-      controller: _journalScrollCtrl,
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-      physics: const ClampingScrollPhysics(),
+    return _tabList(
+      storageKey: 'journal',
       itemCount: _myRides.length,
       itemBuilder: (context, i) => _buildJournalRideCard(_myRides[i]),
     );
@@ -687,8 +714,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       const m  = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
       dateStr  = '${dt.day} ${m[dt.month - 1]}, ${dt.year}';
     } catch (_) {}
-
-    final coverImage = ApiService.getFullImageUrl(ride['coverImage'] ?? ride['imageUrl'] ?? '');
 
     Color statusColor;
     switch (status) {
@@ -734,7 +759,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           // Thumbnail
           ClipRRect(
             borderRadius: const BorderRadius.horizontal(left: Radius.circular(20)),
-            child: SafeNetworkImage(url: coverImage, width: 90, height: 90, fit: BoxFit.cover),
+            child: RideCover(ride: ride, width: 90, height: 90),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -882,6 +907,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   void _showSettings(BuildContext context, String plan) {
     showModalBottomSheet(
       context: context,
+      // This sheet draws its own handle; the theme's would float above it.
+      showDragHandle: false,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (_) => Container(
@@ -906,21 +933,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               ),
               const SizedBox(height: 12),
               const Divider(height: 1),
-              _settingsTile(Icons.analytics_rounded, 'My Analytics', 'Stats, insights & progress', () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
-              }),
-              _settingsTile(Icons.emoji_events_rounded, 'Leaderboard', 'See how you rank globally', () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
-              }),
-              _settingsTile(Icons.loyalty_rounded, 'Rewards', 'Check your Compass Points', () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalyticsScreen()));
-              }),
               _settingsTile(Icons.history_rounded, 'Trip History', 'View all your past trips', () {
                 Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const AllRidesScreen()));
+                Navigator.push(context, fadeThroughRoute(const AllRidesScreen(history: true)));
               }),
               _settingsTile(Icons.settings_suggest_rounded, 'Preferences', 'Customize your experience', () {
                 Navigator.pop(context);
@@ -947,15 +962,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                 leading: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.red.withOpacity(0.08), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.logout_rounded, color: Colors.red, size: 20)),
                 title: Text('Sign Out', style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.red)),
-                onTap: () async {
+                onTap: () {
                   Navigator.pop(context);
-                  await _authService.logout();
-                  if (mounted) {
-                    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-                      (route) => false,
-                    );
-                  }
+                  _signOut();
                 },
               ),
               const SizedBox(height: 8),
@@ -1029,7 +1038,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (mounted) {
                           Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                            fadeThroughRoute(const OnboardingScreen()),
                             (route) => false,
                           );
                         }
@@ -1083,6 +1092,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     showModalBottomSheet(
       context: context,
+      // This sheet draws its own handle; the theme's would float above it.
+      showDragHandle: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => StatefulBuilder(
@@ -1111,9 +1122,18 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 ],
               ),
               const SizedBox(height: 12),
-              _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
+              // The city sits above the bio so its dropdown opens over the
+              // fields below it, not under the keyboard.
+              PlacesAutocompleteField(
+                controller: locCtrl,
+                hint: 'City',
+                icon: Icons.location_on_outlined,
+                textStyle: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
+                decorationBuilder: _fieldDecoration,
+                dropdownMaxHeight: 176,
+              ),
               const SizedBox(height: 12),
-              _field(locCtrl, 'Location', Icons.location_on_outlined),
+              _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -1149,15 +1169,19 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     return TextField(
       controller: ctrl,
       maxLines: maxLines,
-      style: AppTypography.dmSans(fontSize: 14),
-      decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: AppTypography.dmSans(color: context.c.ink3),
-        prefixIcon: Icon(icon, color: context.c.ink3, size: 18),
-        filled: true, fillColor: context.c.surfaceSunken,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
+      style: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
+      decoration: _fieldDecoration(hint, icon),
+    );
+  }
+
+  InputDecoration _fieldDecoration(String hint, IconData icon) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: AppTypography.dmSans(color: context.c.ink3),
+      prefixIcon: Icon(icon, color: context.c.ink3, size: 18),
+      filled: true, fillColor: context.c.surfaceSunken,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     );
   }
 
