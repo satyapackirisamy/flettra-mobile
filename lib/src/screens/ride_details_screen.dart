@@ -14,6 +14,7 @@ import '../services/auth_service.dart';
 import '../widgets/chat_widget.dart';
 import '../widgets/rating_dialog.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/ride_cover.dart';
 import 'package:intl/intl.dart';
 import '../utils/snackbar_helper.dart';
 import 'edit_ride_screen.dart';
@@ -25,10 +26,10 @@ import '../widgets/motion.dart';
 import '../widgets/ride_rules.dart';
 import '../widgets/on_road_pill.dart';
 import '../utils/ride_status.dart';
-import '../widgets/skeleton.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
 import 'chat_screen.dart';
+import 'expenses_screen.dart';
 
 class RideDetailsScreen extends StatefulWidget {
   final String rideId;
@@ -282,32 +283,6 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     }
   }
 
-  String _getCoverImage(String? coverImage, String destination) {
-    if (coverImage != null && coverImage.trim().isNotEmpty) {
-      if (coverImage.startsWith('http')) return coverImage;
-      // Handle relative paths
-      final baseUrl = ApiService.baseUrl;
-      return '$baseUrl$coverImage';
-    }
-
-    // Destination mapping
-    final destinationImages = {
-      'Spiti': 'https://images.unsplash.com/photo-1581793745862-99fde7fa73d2?q=80&w=1200&auto=format&fit=crop',
-      'Rajasthan': 'https://images.unsplash.com/photo-1590050752117-238cb0fb12b1?q=80&w=1200&auto=format&fit=crop',
-      'Ladakh': 'https://images.unsplash.com/photo-1583141138031-6ec630489cf2?q=80&w=1200&auto=format&fit=crop',
-      'Manali': 'https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?q=80&w=1200&auto=format&fit=crop',
-      'Goa': 'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?q=80&w=1200&auto=format&fit=crop',
-      'Kerala': 'https://images.unsplash.com/photo-1602216056096-3b40cc0c9944?q=80&w=1200&auto=format&fit=crop',
-    };
-
-    final lowerDest = destination.toLowerCase();
-    for (var entry in destinationImages.entries) {
-      if (lowerDest.contains(entry.key.toLowerCase())) return entry.value;
-    }
-
-    return 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=1200&auto=format&fit=crop';
-  }
-
   // ─── Status helpers ───────────────────────────────────────────────────────
 
   Color get _statusColor {
@@ -530,9 +505,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                 label: 'Expenses',
                                 onTap: () => Navigator.push(
                                   context,
-                                  fadeThroughRoute(_ExpensesPage(
+                                  fadeThroughRoute(ExpensesScreen(
                                     ride: _ride!,
                                     rideId: widget.rideId,
+                                    myId: '$_userId',
                                     canEdit: inRide,
                                   )),
                                 ),
@@ -568,12 +544,14 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                         child: SizedBox(
                           height: 200,
                           width: double.infinity,
-                          child: SafeNetworkImage(
-                            url: _getCoverImage(
-                                _ride!['coverImage'], _ride!['destination']),
+                          // The ride's own photo, or the drawn placeholder.
+                          // It used to borrow a stock photograph by matching
+                          // the destination's name, which showed riders a
+                          // picture of somewhere the ride might not go.
+                          child: RideCover(
+                            ride: _ride,
                             height: 200,
                             width: double.infinity,
-                            fit: BoxFit.cover,
                           ),
                         ),
                       ),
@@ -1991,433 +1969,6 @@ class _ItineraryPageState extends State<_ItineraryPage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ExpensesPage extends StatefulWidget {
-  final Map<String, dynamic> ride;
-  final String rideId;
-  final bool canEdit;
-  const _ExpensesPage({required this.ride, required this.rideId, required this.canEdit});
-
-  @override
-  State<_ExpensesPage> createState() => _ExpensesPageState();
-}
-
-class _ExpensesPageState extends State<_ExpensesPage> {
-  final ApiService _api = ApiService();
-  List<dynamic> _expenses = [];
-  Map<String, dynamic>? _balances;
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadExpenses();
-  }
-
-  Future<void> _loadExpenses({bool showSkeleton = true}) async {
-    if (showSkeleton) setState(() => _isLoading = true);
-    try {
-      final results = await Future.wait([
-        _api.getExpenses(widget.rideId),
-        _api.getBalances(widget.rideId),
-      ]);
-      if (mounted) {
-        setState(() {
-          _expenses = (results[0].data as List?) ?? [];
-          _balances = results[1].data is Map ? results[1].data : null;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  String _personName(dynamic p) => userName(p, fallback: 'Unknown');
-
-  void _addExpense() {
-    final descCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-
-    // Build participant list with proper names
-    final List<Map<String, String>> allParticipants = [];
-    final driver = widget.ride['driver'];
-    if (driver != null) {
-      allParticipants.add({'id': driver['id'].toString(), 'name': _personName(driver)});
-    }
-    for (final p in (widget.ride['passengers'] as List?) ?? []) {
-      if (p != null) {
-        allParticipants.add({'id': p['id'].toString(), 'name': _personName(p)});
-      }
-    }
-
-    // Default: current user paid, split among all
-    String paidById = allParticipants.isNotEmpty ? allParticipants[0]['id']! : '';
-    final Set<String> splitIds = allParticipants.map((p) => p['id']!).toSet();
-
-    showModalBottomSheet(
-      showDragHandle: false,
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Container(
-          padding: EdgeInsets.fromLTRB(24, 16, 24, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2)))),
-                const SizedBox(height: 20),
-                Text('Add Expense', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 20),
-
-                // Description
-                TextField(
-                  controller: descCtrl,
-                  decoration: InputDecoration(hintText: 'What was it for? (e.g. Fuel, Dinner)', filled: true, fillColor: context.c.surfaceSunken, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
-                ),
-                const SizedBox(height: 12),
-
-                // Amount
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(hintText: 'Amount', prefixText: '₹ ', filled: true, fillColor: context.c.surfaceSunken, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
-                ),
-                const SizedBox(height: 20),
-
-                // Paid by
-                Text('Paid by', style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink2)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: allParticipants.map((p) {
-                    final selected = paidById == p['id'];
-                    return ChoiceChip(
-                      label: Text(p['name']!, style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 13, color: selected ? context.c.onBrand : context.c.ink2)),
-                      selected: selected,
-                      onSelected: (_) => setSheetState(() => paidById = p['id']!),
-                      selectedColor: context.c.brand,
-                      backgroundColor: context.c.surfaceSunken,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide.none,
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 20),
-
-                // Split among
-                Text('Split among', style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink2)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: allParticipants.map((p) {
-                    final id = p['id']!;
-                    final isSelected = splitIds.contains(id);
-                    return FilterChip(
-                      label: Text(p['name']!, style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 13, color: isSelected ? context.c.onBrand : context.c.ink2)),
-                      selected: isSelected,
-                      onSelected: (val) {
-                        setSheetState(() {
-                          if (val) { splitIds.add(id); } else if (splitIds.length > 1) { splitIds.remove(id); }
-                        });
-                      },
-                      selectedColor: context.c.brand,
-                      backgroundColor: context.c.surfaceSunken,
-                      checkmarkColor: context.c.onBrand,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide.none,
-                    );
-                  }).toList(),
-                ),
-                if (splitIds.length < allParticipants.length)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('Splitting among ${splitIds.length} of ${allParticipants.length} riders', style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w600)),
-                  ),
-                const SizedBox(height: 24),
-
-                // Submit
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      if (descCtrl.text.trim().isEmpty || amountCtrl.text.trim().isEmpty) return;
-                      try {
-                        final data = <String, dynamic>{
-                          'rideId': widget.rideId,
-                          'description': descCtrl.text.trim(),
-                          'amount': double.parse(amountCtrl.text.trim()),
-                        };
-                        if (splitIds.length < allParticipants.length) {
-                          data['splitAmong'] = splitIds.toList();
-                        }
-                        await _api.client.post('/expenses', data: data);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        _loadExpenses();
-                      } catch (e) {
-                        if (ctx.mounted) showError(ctx, 'Failed to add expense');
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(backgroundColor: context.c.brand, foregroundColor: context.c.onBrand, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)), elevation: 0),
-                    child: Text('Add Expense', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// The payer's name.
-  ///
-  /// This used to read `user['name'] ?? '$firstName $lastName'`, and the
-  /// expenses endpoint returned the raw users row — so `firstName` was AES
-  /// ciphertext and the row rendered as
-  /// "Paid by 1ff1c69de911…:5fb5155c…:d67368add5fc". The server now sends a
-  /// PublicUser with a computed `name`; userName() additionally refuses any
-  /// value that still looks like ciphertext.
-  String _displayName(dynamic user) => userName(user);
-
-  IconData _expenseIcon(String desc) {
-    final d = desc.toLowerCase();
-    if (d.contains('fuel') || d.contains('petrol') || d.contains('gas') || d.contains('diesel')) return Icons.local_gas_station_rounded;
-    if (d.contains('food') || d.contains('dinner') || d.contains('lunch') || d.contains('breakfast') || d.contains('restaurant')) return Icons.restaurant_rounded;
-    if (d.contains('hotel') || d.contains('stay') || d.contains('room') || d.contains('airbnb') || d.contains('villa')) return Icons.hotel_rounded;
-    if (d.contains('toll') || d.contains('parking')) return Icons.local_parking_rounded;
-    if (d.contains('car') || d.contains('rental') || d.contains('cab')) return Icons.directions_car_rounded;
-    if (d.contains('ticket') || d.contains('entry')) return Icons.confirmation_number_rounded;
-    return Icons.receipt_long_rounded;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final total = _balances?['total'] ?? _expenses.fold<double>(0, (s, e) => s + (double.tryParse('${e['amount']}') ?? 0));
-    final perPerson = _balances?['perPersonShare'] ?? 0;
-    final balancesList = (_balances?['balances'] as List?) ?? [];
-
-    return Scaffold(
-      backgroundColor: context.c.surface,
-      appBar: AppBar(
-        title: Text('Trip Expenses', style: AppTypography.dmSans(fontWeight: FontWeight.w800)),
-        backgroundColor: context.c.surface, elevation: 0,
-      ),
-      floatingActionButton: widget.canEdit
-          ? Pressable(
-              onTap: _addExpense,
-              scale: 0.92,
-              child: Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: context.c.brand,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                        color: context.c.brand.withValues(alpha: 0.28),
-                        blurRadius: 14,
-                        offset: const Offset(0, 5)),
-                  ],
-                ),
-                child:
-                    Icon(Icons.add_rounded, color: context.c.onBrand, size: 26),
-              ),
-            )
-          : null,
-      body: _isLoading
-          ? const Padding(
-              padding: EdgeInsets.only(top: AppSpacing.md),
-              child: ListSkeleton(count: 4),
-            )
-          : RefreshIndicator(
-              onRefresh: () => _loadExpenses(showSkeleton: false),
-              color: context.c.brand,
-              backgroundColor: context.c.surfaceRaised,
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  // Total card
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: context.c.brand,
-                      borderRadius: BorderRadius.circular(AppRadius.card),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Total Trip Expense', style: AppTypography.dmSans(color: context.c.onBrand.withValues(alpha: 0.7), fontSize: 13, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 8),
-                        AnimatedCount(
-                          value: total is num
-                              ? total.toDouble()
-                              : double.tryParse('$total') ?? 0,
-                          builder: (_, v) => Text('₹${v.toStringAsFixed(0)}',
-                              style: AppTypography.dmSans(
-                                  color: context.c.onBrand,
-                                  fontSize: 36,
-                                  fontWeight: FontWeight.w800)),
-                        ),
-                        const SizedBox(height: 16),
-                        Container(height: 1, color: context.c.onBrand.withValues(alpha: 0.24)),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('YOUR SHARE', style: AppTypography.dmSans(color: context.c.onBrand.withValues(alpha: 0.6), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
-                                  const SizedBox(height: 4),
-                                  Text('₹${(perPerson is num ? perPerson : double.tryParse('$perPerson') ?? 0).toStringAsFixed(0)}', style: AppTypography.dmSans(color: context.c.onBrand, fontSize: 20, fontWeight: FontWeight.w800)),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('EXPENSES', style: AppTypography.dmSans(color: context.c.onBrand.withValues(alpha: 0.6), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
-                                  const SizedBox(height: 4),
-                                  Text('${_expenses.length}', style: AppTypography.dmSans(color: context.c.onBrand, fontSize: 20, fontWeight: FontWeight.w800)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 28),
-
-                  // Recent expenses
-                  if (_expenses.isNotEmpty) ...[
-                    Text('Recent Expenses', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 16),
-                    ..._expenses.asMap().entries.map((entry) {
-                      final exp = entry.value;
-                      final desc = exp['description'] ?? 'Expense';
-                      final amount = double.tryParse('${exp['amount']}') ?? 0;
-                      final payerName = _displayName(exp['payer']);
-                      return FadeSlideIn(
-                        index: entry.key.clamp(0, 8),
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: context.c.surfaceSunken,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                    color: context.c.brandWash,
-                                    borderRadius: BorderRadius.circular(12)),
-                                child: Icon(_expenseIcon(desc),
-                                    color: context.c.brand, size: 20),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(desc,
-                                        style: AppTypography.dmSans(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 15)),
-                                    const SizedBox(height: 2),
-                                    Text('Paid by $payerName',
-                                        style: AppTypography.dmSans(
-                                            color: context.c.ink2,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600)),
-                                  ],
-                                ),
-                              ),
-                              Text('₹${amount.toStringAsFixed(0)}',
-                                  style: AppTypography.dmSans(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 16)),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
-                  ] else ...[
-                    const SizedBox(height: 40),
-                    Center(
-                      child: Column(
-                        children: [
-                          Icon(Icons.receipt_long_rounded, size: 48, color: context.c.ink3),
-                          const SizedBox(height: 12),
-                          Text('No expenses yet', style: AppTypography.dmSans(color: context.c.ink3, fontWeight: FontWeight.w600)),
-                          if (widget.canEdit)
-                            Text('Tap + to add an expense', style: AppTypography.dmSans(color: context.c.ink3, fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  // Balances
-                  if (balancesList.isNotEmpty) ...[
-                    const SizedBox(height: 28),
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: context.c.surfaceSunken,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: context.c.ink3),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('BALANCES', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
-                          const SizedBox(height: 16),
-                          ...balancesList.map((b) {
-                            final balance = (b['balance'] as num?)?.toDouble() ?? 0;
-                            final isPositive = balance >= 0;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Row(
-                                children: [
-                                  // Was `(userName ?? 'U')[0]` — the same
-                                  // hazard as the map pin: one character of a
-                                  // ciphertext, and a crash on an empty string.
-                                  Avatar(
-                                      size: 32,
-                                      name: b['userName']?.toString()),
-                                  const SizedBox(width: 12),
-                                  Expanded(child: Text(b['userName'] ?? 'User', style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 14))),
-                                  Text(
-                                    '${isPositive ? '+' : ''}₹${balance.toStringAsFixed(0)}',
-                                    style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14, color: isPositive ? context.c.ok : context.c.bad),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 100),
-                ],
-              ),
-            ),
     );
   }
 }

@@ -21,11 +21,15 @@ import '../widgets/motion.dart';
 /// button opens. It used to be the Chats tab; that is now the list of
 /// conversations (see ChatsScreen), and this is where people are found.
 class BuddiesScreen extends StatefulWidget {
-  const BuddiesScreen({super.key, this.embedded = false});
+  const BuddiesScreen({super.key, this.embedded = false, this.pinnedInset = 0});
 
   /// True when shown as a tab of the You page, which scrolls it under its own
   /// header. Opened on its own it has an app bar and a back arrow.
   final bool embedded;
+
+  /// How much of the top of this list the You page's pinned tab menu covers.
+  /// The search bar pins just below it.
+  final double pinnedInset;
 
   @override
   State<BuddiesScreen> createState() => _BuddiesScreenState();
@@ -199,15 +203,15 @@ class _BuddiesScreenState extends State<BuddiesScreen>
     );
   }
 
-  /// Everything in one scrolling list, search field included.
+  /// Everything in one scrolling list, with the search bar pinned at its top.
   ///
   /// One list rather than a fixed field above a scrolling area: inside the You
   /// page this list drives that page's scroll, so dragging it first folds the
-  /// profile header away and then scrolls the buddies. The list gets the whole
-  /// screen instead of the strip left under the header.
+  /// profile header away and then scrolls the buddies. The search bar rides
+  /// along and then stays put under the tab menu, so a rider far down the
+  /// list can still search without scrolling back up.
   Widget _buildList() {
     final rows = <Widget>[
-      _buildSearchField(),
       if (_isLoading)
         const ListSkeleton(count: 6)
       else if (_isSearching)
@@ -232,12 +236,19 @@ class _BuddiesScreenState extends State<BuddiesScreen>
           ? null
           : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
-        // The You page pins its tab bar over the top of this list; this keeps
-        // the first row clear of it.
-        if (widget.embedded)
-          SliverOverlapInjector(
-            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+        // The You page pins its tab menu over the top of this list. The
+        // pinned search bar is that much taller and keeps the covered part
+        // empty, which does the job a SliverOverlapInjector did here and
+        // leaves the field showing just below the menu.
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: _PinnedSearchBar(
+            inset: widget.embedded ? widget.pinnedInset : 0,
+            color: context.c.surface,
+            rule: context.c.rule,
+            child: _buildSearchField(),
           ),
+        ),
         SliverPadding(
           padding: const EdgeInsets.only(bottom: 120),
           sliver: SliverList(delegate: SliverChildListDelegate(rows)),
@@ -527,4 +538,46 @@ class _BuddiesScreenState extends State<BuddiesScreen>
     String full  = '$first $last'.trim();
     return full.isNotEmpty ? full : 'User';
   }
+}
+
+/// The buddies search bar as a pinned header. [inset] is the height at its top
+/// that sits under the You page's tab menu; the field is drawn below that.
+class _PinnedSearchBar extends SliverPersistentHeaderDelegate {
+  const _PinnedSearchBar({
+    required this.inset,
+    required this.color,
+    required this.rule,
+    required this.child,
+  });
+
+  static const double _barHeight = 60;
+
+  final double inset;
+  final Color color;
+  final Color rule;
+  final Widget child;
+
+  @override
+  double get minExtent => inset + _barHeight;
+
+  @override
+  double get maxExtent => inset + _barHeight;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      padding: EdgeInsets.only(top: inset),
+      decoration: BoxDecoration(
+        color: color,
+        // A hairline once rows are passing underneath it.
+        border: Border(bottom: BorderSide(color: overlapsContent ? rule : color)),
+      ),
+      alignment: Alignment.center,
+      child: child,
+    );
+  }
+
+  @override
+  bool shouldRebuild(_PinnedSearchBar old) =>
+      old.inset != inset || old.color != color || old.rule != rule || old.child != child;
 }

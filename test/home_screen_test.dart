@@ -87,14 +87,18 @@ Future<void> _loadDmSans() async {
   await loader.load();
 }
 
-Future<void> _pumpHome(WidgetTester tester, ThemeData theme) async {
+Future<void> _pumpHome(WidgetTester tester, ThemeData theme,
+    {String? homeCity}) async {
   tester.view.physicalSize = const Size(390, 844) * 3;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
 
   await tester.pumpWidget(MaterialApp(
     theme: theme,
-    home: RideListScreen(previewRides: _rides(), previewUser: _me),
+    home: RideListScreen(
+      previewRides: _rides(),
+      previewUser: {..._me, if (homeCity != null) 'location': homeCity},
+    ),
   ));
   await _settle(tester);
 }
@@ -163,15 +167,43 @@ void main() {
   });
 
   testWidgets('a rider posts a budget, an agency charges a cost', (tester) async {
-    await _pumpHome(tester, AppTheme.light);
+    // Living in Mumbai, the one ride that starts there is the card on top and
+    // the other two are listed as further away: one rider's, one vendor's.
+    await _pumpHome(tester, AppTheme.light, homeCity: 'Mumbai');
 
-    // Nearby lists the same three rides: two posted by riders, one by a vendor.
-    await tester.scrollUntilVisible(find.text('Nearby'), 200,
+    await tester.scrollUntilVisible(find.text('Further away'), 200,
         scrollable: find.byType(Scrollable).first);
     await _settle(tester);
 
-    expect(find.text('est. budget'), findsNWidgets(2));
+    expect(find.text('est. budget'), findsOneWidget);
     expect(find.text('cost'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rides from the home city lead, and the page says whose city',
+      (tester) async {
+    await _pumpHome(tester, AppTheme.light, homeCity: 'Mumbai, Maharashtra');
+
+    expect(find.text('Leaving soon'), findsOneWidget);
+    expect(find.text('near Mumbai'), findsOneWidget);
+    expect(find.text('Using your home city, Mumbai'), findsOneWidget);
+    expect(find.text('Turn on location'), findsOneWidget);
+    // Only the Mumbai ride is a card, so there is nothing to page through.
+    expect(find.byType(PageView), findsNothing);
+    // On the card, and again on the ticket for the ride this rider joined.
+    expect(find.text('Konkan coast loop'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('with no place to measure from, every ride leaving soon is a card',
+      (tester) async {
+    await _pumpHome(tester, AppTheme.light);
+
+    expect(find.text('See rides near you first'), findsOneWidget);
+    expect(find.byType(PageView), findsOneWidget);
+    // All three are in the cards, so no second list repeats them.
+    expect(find.text('Further away'), findsNothing);
+    expect(find.text('More rides'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

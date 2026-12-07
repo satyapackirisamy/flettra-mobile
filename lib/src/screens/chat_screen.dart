@@ -44,6 +44,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String?       _userId;
   bool          _isLoading  = true;
   bool          _isConnected = false;
+  /// Whether the buddy has the app open. Only for one-to-one chats.
+  bool          _buddyOnline = false;
   LiveSocket?   _live;
 
   /// Messages written while the connection was down, sent as soon as it is
@@ -142,9 +144,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           'userId': _userId,
           'buddyId': widget.buddy['id']?.toString(),
         });
+        _loadBuddyPresence();
       }
       _flushOutbox();
     });
+
+    if (_isBuddyChat) {
+      // The server says when a buddy opens or closes the app.
+      _socket!.on('presence', (data) {
+        if (!mounted || data is! Map) return;
+        if (data['userId']?.toString() != widget.buddy['id']?.toString()) return;
+        setState(() => _buddyOnline = data['online'] == true);
+      });
+    }
 
     if (widget.rideId != null) {
       _socket!.on('rideMessage', _onMessage);
@@ -324,6 +336,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  bool get _isBuddyChat => widget.rideId == null && widget.groupId == null;
+
+  /// Asked on every connect: the socket only reports changes from then on.
+  Future<void> _loadBuddyPresence() async {
+    final buddyId = widget.buddy['id']?.toString();
+    if (buddyId == null) return;
+    try {
+      final res = await _apiService.getBuddyPresence(buddyId);
+      if (mounted && res.data is Map) {
+        setState(() => _buddyOnline = res.data['online'] == true);
+      }
+    } catch (_) {
+      // Older servers have no presence; the header then just says nothing.
+    }
+  }
+
   String get _chatTitle {
     if (widget.rideId != null)  return widget.buddy['name'] ?? 'Ride Chat';
     if (widget.groupId != null) return widget.buddy['name'] ?? 'Group Chat';
@@ -335,7 +363,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String get _chatSubtitle {
     if (widget.rideId != null)  return '${_messages.length} messages • Ride';
     if (widget.groupId != null) return '${_messages.length} messages • Group';
-    return _isConnected ? 'Online now' : 'Offline';
+    // This line is about the buddy. It used to follow this phone's own
+    // connection, so it said "Online now" about someone who was not there.
+    if (!_isConnected) return 'Connecting…';
+    return _buddyOnline ? 'Online now' : 'Offline';
   }
 
   bool _isDifferentDay(dynamic a, dynamic b) {
@@ -434,7 +465,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       name: _buddyName,
                     ),
                   ),
-                  if (_isConnected)
+                  if (_isBuddyChat && _buddyOnline)
                     Positioned(
                       bottom: 0,
                       right: 0,
@@ -668,25 +699,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 // Message bubble
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  // Yours on the brand colour, theirs on grey: told apart
+                  // by fill. Both used to be white with a hairline.
                   decoration: BoxDecoration(
-                    color: context.c.surfaceRaised,
+                    color: isMe ? context.c.brand : context.c.surfaceSunken,
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(16),
                       topRight: const Radius.circular(16),
                       bottomLeft: Radius.circular(isMe ? 16 : 5),
                       bottomRight: Radius.circular(isMe ? 5 : 16),
                     ),
-                    border: Border.all(
-                      color: isMe
-                          ? context.c.brand.withValues(alpha: 0.55)
-                          : context.c.rule,
-                    ),
                   ),
                   child: Text(
                     content,
                     style: AppTypography.dmSans(
                       fontSize: 14,
-                      color: context.c.ink,
+                      color: isMe ? context.c.onBrand : context.c.ink,
                       height: 1.45,
                     ),
                   ),
@@ -706,7 +734,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ),
                       if (isMe) ...[
                         const SizedBox(width: 4),
-                        Icon(Icons.done_all_rounded, size: 12, color: context.c.brand),
+                        // A message still waiting to go out has not been
+                        // delivered, so it does not get the delivered ticks.
+                        Icon(
+                          msg['_pending'] == true ? Icons.schedule_rounded : Icons.done_all_rounded,
+                          size: 12,
+                          color: msg['_pending'] == true ? context.c.ink3 : context.c.brand,
+                        ),
                       ],
                     ],
                   ),

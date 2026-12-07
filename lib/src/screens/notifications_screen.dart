@@ -65,6 +65,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     // Determine if this is a group notification by checking title/message
     final isGroupNotification = title.contains('group') || message.contains('group') ||
+        title.contains('circle') ||
         title.contains('join') && !title.contains('ride');
 
     if (type == 'buddy_request' || type == 'buddy_accepted') {

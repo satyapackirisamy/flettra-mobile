@@ -4,26 +4,31 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api_service.dart';
 import '../services/notification_service.dart';
+import '../services/ride_locator.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/money.dart';
+import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/on_road_pill.dart';
+import '../widgets/place_nudge.dart';
+import '../widgets/ride_cover.dart';
+import '../widgets/ride_row.dart';
 import '../widgets/skeleton.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
 import 'destination_detail_screen.dart';
 import 'ride_details_screen.dart';
+import 'ride_search_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Home — the Rides tab
@@ -56,6 +61,14 @@ class RideListScreenState extends State<RideListScreen> {
   String        _filter       = 'All';
   int           _unreadCount  = 0;
   String?       _userPicture;
+
+  /// Where "nearby" is measured from: the phone's location when the app may
+  /// already read it, else the home city on the profile. Null when neither.
+  RiderPlace? _place;
+
+  /// Kilometres to where each ride starts, by ride id.
+  Map<String, double> _distances = const {};
+  bool _toldNearby = false;
 
   final ScrollController _scroll = ScrollController();
 
@@ -115,6 +128,9 @@ class RideListScreenState extends State<RideListScreen> {
           _userName = _getName(user).split(' ').first;
           _userId = user['id']?.toString();
           _userPicture = userPicture(user);
+          // A preview looks nothing up: the home city is matched by name.
+          final home = cityOf('${user['location'] ?? ''}');
+          if (home.isNotEmpty) _place = RiderPlace(city: home, fromGps: false);
         }
       });
       return;
@@ -152,6 +168,8 @@ class RideListScreenState extends State<RideListScreen> {
       if (mounted) setState(() => _destinations = _parseList(res.data));
     }).catchError((_) {}));
 
+    // The profile carries the home city, which is where "nearby" is measured
+    // from when location is off, so the place is worked out once it lands.
     unawaited(profileFuture.then((res) {
       if (!mounted) return;
       final profile = res.data is Map ? res.data as Map : <String, dynamic>{};
@@ -160,42 +178,62 @@ class RideListScreenState extends State<RideListScreen> {
         _userId = profile['id']?.toString();
         _userPicture = userPicture(profile);
       });
-    }).catchError((_) {}));
+      unawaited(_locate(homeCity: profile['location']?.toString()));
+    }).catchError((_) {
+      unawaited(_locate());
+    }));
 
-    unawaited(_applyNearbySort());
     unawaited(_fetchUnreadCount());
   }
 
-  /// Resolves the current city and re-orders rides to put local ones first.
+  String? _homeCity;
+
+  /// Works out the rider's place and how far away each ride starts, so the
+  /// nearby ones can lead.
   ///
-  /// Deliberately fire-and-forget: it costs a GPS fix plus a network round trip
-  /// to bigdatacloud.net, and a list that reorders a moment after it appears is
-  /// far better than a blank screen while we wait for a location the person may
-  /// never have granted.
-  Future<void> _applyNearbySort() async {
-    final city = await _getUserCity();
-    if (!mounted || city == null || city.isEmpty || _rides.isEmpty) return;
+  /// Deliberately fire-and-forget: it can cost a GPS fix and a map lookup for
+  /// every start, and a list that re-orders a moment after it appears is far
+  /// better than a blank screen while we wait. It never asks for location:
+  /// with location off it goes by the home city on the profile.
+  Future<void> _locate({String? homeCity}) async {
+    if (widget.previewRides != null) return;
+    if (homeCity != null) _homeCity = homeCity;
+    final place = await RideLocator.instance.place(homeCity: _homeCity);
+    if (!mounted) return;
+    setState(() => _place = place);
+    if (place == null) return;
 
-    final needle = city.toLowerCase();
-    bool isLocal(dynamic r) =>
-        r['origin']?.toString().toLowerCase().contains(needle) ?? false;
+    if (place.city.isNotEmpty) NotificationService().startNearbyRideCheck(place.city);
 
-    final sorted = List<dynamic>.from(_rides)
-      ..sort((a, b) => (isLocal(a) ? 0 : 1).compareTo(isLocal(b) ? 0 : 1));
+    final distances = await RideLocator.instance.distances(_rides, place);
+    if (!mounted) return;
+    setState(() => _distances = distances);
 
-    setState(() => _rides = sorted);
-
-    NotificationService().startNearbyRideCheck(city);
-
-    final nearby = sorted.where(isLocal).length;
-    if (nearby > 0 && mounted) {
+    // Said once, not on every refresh.
+    final nearby = _rides.where((r) => _isUpcoming(r) && _isNear(r)).length;
+    if (nearby > 0 && !_toldNearby && place.city.isNotEmpty) {
+      _toldNearby = true;
       NotificationService.showInAppNotification(
         context,
         'Rides near you!',
-        '$nearby ride${nearby > 1 ? 's' : ''} available from $city',
+        '$nearby ride${nearby > 1 ? 's' : ''} leaving from ${place.city}',
       );
     }
   }
+
+  /// The rider pressed "Turn on location": the one place Home asks for it.
+  Future<void> _turnOnLocation() async {
+    final allowed = await RideLocator.instance.askForLocation();
+    if (allowed && mounted) await _locate();
+  }
+
+  double? _kmOf(dynamic r) => _distances['${r['id']}'];
+
+  bool _isNear(dynamic r) => rideIsNearby(r, km: _kmOf(r), city: _place?.city);
+
+  /// "In Chennai" or "12 km away" for a card; "Nearby" or "12 km" for a row.
+  String? _whereOf(dynamic r, {bool short = false}) =>
+      rideWhere(r, km: _kmOf(r), city: _place?.city, short: short);
 
   Future<void> _fetchUnreadCount() async {
     try {
@@ -204,18 +242,6 @@ class RideListScreenState extends State<RideListScreen> {
       final unread = notifs.where((n) => n['isRead'] != true).length;
       if (mounted) setState(() => _unreadCount = unread);
     } catch (_) {}
-  }
-
-  Future<String?> _getUserCity() async {
-    try {
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.deniedForever || perm == LocationPermission.denied) return null;
-      final pos    = await Geolocator.getCurrentPosition();
-      final webRes = await Dio().get(
-          'https://api.bigdatacloud.net/data/reverse-geocode-client'
-          '?latitude=${pos.latitude}&longitude=${pos.longitude}&localityLanguage=en');
-      return webRes.data['city'] ?? webRes.data['locality'];
-    } catch (_) { return null; }
   }
 
   List<dynamic> _parseList(dynamic raw) {
@@ -254,9 +280,20 @@ class RideListScreenState extends State<RideListScreen> {
 
   // ─── Derived lists ──────────────────────────────────────────────────────────
 
-  /// The "Leaving soon" cards: rides already on the road lead, then the ones
-  /// that have not left yet, soonest first.
+  /// Whether the "Leaving soon" cards are only the nearby rides. They are
+  /// whenever there is a nearby ride to show; with none, or with no place to
+  /// measure from, the cards are every ride leaving soon.
+  bool get _soonIsNearby => _leavingSoonAnywhere.any(_isNear);
+
+  /// The "Leaving soon" cards: nearby rides when there are any, else all of
+  /// them. Rides already on the road lead, then the soonest to leave.
   List<dynamic> get _leavingSoon {
+    final all = _leavingSoonAnywhere;
+    final near = all.where(_isNear).toList();
+    return (near.isNotEmpty ? near : all).take(6).toList();
+  }
+
+  List<dynamic> get _leavingSoonAnywhere {
     final list = _filteredRides
         .where((r) => _isUpcoming(r) || (_isOngoing(r) && !_isRejected(r)))
         .toList()
@@ -269,7 +306,7 @@ class RideListScreenState extends State<RideListScreen> {
         }
         return da.compareTo(db);
       });
-    return list.take(6).toList();
+    return list;
   }
 
   /// When nothing is upcoming the carousel still deserves content, so it falls
@@ -308,8 +345,16 @@ class RideListScreenState extends State<RideListScreen> {
   void _openAllRides() =>
       Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
 
-  void _openSearch() =>
-      showSearch(context: context, delegate: RideSearchDelegate(_rides));
+  void _openSearch() => Navigator.push(
+        context,
+        fadeThroughRoute(RideSearchScreen(
+          rides: _rides,
+          places: _places,
+          distances: _distances,
+          city: _place?.city,
+          myId: _userId,
+        )),
+      );
 
   Future<void> _openNotifications() async {
     await Navigator.push(
@@ -350,6 +395,7 @@ class RideListScreenState extends State<RideListScreen> {
                   if (_isLoading)
                     _buildLoading()
                   else ...[
+                    PlaceNudge(place: _place, onTurnOn: _turnOnLocation),
                     // Sections fade up in sequence so the screen assembles
                     // rather than appearing all at once.
                     FadeSlideIn(index: 0, child: _buildFeaturedSection()),
@@ -747,7 +793,7 @@ class RideListScreenState extends State<RideListScreen> {
                 height: _HeroRideCard.height, radius: AppRadius.feature),
           ),
         ),
-        _buildSectionHeader('Nearby'),
+        _buildSectionHeader('More rides'),
         const ListSkeleton(count: 3, avatarSize: 58),
       ],
     );
@@ -787,12 +833,16 @@ class RideListScreenState extends State<RideListScreen> {
     final upcoming = _leavingSoon;
     final rides = upcoming.isNotEmpty ? upcoming : _recentRides;
     if (rides.isEmpty) return const SizedBox.shrink();
+    final city = _place?.city ?? '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionHeader(
           upcoming.isNotEmpty ? 'Leaving soon' : 'Recent rides',
+          note: upcoming.isNotEmpty && _soonIsNearby
+              ? (city.isEmpty ? 'near you' : 'near $city')
+              : null,
           onSeeAll: _openAllRides,
         ),
         if (rides.length == 1)
@@ -801,7 +851,9 @@ class RideListScreenState extends State<RideListScreen> {
             child: SizedBox(
               height: _HeroRideCard.height,
               child: _HeroRideCard(
-                  ride: rides.first, onTap: () => _openRide(rides.first)),
+                  ride: rides.first,
+                  distance: _whereOf(rides.first),
+                  onTap: () => _openRide(rides.first)),
             ),
           )
         else ...[
@@ -817,7 +869,9 @@ class RideListScreenState extends State<RideListScreen> {
                   right: i == rides.length - 1 ? AppSpacing.md : 0,
                 ),
                 child: _HeroRideCard(
-                    ride: rides[i], onTap: () => _openRide(rides[i])),
+                    ride: rides[i],
+                    distance: _whereOf(rides[i]),
+                    onTap: () => _openRide(rides[i])),
               ),
             ),
           ),
@@ -866,39 +920,59 @@ class RideListScreenState extends State<RideListScreen> {
     );
   }
 
-  // ─── Nearby ──────────────────────────────────────────────────────────────────
+  // ─── The rest of the rides ───────────────────────────────────────────────────
 
+  /// Everything the cards above did not show, nearby first and then the
+  /// soonest to leave. When the cards are the nearby rides, what is left is
+  /// further away, and says so.
   Widget _buildNearbyRidesSection() {
-    const maxShown = 3;
-    final rides = _filteredRides;
+    const maxShown = 4;
+    final inCards = {
+      for (final r in (_leavingSoon.isNotEmpty ? _leavingSoon : _recentRides)) '${r['id']}',
+    };
+    final all = _filteredRides;
+    final rides = nearbyThenSoonest(
+        all.where((r) => !inCards.contains('${r['id']}')), _isNear);
     final shown = rides.take(maxShown).toList();
+
+    // Nothing at all under this filter: say so. Nothing left over: the cards
+    // already show every ride, so there is no second list to draw.
+    if (all.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [_buildSectionHeader('Rides'), _buildEmpty()],
+      );
+    }
+    if (rides.isEmpty) return const SizedBox.shrink();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionHeader(
-          'Nearby',
+          // "Further away" only when every ride left really is: a nearby
+          // ride that is not leaving soon is listed here too.
+          _soonIsNearby && !rides.any(_isNear) ? 'Further away' : 'More rides',
           count: rides.length,
-          onSeeAll: rides.isNotEmpty ? _openAllRides : null,
+          onSeeAll: _openAllRides,
         ),
-        if (rides.isEmpty)
-          _buildEmpty()
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: Column(
-              children: [
-                for (var i = 0; i < shown.length; i++) ...[
-                  if (i > 0) const SizedBox(height: AppSpacing.xs),
-                  FadeSlideIn(
-                    index: i,
-                    child: _RideRowCard(
-                        ride: shown[i], onTap: () => _openRide(shown[i])),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Column(
+            children: [
+              for (var i = 0; i < shown.length; i++) ...[
+                if (i > 0) const SizedBox(height: AppSpacing.xs),
+                FadeSlideIn(
+                  index: i,
+                  child: RideRow(
+                    ride: shown[i] as Map,
+                    distance: _whereOf(shown[i], short: true),
+                    onTap: () => _openRide(shown[i]),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -915,8 +989,9 @@ class RideListScreenState extends State<RideListScreen> {
     {'name': 'Coorg',          'tag': 'Karnataka',        'image': 'https://images.unsplash.com/photo-1596178060810-72f53ce9a65c?q=80&w=800&auto=format&fit=crop'},
   ];
 
-  Widget _buildFeaturedPlacesSection() {
-    // Merge API destinations with hardcoded fallback
+  /// The places shown on Home and searched by name: the admin's list, or the
+  /// built-in one until that has loaded.
+  List<Map<String, String>> get _places {
     final apiPlaces = _destinations.whereType<Map>().map((d) => {
       'id':    d['id']?.toString() ?? '',
       'name':  d['name']?.toString() ?? '',
@@ -925,7 +1000,11 @@ class RideListScreenState extends State<RideListScreen> {
       'image': ApiService.getFullImageUrl(d['imageUrl'] ?? d['coverImage'] ?? ''),
     }).where((p) => p['name']!.isNotEmpty).toList();
 
-    final places = apiPlaces.isNotEmpty ? apiPlaces : _featuredPlaces;
+    return apiPlaces.isNotEmpty ? apiPlaces : _featuredPlaces;
+  }
+
+  Widget _buildFeaturedPlacesSection() {
+    final places = _places;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -973,7 +1052,10 @@ class RideListScreenState extends State<RideListScreen> {
 
   // ─── Section header ──────────────────────────────────────────────────────────
 
-  Widget _buildSectionHeader(String title, {int? count, VoidCallback? onSeeAll}) {
+  /// [note] is a quieter phrase after the title, such as "near Chennai". It
+  /// gives way first when the line is short of room.
+  Widget _buildSectionHeader(String title,
+      {int? count, String? note, VoidCallback? onSeeAll}) {
     final c = context.c;
     return Padding(
       padding: EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.lg,
@@ -989,7 +1071,15 @@ class RideListScreenState extends State<RideListScreen> {
               Text('$count',
                   style: AppTypography.title.copyWith(color: c.ink3)),
             ],
-            const Spacer(),
+            // The note takes the room that is left, so "See all" stays at the
+            // edge whether there is a note or not.
+            const SizedBox(width: AppSpacing.xs - 2),
+            Expanded(
+              child: Text(note ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.title.copyWith(color: c.ink3)),
+            ),
             if (onSeeAll != null)
               TextButton(
                 onPressed: onSeeAll,
@@ -1132,22 +1222,6 @@ bool _isUpcoming(dynamic r) {
   return !DateUtils.dateOnly(date).isBefore(DateUtils.dateOnly(DateTime.now()));
 }
 
-/// A ride run by a business rather than posted by a rider.
-///
-/// The distinction decides the money wording: an agency sells a seat at a
-/// price, while a rider asking others along is sharing what the trip will
-/// roughly cost each person. The rides API does not send the host's account
-/// type yet, so until it does every ride reads as rider-posted.
-///
-/// This only decides the agency badge now. What the amount means comes from
-/// the ride's own Budget / Cost setting (see ridePriceType).
-bool _isAgencyRide(dynamic r) {
-  final driver = _driverOf(r);
-  if (driver is! Map) return false;
-  final role = (driver['role'] ?? '').toString().toLowerCase();
-  return role == 'vendor' || role == 'agency' || driver['isAgency'] == true;
-}
-
 bool _hasPrice(dynamic r) =>
     (double.tryParse(r['pricePerSeat']?.toString() ?? '') ?? 0) > 0;
 
@@ -1194,25 +1268,31 @@ String _firstName(Map<String, dynamic>? person) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _HeroRideCard extends StatelessWidget {
-  const _HeroRideCard({required this.ride, required this.onTap});
+  const _HeroRideCard({required this.ride, required this.onTap, this.distance});
 
   final dynamic ride;
   final VoidCallback onTap;
+
+  /// Where the ride starts from the rider: "In Chennai" or "12 km away".
+  /// Null when not known.
+  final String? distance;
 
   static const double height = 316;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final cover =
-        ApiService.getFullImageUrl(ride['coverImage'] ?? ride['imageUrl'] ?? '');
     final date = _departureOf(ride);
     final people = _peopleOf(ride);
     final seats = int.tryParse('${ride['seatsAvailable'] ?? ''}') ?? 0;
 
     return Semantics(
       button: true,
-      label: '${_rideTitle(ride)}, ${_routeText(ride)}',
+      label: [
+        _rideTitle(ride),
+        _routeText(ride),
+        if (distance != null) distance,
+      ].join(', '),
       child: Pressable(
         onTap: onTap,
         scale: 0.98,
@@ -1222,13 +1302,32 @@ class _HeroRideCard extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               LayoutBuilder(
-                builder: (context, box) => SafeNetworkImage(
-                  url: cover,
-                  width: box.maxWidth,
-                  height: box.maxHeight,
-                  errorWidget: _CoverFallback(icon: _modeIcon(ride)),
-                ),
+                builder: (context, box) => RideCover(
+                    ride: ride, width: box.maxWidth, height: box.maxHeight),
               ),
+              if (distance != null)
+                Positioned(
+                  top: AppSpacing.sm,
+                  left: AppSpacing.sm,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs + 2, vertical: AppSpacing.xxs + 1),
+                    decoration: BoxDecoration(
+                      color: c.surfaceRaised.withValues(alpha: 0.95),
+                      borderRadius: AppRadius.pillR,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.near_me_rounded, size: 14, color: c.brand),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Text(distance!,
+                            style: AppTypography.footnote.copyWith(
+                                color: c.ink, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
               if (date != null)
                 Positioned(
                   top: AppSpacing.sm,
@@ -1311,23 +1410,6 @@ class _HeroRideCard extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Shown when a ride has no cover photo, or it fails to load.
-class _CoverFallback extends StatelessWidget {
-  const _CoverFallback({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Container(
-      color: c.brandWash,
-      alignment: const Alignment(0, -0.45),
-      child: Icon(icon, size: 56, color: c.brand.withValues(alpha: 0.35)),
     );
   }
 }
@@ -1809,189 +1891,6 @@ class _SeamPainter extends CustomPainter {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Nearby — the list row
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _RideRowCard extends StatelessWidget {
-  const _RideRowCard({required this.ride, required this.onTap});
-
-  final dynamic ride;
-  final VoidCallback onTap;
-
-  static const double _thumb = 58;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    final rejected = _isRejected(ride);
-    final reason = ride['adminRejectionReason']?.toString() ?? '';
-    final cover =
-        ApiService.getFullImageUrl(ride['coverImage'] ?? ride['imageUrl'] ?? '');
-    final agency = _isAgencyRide(ride);
-    final date = _departureOf(ride);
-    final host = _firstName(_peopleOf(ride).firstOrNull);
-    final title = _rideTitle(ride);
-    final route = _routeText(ride);
-    // Many rides are simply named after their route. Printing it twice wastes
-    // the line, so the title takes both lines instead and loses nothing.
-    final namedAfterRoute = title.toLowerCase() == route.toLowerCase();
-
-    final onRoad = _isOngoing(ride);
-    final meta = [
-      _modeLabel(ride),
-      if (onRoad)
-        rideStartedLabel(ride)
-      else if (date != null)
-        DateFormat('d MMM').format(date),
-      if (host.isNotEmpty) host,
-    ].join(' · ');
-
-    return Opacity(
-      opacity: rejected ? 0.55 : 1,
-      child: Pressable(
-        onTap: onTap,
-        scale: 0.98,
-        child: ClipRRect(
-          borderRadius: AppRadius.panelR,
-          child: ColoredBox(
-            color: c.surfaceRaised,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (rejected)
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                        AppSpacing.xs, AppSpacing.md, AppSpacing.xxs + 2),
-                    color: c.badWash,
-                    child: Row(children: [
-                      Icon(Icons.block_rounded, size: 13, color: c.bad),
-                      const SizedBox(width: AppSpacing.xxs + 2),
-                      Text('Removed by admin',
-                          style: AppTypography.caption.copyWith(color: c.bad)),
-                      if (reason.isNotEmpty) ...[
-                        Text('  ·  ', style: TextStyle(color: c.bad)),
-                        Expanded(
-                          child: Text(reason,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.caption.copyWith(
-                                  color: c.bad, fontWeight: FontWeight.w500)),
-                        ),
-                      ],
-                    ]),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(AppSpacing.xs + 1,
-                      AppSpacing.xs + 1, AppSpacing.md - 2, AppSpacing.xs + 1),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: AppRadius.cardR,
-                        child: SafeNetworkImage(
-                          url: cover,
-                          width: _thumb,
-                          height: _thumb,
-                          errorWidget: SizedBox(
-                            width: _thumb,
-                            height: _thumb,
-                            child: _CoverFallbackSmall(icon: _modeIcon(ride)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(title,
-                                maxLines: namedAfterRoute ? 2 : 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.bodyStrong
-                                    .copyWith(color: c.ink)),
-                            // A long route takes a second line rather than
-                            // losing its destination to an ellipsis.
-                            if (route.isNotEmpty && !namedAfterRoute)
-                              Text(route,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.callout
-                                      .copyWith(color: c.ink2)),
-                            const SizedBox(height: 2),
-                            Row(
-                              children: [
-                                Icon(_modeIcon(ride), size: 14, color: c.ink3),
-                                const SizedBox(width: AppSpacing.xxs),
-                                Flexible(
-                                  child: Text(meta,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTypography.footnote
-                                          .copyWith(color: c.ink3)),
-                                ),
-                                if (agency) ...[
-                                  const SizedBox(width: AppSpacing.xxs),
-                                  Icon(Icons.verified_rounded,
-                                      size: 14, color: c.brand),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      if (onRoad)
-                        const OnRoadPill()
-                      else
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _hasPrice(ride)
-                                ? '₹${formatRupees(ride['pricePerSeat'])}'
-                                : 'TBD',
-                            style: AppTypography.bodyStrong.copyWith(
-                                color: _hasPrice(ride) ? c.ink : c.ink3,
-                                fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                              ridePriceType(ride) == RidePriceType.cost
-                                  ? 'cost'
-                                  : 'est. budget',
-                              style: AppTypography.footnote
-                                  .copyWith(color: c.ink3)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CoverFallbackSmall extends StatelessWidget {
-  const _CoverFallbackSmall({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return ColoredBox(
-      color: c.brandWash,
-      child: Center(
-          child: Icon(icon, size: 24, color: c.brand.withValues(alpha: 0.5))),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Places riders love
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -2073,92 +1972,6 @@ class _PlaceTile extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Search delegate
-// ─────────────────────────────────────────────────────────────────────────────
-
-class RideSearchDelegate extends SearchDelegate {
-  final List<dynamic> rides;
-  RideSearchDelegate(this.rides);
-
-  @override String get searchFieldLabel => 'Search by origin, destination...';
-
-  @override
-  ThemeData appBarTheme(BuildContext context) => Theme.of(context).copyWith(
-    appBarTheme: AppBarTheme(backgroundColor: context.c.surface, elevation: 0, iconTheme: IconThemeData(color: Colors.black87)),
-    inputDecorationTheme: InputDecorationTheme(
-      hintStyle: AppTypography.dmSans(color: context.c.ink3, fontSize: 15),
-      border: InputBorder.none,
-    ),
-  );
-
-  @override List<Widget>? buildActions(BuildContext context) => [
-    if (query.isNotEmpty)
-      IconButton(icon: const Icon(Icons.clear_rounded), onPressed: () { query = ''; showSuggestions(context); }),
-  ];
-
-  @override Widget? buildLeading(BuildContext context) =>
-    IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18), onPressed: () => close(context, null));
-
-  @override Widget buildResults(BuildContext context) => _buildList(context);
-  @override Widget buildSuggestions(BuildContext context) => _buildList(context);
-
-  List<dynamic> _filtered() {
-    if (query.isEmpty) return rides;
-    final q = query.toLowerCase();
-    return rides.where((r) =>
-      (r['origin'] ?? '').toString().toLowerCase().contains(q) ||
-      (r['destination'] ?? '').toString().toLowerCase().contains(q) ||
-      (r['name'] ?? '').toString().toLowerCase().contains(q)).toList();
-  }
-
-  Widget _buildList(BuildContext context) {
-    final results = _filtered();
-    if (query.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.search_rounded, size: 48, color: context.c.ink3),
-      const SizedBox(height: 12),
-      Text('Search rides', style: AppTypography.dmSans(color: context.c.ink3, fontWeight: FontWeight.w600)),
-    ]));
-    if (results.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.search_off_rounded, size: 48, color: context.c.ink3),
-      const SizedBox(height: 12),
-      Text('No rides for "$query"', style: AppTypography.dmSans(color: context.c.ink3, fontWeight: FontWeight.w600)),
-    ]));
-    return ListView.builder(
-      itemCount: results.length,
-      padding: const EdgeInsets.all(20),
-      itemBuilder: (context, i) {
-        final r = results[i];
-        return GestureDetector(
-          onTap: () { close(context, null); Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: r['id']))); },
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(16)),
-            child: Row(children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(12)),
-                child: Icon(Icons.directions_car_rounded, color: context.c.brand, size: 20),
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${r['origin']} → ${r['destination']}',
-                  style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14)),
-                const SizedBox(height: 3),
-                Text('${r['departureDate'] ?? ''} • ${r['seatsAvailable'] ?? 0} seats',
-                  style: AppTypography.dmSans(color: context.c.ink2, fontSize: 12, fontWeight: FontWeight.w600)),
-              ])),
-              Text('₹${r['pricePerSeat'] ?? '0'}',
-                style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand, fontSize: 15)),
-            ]),
-          ),
-        );
-      },
     );
   }
 }

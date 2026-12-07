@@ -399,6 +399,64 @@ class ChoiceCard extends StatelessWidget {
   }
 }
 
+/// "Same day trip?": a ticked ride comes back on the day it leaves. Sits
+/// under the return date on the forms that ask for one.
+class SameDayCheck extends StatelessWidget {
+  const SameDayCheck({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      checked: value,
+      label: 'Same day trip',
+      hint: 'Back on the day you leave',
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        child: ExcludeSemantics(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppTouch.min),
+            child: Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: Row(
+                children: [
+                  IgnorePointer(
+                    child: Checkbox(
+                      value: value,
+                      onChanged: (_) {},
+                      activeColor: c.brand,
+                      checkColor: c.onBrand,
+                      side: BorderSide(color: c.ink3, width: 1.5),
+                    ),
+                  ),
+                  Text(
+                    'Same day trip?',
+                    style: AppTypography.callout
+                        .copyWith(color: c.ink, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      value ? 'Back the day you leave' : '',
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.footnote.copyWith(color: c.ink3),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens one of the form's sheets: a title, the sheet's own content, and a
 /// "Done" button. Grows with its content and stays above the keyboard.
 Future<void> showFormSheet(

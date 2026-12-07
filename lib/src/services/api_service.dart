@@ -254,17 +254,27 @@ class ApiService {
   Future<Response> getGroupDetails(String id) => _dio.get('/groups/$id');
   Future<Response> createGroup(Map<String, dynamic> data) => _dio.post('/groups', data: data);
   Future<Response> joinGroup(String id) => _dio.post('/groups/$id/join');
+  Future<Response> addGroupMembers(String id, List<String> userIds) =>
+      _dio.post('/groups/$id/members', data: {'userIds': userIds});
+  Future<Response> leaveGroup(String id, String userId) => _dio.delete('/groups/$id/members/$userId');
   Future<Response> respondToGroupRequest(String groupId, String requestId, String status) => _dio.put('/groups/requests/$requestId', data: {'status': status});
 
   // Chat
   Future<Response> getRideMessages(String rideId) => _dio.get('/chat/ride/$rideId');
   Future<Response> getBuddyMessages(String buddyId) => _dio.get('/chat/buddy/$buddyId');
   Future<Response> getConversations() => _dio.get('/chat/conversations');
+  Future<Response> getBuddyPresence(String buddyId) => _dio.get('/chat/buddy/$buddyId/presence');
   Future<Response> getGroupMessages(String groupId) => _dio.get('/chat/group/$groupId');
 
   // Expenses
   Future<Response> getExpenses(String rideId) => _dio.get('/expenses/ride/$rideId');
   Future<Response> getBalances(String rideId) => _dio.get('/expenses/ride/$rideId/balance');
+  Future<Response> createExpense(Map<String, dynamic> data) => _dio.post('/expenses', data: data);
+  Future<Response> updateExpense(String id, Map<String, dynamic> data) => _dio.patch('/expenses/$id', data: data);
+  Future<Response> deleteExpense(String id) => _dio.delete('/expenses/$id');
+  /// Reads a spoken sentence into an expense to confirm. Saves nothing.
+  Future<Response> understandExpense(String rideId, String text) =>
+      _dio.post('/expenses/ride/$rideId/understand', data: {'text': text});
 
   // Timeline
   Future<Response> getGlobalTimeline({int page = 1, int limit = 10}) =>

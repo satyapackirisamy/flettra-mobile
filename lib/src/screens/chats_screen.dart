@@ -109,6 +109,22 @@ class ChatsScreenState extends State<ChatsScreen>
         if (mounted) _load(showSkeleton: false);
       });
     });
+    // A buddy opened or closed the app: move their dot without a reload.
+    socket.on('presence', (data) {
+      if (!mounted || data is! Map) return;
+      final userId = data['userId']?.toString();
+      final online = data['online'] == true;
+      var changed = false;
+      for (final conversation in _conversations) {
+        if (conversation is! Map) continue;
+        final buddy = conversation['buddy'];
+        if (buddy is Map && buddy['id']?.toString() == userId && (conversation['online'] == true) != online) {
+          conversation['online'] = online;
+          changed = true;
+        }
+      }
+      if (changed) setState(() {});
+    });
     // Anything missed while disconnected shows up as soon as the link is back.
     var connectedBefore = false;
     socket.onConnect((_) {
@@ -180,12 +196,14 @@ class ChatsScreenState extends State<ChatsScreen>
     final sentAt =
         last is Map ? DateTime.tryParse('${last['createdAt'] ?? ''}') : null;
     final when = sentAt == null ? '' : chatListTime(sentAt);
+    final online = conversation['online'] == true;
+    final who = online ? '$name, online' : name;
 
     return Semantics(
       button: true,
       label: hasUnread
-          ? '$name, $unread unread. $preview. $when'
-          : '$name. $preview. $when',
+          ? '$who, $unread unread. $preview. $when'
+          : '$who. $preview. $when',
       excludeSemantics: true,
       child: InkWell(
         onTap: () => _open(conversation),
@@ -197,12 +215,33 @@ class ChatsScreenState extends State<ChatsScreen>
           ),
           child: Row(
             children: [
-              Avatar(
-                imageUrl: buddy is Map
-                    ? buddy['profilePicture']?.toString()
-                    : null,
-                name: name,
-                size: 48,
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Avatar(
+                    imageUrl: buddy is Map
+                        ? buddy['profilePicture']?.toString()
+                        : null,
+                    name: name,
+                    size: 48,
+                  ),
+                  // Has the app open right now. Ringed in the row's own
+                  // colour so it reads as sitting on the avatar's edge.
+                  if (online)
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: c.ok,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: c.surface, width: 2),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(

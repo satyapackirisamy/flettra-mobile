@@ -10,6 +10,8 @@ import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/ride_cover.dart';
+import '../widgets/ride_form_parts.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
 
 class EditRideScreen extends StatefulWidget {
@@ -58,7 +60,9 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _priceController       = TextEditingController(text: (r['pricePerSeat']    ?? 0).toString());
     _descriptionController = TextEditingController(text: r['description'] as String? ?? '');
     _rulesController       = TextEditingController(text: r['rules']       as String? ?? '');
-    _coverImageController  = TextEditingController(text: r['coverImage']  as String? ?? '');
+    // The stock photo old rides were saved with counts as no photo here too.
+    final cover = r['coverImage'] as String? ?? '';
+    _coverImageController  = TextEditingController(text: cover == oldDefaultRideCover ? '' : cover);
     _priceType             = ridePriceType(r);
 
     _selectedDate = _parseDateTime(r['departureDate'], r['departureTime']);
@@ -126,7 +130,8 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
   Future<void> _selectDateTime(bool isArrival) async {
     final initial = isArrival ? _arrivalDate : _selectedDate;
-    final date    = await showDatePicker(
+    // A same-day trip is back on the day it leaves, so only the time is asked.
+    final date    = isArrival && _sameDay ? _selectedDate : await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime.now().subtract(const Duration(days: 365)),
@@ -148,12 +153,28 @@ class _EditRideScreenState extends State<EditRideScreen> {
               _arrivalDate = _selectedDate.add(const Duration(hours: 4));
             }
           }
+          if (_sameDay) _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
         });
       }
     }
   }
 
   int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
+
+  /// "Same day trip?" is ticked: the ride comes back on the day it leaves.
+  /// It opens ticked for a ride that already does.
+  late bool _sameDay = rideDays(_selectedDate, _arrivalDate) == 1;
+
+  void _setSameDay(bool on) {
+    setState(() {
+      _sameDay = on;
+      if (on) {
+        _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
+      } else if (rideDays(_selectedDate, _arrivalDate) == 1) {
+        _arrivalDate = _arrivalDate.add(const Duration(days: 1));
+      }
+    });
+  }
 
   Future<void> _updateRide() async {
     if (!_formKey.currentState!.validate()) return;
@@ -357,7 +378,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
                   Expanded(child: _buildDateCard('ARRIVAL', _arrivalDate, context.c.brand, true)),
                 ],
               ),
-              const SizedBox(height: 8),
+              SameDayCheck(value: _sameDay, onChanged: _setSameDay),
               Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

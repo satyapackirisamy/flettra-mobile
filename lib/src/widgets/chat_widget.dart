@@ -272,22 +272,22 @@ class _ChatWidgetState extends State<ChatWidget> {
     // A run of messages from one person shows their name and avatar once.
     final isFirstFromSender = prevSenderId != senderId || newDay;
 
-    // Own messages are outlined rather than filled. A solid lime bubble on every
-    // line is the accent shouting; an outline still reads as "mine" and lets the
-    // message text stay ink, which is easier to read at length.
+    // Sent and received are told apart by fill, not by a hairline: your own
+    // messages sit on the brand colour with its on-colour text, everyone
+    // else's on the recessed grey. An outline of the same white as the other
+    // bubbles left the two looking alike.
+    final bubbleInk = isMe ? c.onBrand : c.ink;
+    final bubbleMeta = isMe ? c.onBrand.withValues(alpha: 0.78) : c.ink3;
     final bubble = Container(
       padding: const EdgeInsets.fromLTRB(
           AppSpacing.sm + 1, AppSpacing.xs + 1, AppSpacing.sm + 1, AppSpacing.xs),
       decoration: BoxDecoration(
-        color: c.surfaceRaised,
+        color: isMe ? c.brand : c.surfaceSunken,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(16),
           topRight: const Radius.circular(16),
           bottomLeft: Radius.circular(isMe ? 16 : 5),
           bottomRight: Radius.circular(isMe ? 5 : 16),
-        ),
-        border: Border.all(
-          color: isMe ? c.brand.withValues(alpha: 0.55) : c.rule,
         ),
       ),
       child: Column(
@@ -295,7 +295,7 @@ class _ChatWidgetState extends State<ChatWidget> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(content,
-              style: AppTypography.body.copyWith(color: c.ink, height: 1.35)),
+              style: AppTypography.body.copyWith(color: bubbleInk, height: 1.35)),
           const SizedBox(height: 2),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -303,13 +303,13 @@ class _ChatWidgetState extends State<ChatWidget> {
               Text(
                 pending ? 'Sending…' : timeStr,
                 style: AppTypography.caption.copyWith(
-                  color: pending ? c.ink3 : (isMe ? c.brand : c.ink3),
+                  color: bubbleMeta,
                   fontWeight: FontWeight.w500,
                 ),
               ),
               if (isMe && !pending) ...[
                 const SizedBox(width: AppSpacing.xxs),
-                Icon(Icons.done_all_rounded, size: 12, color: c.brand),
+                Icon(Icons.done_all_rounded, size: 12, color: bubbleMeta),
               ],
             ],
           ),

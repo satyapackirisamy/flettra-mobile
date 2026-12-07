@@ -382,7 +382,9 @@ void main() {
       // Leaves today, back tomorrow: both days count.
       expect(sent['duration'], 2);
       expect(sent['generateItinerary'], false);
-      expect(sent['coverImage'], isNotEmpty);
+      // No cover was chosen, so none is sent: the ride shows the drawn
+      // placeholder rather than a stock photograph.
+      expect(sent.containsKey('coverImage'), isFalse);
       expect(sent.containsKey('name'), isFalse);
       // No plan was used, so no itinerary is saved.
       expect(server.calls.where((c) => c.startsWith('PATCH')), isEmpty);

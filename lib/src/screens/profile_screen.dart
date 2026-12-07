@@ -13,6 +13,7 @@ import '../services/cloudinary_service.dart';
 import '../services/auth_service.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/ride_cover.dart';
 import 'onboarding_screen.dart';
 import 'leaderboard_screen.dart';
 import '../utils/rider_stats.dart';
@@ -552,7 +553,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           children: [
             _buildTimelineTab(),
             // Search, requests and a message button beside every name.
-            const BuddiesScreen(embedded: true),
+            // Its search bar pins under the tab menu, so it needs the
+            // menu's height: 46 for a row of text tabs plus the indicator.
+            const BuddiesScreen(embedded: true, pinnedInset: 46 + 3),
             _buildJournalTab(),
             _buildStatsTab(),
           ],
@@ -712,8 +715,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       dateStr  = '${dt.day} ${m[dt.month - 1]}, ${dt.year}';
     } catch (_) {}
 
-    final coverImage = ApiService.getFullImageUrl(ride['coverImage'] ?? ride['imageUrl'] ?? '');
-
     Color statusColor;
     switch (status) {
       case 'completed': statusColor = context.c.ok; break;
@@ -758,7 +759,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           // Thumbnail
           ClipRRect(
             borderRadius: const BorderRadius.horizontal(left: Radius.circular(20)),
-            child: SafeNetworkImage(url: coverImage, width: 90, height: 90, fit: BoxFit.cover),
+            child: RideCover(ride: ride, width: 90, height: 90),
           ),
           const SizedBox(width: 14),
           Expanded(

@@ -1,13 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../services/presence_link.dart';
 import '../services/push_service.dart';
-import '../theme/app_spacing.dart';
-import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
-import '../widgets/common_fab.dart';
+import '../widgets/main_dock.dart';
 import 'community_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
@@ -25,6 +23,23 @@ import 'timeline_screen.dart';
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
+  /// Shows a tab of the shell from a page opened on top of it, which has no
+  /// way to reach the shell's own state. [refresh] reloads that tab's list,
+  /// for when the page has just added something to it.
+  static void showTab(int index, {bool refresh = false}) {
+    final shell = _MainScreenState._live;
+    if (shell == null) return;
+    shell.setTab(index);
+    if (!refresh) return;
+    if (index == 0) shell._rideListKey.currentState?.refresh();
+    if (index == 1) shell._timelineKey.currentState?.refresh();
+  }
+
+  /// Reloads Home's rides without changing the tab, after a page over the
+  /// shell has posted one.
+  static void refreshRides() =>
+      _MainScreenState._live?._rideListKey.currentState?.refresh();
+
   @override
   State<MainScreen> createState() => _MainScreenState();
 }
@@ -38,12 +53,11 @@ class _MainScreenState extends State<MainScreen> {
 
   late final List<Widget> _pages;
 
-  static const _tabs = <_Tab>[
-    _Tab(Icons.directions_car_outlined, Icons.directions_car_rounded, 'Rides'),
-    _Tab(Icons.article_outlined, Icons.article_rounded, 'Feed'),
-    _Tab(Icons.forum_outlined, Icons.forum_rounded, 'Community'),
-    _Tab(Icons.person_outline_rounded, Icons.person_rounded, 'You'),
-  ];
+  /// Shows this rider as online to their buddies while the app is open.
+  final PresenceLink _presence = PresenceLink();
+
+  /// The shell that is on screen, for [MainScreen.showTab].
+  static _MainScreenState? _live;
 
   @override
   void initState() {
@@ -62,6 +76,15 @@ class _MainScreenState extends State<MainScreen> {
     // Reaching this screen means a rider is signed in, which is the moment to
     // ask for notification permission and register this phone for pushes.
     unawaited(PushService.instance.start());
+    _presence.start();
+    _live = this;
+  }
+
+  @override
+  void dispose() {
+    if (_live == this) _live = null;
+    _presence.stop();
+    super.dispose();
   }
 
   void setTab(int index) {
@@ -84,145 +107,20 @@ class _MainScreenState extends State<MainScreen> {
       // already-loaded data included — so each tab switch would re-fetch. The
       // motion lives in the tab bar and in each screen's own entrance instead.
       body: IndexedStack(index: _currentIndex, children: _pages),
-      bottomNavigationBar: _buildDock(c, floating: floating),
-    );
-  }
-
-  /// The tab bar as a floating pill, with the create button docked beside it.
-  ///
-  /// The button used to be a Scaffold FAB hovering over the bottom-right of
-  /// every list, which meant it always covered something. Sitting in the same
-  /// row as the tabs it covers nothing, and is still one thumb-reach away.
-  Widget _buildDock(FlettraColors c,
-      {required bool floating}) {
-    return DecoratedBox(
-      // Floating over Home, the list fades into the canvas beneath the dock so
-      // half-covered rows do not show around its edges. On the other tabs it
-      // is a solid band in their own background colour.
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: floating
-              ? [
-                  c.surfaceSunken.withValues(alpha: 0),
-                  c.surfaceSunken.withValues(alpha: 0.94),
-                ]
-              : [c.surface, c.surface],
-          stops: const [0, 0.5],
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.only(bottom: AppSpacing.sm),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.sm + 2, AppSpacing.xs, AppSpacing.sm + 2, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Container(
-                  height: 62,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: AppSpacing.xxs + 2),
-                  decoration: BoxDecoration(
-                    // Opaque, so rows passing underneath do not ghost through.
-                    color: c.surfaceRaised,
-                    borderRadius: AppRadius.pillR,
-                    border: Border.all(color: c.rule),
-                    // This one genuinely floats, so it gets the shadow that
-                    // list rows are not allowed.
-                    boxShadow: [
-                      BoxShadow(
-                          color: c.scrim.withValues(alpha: 0.14),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10)),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _tabs.length; i++)
-                        Expanded(child: _buildNavBtn(i, _tabs[i], c)),
-                    ],
-                  ),
-                ),
-              ),
-              // On every tab, You included. Hiding it there made the tab bar
-              // stretch to fill the gap, so the whole dock shifted on one tab.
-              const SizedBox(width: AppSpacing.xs),
-              CommonFab(
-                onPostCreated: () {
-                  setState(() => _currentIndex = 1);
-                  _timelineKey.currentState?.refresh();
-                },
-                onRideCreated: () => _rideListKey.currentState?.refresh(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// A tab button.
-  ///
-  /// The icon lifts and scales as it becomes active and the colour animates
-  /// rather than cutting, so a tab change reads as a movement between two
-  /// places instead of an instant repaint. The whole bar previously changed
-  /// with no transition at all.
-  Widget _buildNavBtn(int index, _Tab tab, FlettraColors c) {
-    final selected = _currentIndex == index;
-
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: tab.label,
-      child: InkResponse(
-        onTap: () {
-          if (_currentIndex == index) return;
-          HapticFeedback.selectionClick();
-          setState(() => _currentIndex = index);
+      bottomNavigationBar: MainDock(
+        currentIndex: _currentIndex,
+        floating: floating,
+        onTab: (index) {
+          if (index != _currentIndex) setState(() => _currentIndex = index);
         },
-        radius: 36,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // The active tab is marked by a soft pill behind its icon, which
-            // grows in rather than cutting between two colours.
-            AnimatedContainer(
-              duration: AppDuration.base,
-              curve: Curves.easeOut,
-              width: 46,
-              height: 28,
-              decoration: BoxDecoration(
-                color: c.brandWash.withValues(alpha: selected ? 1 : 0),
-                borderRadius: AppRadius.pillR,
-              ),
-              child: Icon(selected ? tab.activeIcon : tab.icon,
-                  color: selected ? c.brand : c.ink3, size: 22),
-            ),
-            const SizedBox(height: 2),
-            AnimatedDefaultTextStyle(
-              duration: AppDuration.base,
-              curve: Curves.easeOut,
-              style: AppTypography.caption.copyWith(
-                color: selected ? c.ink : c.ink3,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              ),
-              child: Text(tab.label, maxLines: 1, softWrap: false),
-            ),
-          ],
-        ),
+        onPostCreated: () {
+          setState(() => _currentIndex = 1);
+          _timelineKey.currentState?.refresh();
+        },
+        onRideCreated: () => _rideListKey.currentState?.refresh(),
       ),
     );
   }
-}
-
-class _Tab {
-  const _Tab(this.icon, this.activeIcon, this.label);
-  final IconData icon;
-  final IconData activeIcon;
-  final String label;
 }
 
 extension MainScreenExtension on BuildContext {

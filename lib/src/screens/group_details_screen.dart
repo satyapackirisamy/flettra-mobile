@@ -10,6 +10,7 @@ import 'create_ride_screen.dart';
 import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
 import 'rider_profile_screen.dart';
+import '../widgets/add_members_sheet.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
@@ -73,6 +74,58 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
       await _api.respondToGroupRequest(widget.groupId, requestId, status);
       _fetchDetails();
     } catch (_) {}
+  }
+
+  /// Opens the buddy picker. The admin's picks join at once; anyone else's
+  /// wait for the admin, and the message says which happened.
+  Future<void> _addMembers(Set<String> memberIds, Set<String> pendingIds, bool isAdmin) async {
+    final result = await showAddMembersSheet(
+      context,
+      groupId: widget.groupId,
+      memberIds: memberIds,
+      pendingIds: pendingIds,
+      isAdmin: isAdmin,
+    );
+    if (result == null || !mounted) return;
+
+    String riders(int n) => n == 1 ? '1 rider' : '$n riders';
+    if (result.added > 0) {
+      showSuccess(context, '${riders(result.added)} added to the circle');
+    } else if (result.requested > 0) {
+      showSuccess(context, '${riders(result.requested)} sent to the admin to approve');
+    }
+    _fetchDetails();
+  }
+
+  Future<void> _leaveCircle() async {
+    final userId = _currentUser?['id']?.toString();
+    if (userId == null) return;
+
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Leave this circle?'),
+        content: const Text('You will stop seeing its chat. You can ask to join again later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Stay')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            style: TextButton.styleFrom(foregroundColor: context.c.bad),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (leave != true || !mounted) return;
+
+    try {
+      await _api.leaveGroup(widget.groupId, userId);
+      if (!mounted) return;
+      showSuccess(context, 'You left the circle');
+      Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) showError(context, "Couldn't leave the circle. Try again.");
+    }
   }
 
   String _displayName(dynamic user) {
@@ -231,6 +284,38 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   // Members
                   Text('Members (${members.length})', style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
+                  if (isMember) ...[
+                    Semantics(
+                      button: true,
+                      label: 'Add members',
+                      excludeSemantics: true,
+                      child: Pressable(
+                        onTap: () => _addMembers(
+                          members.map((m) => '${m['id']}').toSet(),
+                          pendingRequests.map((r) => '${r['userId']}').toSet(),
+                          isAdmin,
+                        ),
+                        scale: 0.985,
+                        child: Container(
+                          height: AppTouch.min,
+                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: context.c.brandWash,
+                            borderRadius: AppRadius.cardR,
+                            border: Border.all(color: context.c.brand),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.person_add_alt_1_rounded, size: 20, color: context.c.brand),
+                              const SizedBox(width: AppSpacing.sm),
+                              Text('Add members', style: AppTypography.bodyStrong.copyWith(color: context.c.brand)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                  ],
                   ...members.map((m) {
                     final isGroupAdmin = m['id'] == admin?['id'];
                     // A member's row opens their page. The row is a full
@@ -297,6 +382,18 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     _actionCard(Icons.directions_car_rounded, 'Plan a Ride', 'Create a ride with this group', () {
                       Navigator.push(context, slideUpRoute(const CreateRideScreen()));
                     }),
+                  ],
+
+                  if (isMember && !isAdmin) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: _leaveCircle,
+                        style: TextButton.styleFrom(foregroundColor: context.c.bad),
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: const Text('Leave circle'),
+                      ),
+                    ),
                   ],
 
                   const SizedBox(height: 100),

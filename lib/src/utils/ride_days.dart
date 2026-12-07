@@ -11,3 +11,13 @@ int rideDays(DateTime leave, DateTime back) {
   final between = (last.difference(first).inHours / 24).round();
   return between < 0 ? 1 : between + 1;
 }
+
+/// When a same-day trip gets back: on the day it leaves, at the time of day
+/// [back] already had. When that would be before it leaves, four hours after
+/// leaving instead, and never past the last minute of the day.
+DateTime sameDayReturn(DateTime leave, DateTime back) {
+  var same = DateTime(leave.year, leave.month, leave.day, back.hour, back.minute);
+  if (!same.isAfter(leave)) same = leave.add(const Duration(hours: 4));
+  final lastMinute = DateTime(leave.year, leave.month, leave.day, 23, 59);
+  return same.isAfter(lastMinute) ? lastMinute : same;
+}

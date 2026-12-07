@@ -15,6 +15,7 @@ import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
 import '../utils/ride_plan.dart';
 import '../widgets/plan_ride_box.dart';
+import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
 import 'ride_plan_screen.dart';
 
@@ -94,14 +95,19 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     'Mountain': 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=800&auto=format&fit=crop',
     'Beach': 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=800&auto=format&fit=crop',
     'City': 'https://images.unsplash.com/photo-1449824913935-59a10b8d2000?q=80&w=800&auto=format&fit=crop',
-    'Road Trip': 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=800&auto=format&fit=crop',
+    // The same photograph the form used to save for every ride nobody chose
+    // a cover for. The marker on the end tells a ride that picked it on
+    // purpose from those, which now show the placeholder.
+    'Road Trip': 'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=800&auto=format&fit=crop&chosen=1',
     'Countryside': 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?q=80&w=800&auto=format&fit=crop',
   };
 
   @override
   void initState() {
     super.initState();
-    _coverImageController.text = widget.initialImage ?? _themes['Road Trip']!;
+    // No cover until the rider picks one. A ride without one is drawn with
+    // the placeholder, never with a stock photograph of somewhere else.
+    _coverImageController.text = widget.initialImage ?? '';
     _destinationController.text = widget.initialDestination ?? '';
     _currentSelectedMembers = widget.selectedMembers != null ? List.from(widget.selectedMembers!) : [];
     if (_currentSelectedMembers.isNotEmpty) {
@@ -125,8 +131,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   Future<void> _selectDateTime(BuildContext context, bool isArrival) async {
     final initial = isArrival ? _arrivalDate : _selectedDate;
     final first = isArrival ? _selectedDate : DateTime.now();
-    
-    final date = await showDatePicker(
+
+    // A same-day trip is back on the day it leaves, so only the time is asked.
+    final date = isArrival && _sameDay
+        ? _selectedDate
+        : await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: first,
@@ -155,6 +164,9 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                _arrivalDate = _selectedDate.add(const Duration(hours: 4));
             }
           }
+          // A same-day trip comes back on the day it leaves, whichever of
+          // the two was just changed.
+          if (_sameDay) _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
         });
       }
     }
@@ -180,6 +192,21 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   }
 
   int get _calculatedDuration => rideDays(_selectedDate, _arrivalDate);
+
+  /// "Same-day trip" is ticked: the ride comes back on the day it leaves.
+  bool _sameDay = false;
+
+  void _setSameDay(bool on) {
+    setState(() {
+      _sameDay = on;
+      if (on) {
+        _arrivalDate = sameDayReturn(_selectedDate, _arrivalDate);
+      } else if (rideDays(_selectedDate, _arrivalDate) == 1) {
+        // Unticking means it is not a day trip after all: back the next day.
+        _arrivalDate = _arrivalDate.add(const Duration(days: 1));
+      }
+    });
+  }
 
   /// The days the ride is published with: the plan's own count while the plan
   /// still describes this ride, otherwise what the two dates work out to.
@@ -220,6 +247,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       _descriptionController.text = plan.about;
       if (plan.tips.isNotEmpty) _rulesController.text = plan.asRules;
       _selectedDate = start;
+      _sameDay = plan.days == 1;
       _arrivalDate = DateTime(lastDay.year, lastDay.month, lastDay.day, 20);
     });
     showSuccess(context, 'Plan added. Check the dates, then publish.');
@@ -618,39 +646,46 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     final c = context.c;
     final days = _days;
     return FormCard(
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: _dateSide(
-              label: 'Leave',
-              date: _selectedDate,
-              onTap: () => _selectDateTime(context, false),
-              end: false,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: _dateSide(
+                  label: 'Leave',
+                  date: _selectedDate,
+                  onTap: () => _selectDateTime(context, false),
+                  end: false,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + 2,
+                  vertical: AppSpacing.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: c.brandWash,
+                  borderRadius: AppRadius.pillR,
+                ),
+                child: Text(
+                  '$days ${days == 1 ? 'day' : 'days'}',
+                  style: AppTypography.footnote
+                      .copyWith(color: c.brand, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Expanded(
+                child: _dateSide(
+                  label: 'Back',
+                  date: _arrivalDate,
+                  onTap: () => _selectDateTime(context, true),
+                  end: true,
+                ),
+              ),
+            ],
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.xs + 2,
-              vertical: AppSpacing.xxs,
-            ),
-            decoration: BoxDecoration(
-              color: c.brandWash,
-              borderRadius: AppRadius.pillR,
-            ),
-            child: Text(
-              '$days ${days == 1 ? 'day' : 'days'}',
-              style: AppTypography.footnote
-                  .copyWith(color: c.brand, fontWeight: FontWeight.w600),
-            ),
-          ),
-          Expanded(
-            child: _dateSide(
-              label: 'Back',
-              date: _arrivalDate,
-              onTap: () => _selectDateTime(context, true),
-              end: true,
-            ),
-          ),
+          Divider(height: 1, thickness: 1, color: c.ruleSoft),
+          SameDayCheck(value: _sameDay, onChanged: _setSameDay),
         ],
       ),
     );
@@ -1001,6 +1036,38 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                   style: AppTypography.footnote.copyWith(color: c.ink2),
                 ),
               ],
+              if (current.isEmpty) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: AppRadius.cardR,
+                      child: const SizedBox(
+                        width: 96,
+                        height: 64,
+                        child: RideCoverPlaceholder(),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        'No photo yet. Riders see this drawing until you add one.',
+                        style: AppTypography.footnote.copyWith(color: c.ink2),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () {
+                      setState(() => _coverImageController.text = '');
+                      setSheet(() {});
+                    },
+                    child: const Text('Remove photo'),
+                  ),
+                ),
             ],
           );
         },

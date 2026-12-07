@@ -30,4 +30,28 @@ void main() {
       expect(rideDays(DateTime(2026, 12, 5), DateTime(2026, 12, 3)), 1);
     });
   });
+
+  group('a same-day trip', () {
+    final leave = DateTime(2026, 12, 12, 6);
+
+    test('comes back on the day it leaves, at the time already set', () {
+      expect(sameDayReturn(leave, DateTime(2026, 12, 14, 19, 30)),
+          DateTime(2026, 12, 12, 19, 30));
+    });
+
+    test('never comes back before it leaves', () {
+      expect(sameDayReturn(leave, DateTime(2026, 12, 13, 5)),
+          DateTime(2026, 12, 12, 10));
+    });
+
+    test('never runs past the end of the day', () {
+      final late = DateTime(2026, 12, 12, 22);
+      expect(sameDayReturn(late, DateTime(2026, 12, 13, 21)),
+          DateTime(2026, 12, 12, 23, 59));
+    });
+
+    test('is always a one-day ride', () {
+      expect(rideDays(leave, sameDayReturn(leave, DateTime(2026, 12, 20, 8))), 1);
+    });
+  });
 }
