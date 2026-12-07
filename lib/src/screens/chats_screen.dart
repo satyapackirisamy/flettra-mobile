@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // ignore: library_prefixes
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -44,12 +44,11 @@ class ChatsScreenState extends State<ChatsScreen>
   bool get wantKeepAlive => true;
 
   final ApiService _api = ApiService();
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
   List<dynamic> _conversations = [];
   bool _isLoading = true;
   bool _failed = false;
-  IO.Socket? _socket;
+  LiveSocket? _live;
   Timer? _debounce;
 
   @override
@@ -62,7 +61,7 @@ class ChatsScreenState extends State<ChatsScreen>
   @override
   void dispose() {
     _debounce?.cancel();
-    _socket?.dispose();
+    _live?.close();
     super.dispose();
   }
 
@@ -96,15 +95,13 @@ class ChatsScreenState extends State<ChatsScreen>
   /// connection in the member's personal room, which is where it announces
   /// that one of their conversations has a new message.
   Future<void> _listen() async {
-    final token = await _storage.read(key: 'jwt_token');
-    if (token == null || !mounted) return;
-
-    final socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      'transports': ['websocket', 'polling'],
-      'autoConnect': false,
-      'forceNew': true,
-      'auth': {'token': token},
-    });
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    final socket = live.socket;
     socket.on('conversationUpdated', (_) {
       // A burst of messages should cost one reload, not one each.
       _debounce?.cancel();
@@ -113,11 +110,13 @@ class ChatsScreenState extends State<ChatsScreen>
       });
     });
     // Anything missed while disconnected shows up as soon as the link is back.
-    socket.onReconnect((_) {
-      if (mounted) _load(showSkeleton: false);
+    var connectedBefore = false;
+    socket.onConnect((_) {
+      if (connectedBefore && mounted) _load(showSkeleton: false);
+      connectedBefore = true;
     });
-    socket.connect();
-    _socket = socket;
+    live.start();
+    _live = live;
   }
 
   static int _unread(dynamic conversation) =>

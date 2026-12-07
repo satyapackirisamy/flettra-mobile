@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../config.dart';
 import 'session.dart';
 import '../utils/api_errors.dart';
+import '../utils/jwt_expiry.dart';
 import '../widgets/network_image_widget.dart' as img_helper;
 
 /// What came of asking the server for a fresh access token.
@@ -149,6 +150,18 @@ class ApiService {
       return body['data'];
     }
     return body;
+  }
+
+  /// The access token to open a socket with, renewed first when it has run out
+  /// or is about to. An HTTP call that is refused renews and goes again; a
+  /// socket gets no second chance, the server simply hangs up on it.
+  static Future<String?> freshAccessToken() async {
+    const storage = FlutterSecureStorage();
+    final token = await storage.read(key: Session.accessKey);
+    if (token == null || token.isEmpty) return null;
+    if (!jwtExpiresWithin(token, const Duration(seconds: 60))) return token;
+    await _renewSession();
+    return storage.read(key: Session.accessKey);
   }
 
   /// One renewal at a time. The server rotates the refresh token on every use,

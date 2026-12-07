@@ -9,6 +9,7 @@ import 'login_screen.dart';
 import '../widgets/motion.dart';
 import '../utils/legal_links.dart';
 import '../utils/api_errors.dart';
+import '../utils/user_display.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -81,16 +82,14 @@ class _RegistrationScreenState extends State<RegistrationScreen>
 
     setState(() => _isLoading = true);
 
-    final fullName = _nameController.text.trim();
-    final nameParts = fullName.split(' ');
-    final firstName = nameParts.isNotEmpty ? nameParts.first : '';
-    final lastName =
-        nameParts.length > 1 ? nameParts.sublist(1).join(' ') : 'Traveler';
+    final name = splitFullName(_nameController.text);
 
     try {
       await _authService.register({
-        'firstName': firstName,
-        'lastName': lastName,
+        'firstName': name.first,
+        // Someone who gives one name has one name. This used to be filled in
+        // with "Traveler", which then showed as their surname everywhere.
+        if (name.last.isNotEmpty) 'lastName': name.last,
         'email': _emailController.text.trim(),
         'password': _passwordController.text,
         'location': _locationController.text.trim(),

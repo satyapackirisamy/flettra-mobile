@@ -3,10 +3,12 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
+import 'dart:async';
+
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../utils/snackbar_helper.dart';
 import '../services/auth_service.dart';
 import '../utils/user_display.dart';
@@ -31,10 +33,9 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ApiService           _apiService   = ApiService();
   final AuthService          _authService  = AuthService();
-  final FlutterSecureStorage _storage      = const FlutterSecureStorage();
   final TextEditingController _msgCtrl     = TextEditingController();
   final ScrollController       _scrollCtrl = ScrollController();
 
@@ -43,6 +44,15 @@ class _ChatScreenState extends State<ChatScreen> {
   String?       _userId;
   bool          _isLoading  = true;
   bool          _isConnected = false;
+  LiveSocket?   _live;
+
+  /// Messages written while the connection was down, sent as soon as it is
+  /// back. Each is also on screen as a pending bubble.
+  final List<String> _outbox = [];
+  Timer? _outboxTimeout;
+
+  /// How long a message waits for the connection before it is handed back.
+  static const _outboxPatience = Duration(seconds: 12);
 
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -50,13 +60,21 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _setupChat();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The system closes the connection while the app is in the background.
+    if (state == AppLifecycleState.resumed) _live?.reconnectNow();
+  }
+
+  @override
   void dispose() {
-    _socket?.disconnect();
-    _socket?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _outboxTimeout?.cancel();
+    _live?.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -86,7 +104,14 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       if (mounted) {
         setState(() {
-          _messages  = (response.data is List) ? response.data : [];
+          final history = (response.data is List)
+              ? List<dynamic>.from(response.data)
+              : <dynamic>[];
+          // A message still waiting for the connection is not on the server
+          // yet, so the server's list must not wipe its bubble.
+          final waiting = _messages.where((m) =>
+              m is Map && m['_pending'] == true && _outbox.contains(m['content']));
+          _messages  = [...history, ...waiting];
           _isLoading = false;
         });
         _scrollToBottom();
@@ -97,17 +122,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _connectSocket() async {
-    final token = await _storage.read(key: 'jwt_token');
-    if (token == null) return;
-
-    _socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      // Websocket first, but keep polling as a fallback. Websocket-only meant a
-      // blocked or failed upgrade left the chat permanently silent, with no
-      // indication of why.
-      'transports': ['websocket', 'polling'],
-      'autoConnect': false,
-      'auth': {'token': token},
-    });
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _live = live;
+    _socket = live.socket;
 
     _socket!.onConnect((_) {
       if (mounted) setState(() => _isConnected = true);
@@ -121,6 +143,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'buddyId': widget.buddy['id']?.toString(),
         });
       }
+      _flushOutbox();
     });
 
     if (widget.rideId != null) {
@@ -144,7 +167,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _socket!.onConnectError((_) {
       if (mounted) setState(() => _isConnected = false);
     });
-    _socket!.connect();
+    live.start();
   }
 
   void _onMessage(dynamic data) {
@@ -206,11 +229,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void _sendMessage() {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty) return;
-    if (_socket == null || !_isConnected) {
-      showError(context, 'Not connected — your message was not sent.');
-      return;
-    }
-
     // Show it straight away. The sender's own message previously appeared only
     // once the server echoed it back to the room, so if the room join had been
     // rejected or the echo was lost, the message was saved on the server and
@@ -227,14 +245,18 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _scrollToBottom();
 
-    if (widget.rideId != null) {
-      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
-    } else if (widget.groupId != null) {
-      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
-    } else {
-      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), 'content': text});
-    }
     _msgCtrl.clear();
+
+    // Down for the moment (the phone just woke, the network blinked, the
+    // server restarted): hold the message and bring the connection back,
+    // instead of refusing it on the spot.
+    if (_socket == null || !_isConnected) {
+      _outbox.add(text);
+      _live?.reconnectNow();
+      _outboxTimeout ??= Timer(_outboxPatience, _giveUpOnOutbox);
+      return;
+    }
+    _emitMessage(text);
 
     // Safety net: if the echo never lands, reconcile with the server so the
     // list ends up correct instead of stuck on a pending bubble.
@@ -244,6 +266,43 @@ class _ChatScreenState extends State<ChatScreen> {
         _fetchHistory();
       }
     });
+  }
+
+  void _emitMessage(String text) {
+    if (widget.rideId != null) {
+      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
+    } else if (widget.groupId != null) {
+      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
+    } else {
+      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), 'content': text});
+    }
+  }
+
+  /// The connection is back: send what was waiting, in the order written.
+  void _flushOutbox() {
+    _outboxTimeout?.cancel();
+    _outboxTimeout = null;
+    if (_outbox.isEmpty || _socket == null) return;
+    final waiting = List<String>.from(_outbox);
+    _outbox.clear();
+    for (final text in waiting) {
+      _emitMessage(text);
+    }
+  }
+
+  /// The connection did not come back in time. Take the bubbles down and put
+  /// the words back in the box, so nothing looks sent that was not.
+  void _giveUpOnOutbox() {
+    _outboxTimeout = null;
+    if (!mounted || _outbox.isEmpty) return;
+    final unsent = List<String>.from(_outbox);
+    _outbox.clear();
+    setState(() {
+      _messages.removeWhere((m) =>
+          m is Map && m['_pending'] == true && unsent.contains(m['content']));
+    });
+    if (_msgCtrl.text.trim().isEmpty) _msgCtrl.text = unsent.join('\n');
+    showError(context, 'Not connected — your message was not sent.');
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────

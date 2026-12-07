@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // ignore: library_prefixes
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../services/auth_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
@@ -63,7 +63,6 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   static const int _maxComment = 500;
 
   final ApiService _api = ApiService();
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
@@ -76,7 +75,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   bool _commentsFailed = false;
   bool _gone = false;
   bool _sending = false;
-  IO.Socket? _socket;
+  LiveSocket? _live;
   Timer? _debounce;
 
   @override
@@ -99,8 +98,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _socket?.emit('leavePost', _postId);
-    _socket?.dispose();
+    _live?.socket.emit('leavePost', _postId);
+    _live?.close();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -150,15 +149,13 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   /// A socket of its own that follows just this post, the way the chat list
   /// follows the member's conversations.
   Future<void> _listen() async {
-    final token = await _storage.read(key: 'jwt_token');
-    if (token == null || !mounted) return;
-
-    final socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      'transports': ['websocket', 'polling'],
-      'autoConnect': false,
-      'forceNew': true,
-      'auth': {'token': token},
-    });
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    final socket = live.socket;
     var connectedBefore = false;
     socket.onConnect((_) {
       socket.emit('joinPost', _postId);
@@ -173,8 +170,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         if (mounted) _loadComments();
       });
     });
-    socket.connect();
-    _socket = socket;
+    live.start();
+    _live = live;
   }
 
   // ─── Changes ───────────────────────────────────────────────────────────────

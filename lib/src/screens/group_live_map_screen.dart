@@ -6,12 +6,11 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 
-import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
 import '../widgets/avatar.dart';
 import '../utils/user_display.dart';
@@ -50,6 +49,7 @@ class GroupLiveMapScreen extends StatefulWidget {
 class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   GoogleMapController? _mapController;
   IO.Socket? _socket;
+  LiveSocket? _live;
   StreamSubscription<Position>? _positionSub;
 
   // ── Member tracking ────────────────────────────────────────────────────────
@@ -226,13 +226,14 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   // ── Socket ────────────────────────────────────────────────────────────────
 
   Future<void> _connectSocket() async {
-    final token = await const FlutterSecureStorage().read(key: 'jwt_token');
-    _socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': false,
-      'auth': {'token': token},
-    });
-    _socket!.connect();
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _live = live;
+    _socket = live.socket;
     _socket!.onConnect((_) {
       _socket!.emit('joinRide', widget.rideId);
       _socket!.emit('getMemberLocations', widget.rideId);
@@ -244,6 +245,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
           .toList();
       await _updateMemberMarkers(members);
     });
+    live.start();
   }
 
   Future<void> _updateMemberMarkers(List<Map<String, dynamic>> members) async {
@@ -526,8 +528,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   void dispose() {
     _poiCancelToken?.cancel();
     _positionSub?.cancel();
-    _socket?.disconnect();
-    _socket?.dispose();
+    _live?.close();
     _mapController?.dispose();
     super.dispose();
   }

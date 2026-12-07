@@ -3,8 +3,8 @@ import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../services/auth_service.dart';
 import 'package:intl/intl.dart';
 import '../screens/rider_profile_screen.dart';
@@ -30,6 +30,7 @@ class _ChatWidgetState extends State<ChatWidget> {
 
   List<dynamic> _messages = [];
   IO.Socket?    _socket;
+  LiveSocket?   _live;
   String?       _userId;
 
 
@@ -41,8 +42,7 @@ class _ChatWidgetState extends State<ChatWidget> {
 
   @override
   void dispose() {
-    _socket?.disconnect();
-    _socket?.dispose();
+    _live?.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -71,26 +71,35 @@ class _ChatWidgetState extends State<ChatWidget> {
     } catch (_) {}
 
     // Connect socket
-    final token = await const FlutterSecureStorage().read(key: 'jwt_token');
-    _socket = IO.io(ApiService.baseUrl, <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': false,
-      'auth': {'token': token},
-    });
-    _socket!.connect();
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _live = live;
+    _socket = live.socket;
 
+    // Listen once, join on every connect. Adding the listener inside
+    // onConnect would add another on each reconnect and show a message once
+    // per reconnect.
+    if (widget.rideId != null) {
+      _socket!.on('rideMessage', _onMsg);
+    } else if (widget.groupId != null) {
+      _socket!.on('groupMessage', _onMsg);
+    } else if (widget.buddyId != null) {
+      _socket!.on('buddyMessage', _onMsg);
+    }
     _socket!.onConnect((_) {
       if (widget.rideId != null) {
         _socket!.emit('joinRide', widget.rideId);
-        _socket!.on('rideMessage', _onMsg);
       } else if (widget.groupId != null) {
         _socket!.emit('joinGroup', widget.groupId);
-        _socket!.on('groupMessage', _onMsg);
       } else if (widget.buddyId != null) {
         _socket!.emit('joinBuddyChat', {'userId': _userId, 'buddyId': widget.buddyId});
-        _socket!.on('buddyMessage', _onMsg);
       }
     });
+    live.start();
   }
 
   void _onMsg(dynamic data) {
@@ -112,6 +121,9 @@ class _ChatWidgetState extends State<ChatWidget> {
   void _sendMessage() {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _socket == null) return;
+    // The socket holds a message written while it is down and sends it on
+    // reconnect, so make sure a reconnect is on its way.
+    if (!_socket!.connected) _live?.reconnectNow();
     if (widget.rideId != null) {
       _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
     } else if (widget.groupId != null) {

@@ -68,3 +68,12 @@ String? userPicture(Object? user) {
   final v = raw?.toString().trim() ?? '';
   return v.isEmpty ? null : v;
 }
+
+/// What someone typed in a single "Full name" box, as a first and a last name.
+/// Everything after the first word is the last name; one word leaves it empty.
+({String first, String last}) splitFullName(String fullName) {
+  final parts =
+      fullName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+  if (parts.isEmpty) return (first: '', last: '');
+  return (first: parts.first, last: parts.skip(1).join(' '));
+}
