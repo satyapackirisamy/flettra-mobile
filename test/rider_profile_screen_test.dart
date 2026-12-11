@@ -22,6 +22,8 @@ class _FakeServer implements HttpClientAdapter {
     this.posts = const [],
     this.buddies = const [],
     this.requests = const [],
+    this.sent = const [],
+    this.sendStatus = 'pending',
     this.userStatus = 200,
     this.statsStatus = 200,
   });
@@ -32,6 +34,12 @@ class _FakeServer implements HttpClientAdapter {
   List<Map<String, dynamic>> posts;
   List<Map<String, dynamic>> buddies;
   List<Map<String, dynamic>> requests;
+
+  /// Requests the viewer has sent and are still waiting.
+  List<Map<String, dynamic>> sent;
+
+  /// What sending a request answers: 'accepted' when they had asked first.
+  String sendStatus;
   int userStatus;
   int statsStatus;
 
@@ -49,6 +57,10 @@ class _FakeServer implements HttpClientAdapter {
     if (path == '/users/profile') return _ok({'id': _myId, 'name': 'Me'});
     if (path == '/users/buddies') return _ok(buddies);
     if (path == '/users/buddies/requests') return _ok(requests);
+    if (path == '/users/buddies/requests/sent') return _ok(sent);
+    if (options.method == 'POST' && path == '/users/buddies/requests/$_riderId') {
+      return _ok({'id': 'req-9', 'status': sendStatus});
+    }
     if (path.startsWith('/users/buddies/requests/')) return _ok({'ok': true});
     if (path == '/users/$_riderId') {
       if (userStatus != 200) return _json(userStatus, {'message': 'nope'});
@@ -239,7 +251,7 @@ void main() {
     await tester.tap(find.text('Add buddy'));
     await tester.pumpAndSettle();
     expect(server.calls, contains('POST /users/buddies/requests/$_riderId'));
-    expect(find.text('Requested'), findsOneWidget);
+    expect(find.text('Request sent'), findsOneWidget);
     expect(find.text('Add buddy'), findsNothing);
 
     await tester.tap(tab('Stats'));
@@ -273,6 +285,37 @@ void main() {
     expect(server.calls, contains('POST /users/buddies/requests/req-1/accept'));
     expect(find.text('Message'), findsOneWidget);
     expect(find.text('Buddies'), findsOneWidget);
+  });
+
+  testWidgets('a request already sent still shows on coming back',
+      (tester) async {
+    final server = _FakeServer(
+      user: _rider(),
+      stats: _stats(),
+      sent: [
+        {'id': 'req-2', 'receiverId': _riderId, 'createdAt': 'now'},
+      ],
+    );
+    await show(tester, server);
+
+    expect(find.text('Request sent'), findsOneWidget);
+    expect(find.text('Add buddy'), findsNothing);
+  });
+
+  testWidgets('asking someone who already asked makes you buddies',
+      (tester) async {
+    final server = _FakeServer(
+      user: _rider(),
+      stats: _stats(),
+      sendStatus: 'accepted',
+    );
+    await show(tester, server);
+
+    await tester.tap(find.text('Add buddy'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Message'), findsOneWidget);
+    expect(find.text('Request sent'), findsNothing);
   });
 
   testWidgets('an account that is gone says so, with a way back',
@@ -323,5 +366,29 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.text('Coimbatore to Ooty'), findsOneWidget);
+  });
+
+  testWidgets('links show under the bio; Garage is read only and copes with an older server',
+      (tester) async {
+    final server = _FakeServer(
+      user: {..._rider(), 'instagram': 'gowtham.rides', 'youtube': 'GowthamRides'},
+      stats: _stats(),
+    );
+    await show(tester, server);
+    expect(find.text('@gowtham.rides'), findsOneWidget);
+    expect(find.text('@GowthamRides'), findsOneWidget);
+
+    await tester.tap(tab('Garage'));
+    await tester.pumpAndSettle();
+    // This fake answers 404 for the vehicles route, like a server without it.
+    expect(server.calls, contains('GET /users/$_riderId/vehicles'));
+    expect(find.text('No vehicles added yet.'), findsOneWidget);
+    expect(find.text('Add a vehicle'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no links field means no pills', (tester) async {
+    await show(tester, _FakeServer(user: _rider(), stats: _stats()));
+    expect(find.textContaining('@'), findsNothing);
   });
 }

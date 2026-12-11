@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/live_ride_session.dart';
 import '../services/presence_link.dart';
 import '../services/push_service.dart';
 import '../theme/flettra_colors.dart';
+import '../widgets/live/live_float_window.dart';
 import '../widgets/main_dock.dart';
+import '../widgets/motion.dart';
 import 'community_screen.dart';
+import 'group_live_map_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
 import 'timeline_screen.dart';
@@ -78,13 +82,25 @@ class _MainScreenState extends State<MainScreen> {
     unawaited(PushService.instance.start());
     _presence.start();
     _live = this;
+    // The live ride runs for as long as a rider is signed in and the app is
+    // open: this screen is the signed-in app's root.
+    unawaited(LiveRideSession.instance.start());
   }
 
   @override
   void dispose() {
     if (_live == this) _live = null;
     _presence.stop();
+    // Signed out: no GPS, no socket, nothing of the last rider kept.
+    LiveRideSession.instance.stop();
     super.dispose();
+  }
+
+  static void _openLiveMap(NavigatorState navigator, Map<String, dynamic> ride) {
+    navigator.push(slideUpRoute(GroupLiveMapScreen(
+      rideId: '${ride['id']}',
+      ride: ride,
+    )));
   }
 
   void setTab(int index) {
@@ -98,7 +114,9 @@ class _MainScreenState extends State<MainScreen> {
     // their full height above it, so nothing of theirs ends up hidden.
     final floating = _currentIndex == 0;
 
-    return Scaffold(
+    return LiveFloatHost(
+      onOpen: _openLiveMap,
+      child: Scaffold(
       backgroundColor: c.surface,
       extendBody: floating,
       // Deliberately a plain IndexedStack. Wrapping it in an AnimatedSwitcher
@@ -118,6 +136,7 @@ class _MainScreenState extends State<MainScreen> {
           _timelineKey.currentState?.refresh();
         },
         onRideCreated: () => _rideListKey.currentState?.refresh(),
+      ),
       ),
     );
   }

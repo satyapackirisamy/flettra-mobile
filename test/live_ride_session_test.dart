@@ -1,0 +1,482 @@
+import 'dart:async';
+
+import 'package:flettra_mobile/src/services/live_ride_session.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'live_fakes.dart';
+
+void main() {
+  late FakeLocation location;
+  late List<FakeChannel> channels;
+  late List<Map<String, dynamic>> myRides;
+  late LiveRideSession session;
+
+  setUp(() {
+    location = FakeLocation();
+    channels = [];
+    myRides = [fakeRide()];
+    session = fakeSession(location: location, channels: channels, rides: () => myRides);
+  });
+
+  tearDown(() => session.stop());
+
+  Future<void> settle() => pumpEventQueue();
+
+  group('starting and stopping', () {
+    test('runs for the ongoing ride I am on: joins its room and shares', () async {
+      await session.start();
+      await settle();
+      expect(session.rideId, 'ride-1');
+      expect(channels, hasLength(1));
+      // The live room only: the chat room would silence chat pushes.
+      expect(channels.single.sentOf('joinRideLive'), ['ride-1']);
+      expect(channels.single.sentOf('joinRide'), isEmpty);
+      expect(channels.single.sentOf('getMemberLocations'), ['ride-1']);
+      expect(session.sharing, LiveSharing.on);
+      expect(location.listening, isTrue);
+
+      location.fixes.add((lat: 12.9, lng: 77.6));
+      await settle();
+      expect(channels.single.sentOf('updateMemberLocation'), [
+        {'rideId': 'ride-1', 'lat': 12.9, 'lng': 77.6},
+      ]);
+      expect(session.myPosition, (lat: 12.9, lng: 77.6));
+    });
+
+    test('stays idle with no moving ride, and with a paused or scheduled one',
+        () async {
+      myRides = [
+        fakeRide(id: 'a', status: 'paused'),
+        fakeRide(id: 'b', status: 'scheduled'),
+      ];
+      await session.start();
+      await settle();
+      expect(session.active, isFalse);
+      expect(channels, isEmpty);
+      expect(location.watches, 0);
+    });
+
+    test('with several ongoing rides, the one started last', () async {
+      myRides = [
+        fakeRide(id: 'old', startedAt: '2026-12-10T04:00:00Z'),
+        fakeRide(id: 'new', startedAt: '2026-12-11T06:00:00Z'),
+        fakeRide(id: 'mid', startedAt: '2026-12-11T01:00:00Z'),
+      ];
+      await session.start();
+      await settle();
+      expect(session.rideId, 'new');
+    });
+
+    test('a ride page seeing the ride paused stops it, GPS and room', () async {
+      await session.start();
+      await settle();
+      expect(location.listening, isTrue);
+
+      session.considerRide(fakeRide(status: 'paused'), member: true);
+      await settle();
+      expect(session.active, isFalse);
+      expect(channels.single.closed, isTrue);
+      expect(location.listening, isFalse);
+    });
+
+    test('completed or cancelled rides stop it too', () async {
+      for (final status in ['completed', 'cancelled']) {
+        session.considerRide(fakeRide(), member: true);
+        await session.start();
+        await settle();
+        expect(session.active, isTrue);
+        session.considerRide(fakeRide(status: status), member: true);
+        await settle();
+        expect(session.active, isFalse, reason: status);
+        session.stop();
+      }
+    });
+
+    test('a ride page for a ride I am not on starts nothing', () async {
+      myRides = [];
+      await session.start();
+      session.considerRide(fakeRide(id: 'x'), member: false);
+      await settle();
+      expect(session.active, isFalse);
+    });
+
+    test('sign-out stops everything', () async {
+      await session.start();
+      await settle();
+      session.stop();
+      await settle();
+      expect(session.active, isFalse);
+      expect(session.myId, isNull);
+      expect(channels.single.closed, isTrue);
+      expect(location.listening, isFalse);
+    });
+
+    test('in the background the GPS stops; back in front it comes back', () async {
+      await session.start();
+      await settle();
+      expect(location.listening, isTrue);
+
+      session.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await settle();
+      expect(location.listening, isFalse);
+      expect(session.foreground, isFalse);
+
+      // The notification shade passing over is not leaving.
+      session.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      expect(session.foreground, isFalse);
+
+      session.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await settle();
+      expect(location.listening, isTrue);
+    });
+
+    test('the full map holds an ongoing ride I am on until it closes', () async {
+      myRides = [];
+      await session.start();
+      expect(session.hold(fakeRide(), myId: 'me-1'), isTrue);
+      await settle();
+      expect(session.rideId, 'ride-1');
+      expect(location.listening, isTrue);
+      session.release('ride-1');
+      await settle();
+      expect(session.active, isFalse);
+      expect(location.listening, isFalse);
+    });
+
+    test('a status heard beats a stale ride handed to hold', () async {
+      await session.start();
+      await settle();
+      myRides = [fakeRide(status: 'paused')];
+      channels.single.receive('rideStatus', {'rideId': 'ride-1', 'status': 'paused'});
+      await settle();
+      expect(session.active, isFalse);
+      // The ride page's old copy still says ongoing.
+      expect(session.canHold(fakeRide(), myId: 'me-1'), isFalse);
+      expect(session.hold(fakeRide(), myId: 'me-1'), isFalse);
+      await settle();
+      expect(session.active, isFalse);
+      expect(location.listening, isFalse);
+
+      // Resumed: the same stale-or-not copy may be held again.
+      myRides = [fakeRide()];
+      session.noteStatus('ride-1', 'ongoing');
+      expect(session.hold(fakeRide(), myId: 'me-1'), isTrue);
+    });
+
+    test('the whole ride is read when my rides list leaves the route out',
+        () async {
+      final s = fakeSession(
+        location: location,
+        channels: channels,
+        rides: () => myRides,
+        loadRide: (id) async =>
+            fakeRide(extra: {'routePolyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@'}),
+      );
+      await s.start();
+      await settle();
+      expect(s.route, isNotNull);
+      expect(s.routePreview(), isNotEmpty);
+      s.stop();
+    });
+
+    test('holding a paused or finished ride starts nothing', () async {
+      myRides = [];
+      await session.start();
+      for (final status in ['paused', 'completed', 'cancelled']) {
+        expect(session.hold(fakeRide(status: status), myId: 'me-1'), isFalse);
+        await settle();
+        expect(session.active, isFalse, reason: status);
+      }
+      expect(location.watches, 0);
+      expect(channels, isEmpty);
+    });
+
+    test("an old SOS map for a finished ride leaves today's ride running",
+        () async {
+      await session.start();
+      await settle();
+      expect(session.rideId, 'ride-1');
+      expect(session.hold(fakeRide(id: 'old', status: 'completed'), myId: 'me-1'),
+          isFalse);
+      session.release('old');
+      await settle();
+      expect(session.rideId, 'ride-1');
+      expect(location.listening, isTrue);
+      expect(channels.single.closed, isFalse);
+    });
+
+    test('a ride I am not on cannot be held', () async {
+      myRides = [];
+      await session.start();
+      expect(
+          session.hold(fakeRide(passengers: const [{'id': 'someone'}]),
+              myId: 'me-1'),
+          isFalse);
+      await settle();
+      expect(session.active, isFalse);
+    });
+
+    test('closing the map on top lets go of its ride only', () async {
+      myRides = [];
+      await session.start();
+      session.hold(fakeRide(id: 'a'), myId: 'me-1');
+      session.hold(fakeRide(id: 'b'), myId: 'me-1');
+      await settle();
+      expect(session.rideId, 'b');
+      // Releasing a ride that is not held changes nothing.
+      session.release('zzz');
+      expect(session.rideId, 'b');
+      session.release('b');
+      await settle();
+      expect(session.rideId, 'a');
+    });
+
+    test('the host pausing stops sharing at once, without a push', () async {
+      await session.start();
+      await settle();
+      expect(location.listening, isTrue);
+      myRides = [fakeRide(status: 'paused')];
+      channels.single.receive('rideStatus', {'rideId': 'ride-1', 'status': 'paused'});
+      expect(session.active, isFalse);
+      expect(location.listening, isFalse);
+      expect(channels.single.sentOf('leaveRideLive'), ['ride-1']);
+      expect(channels.single.closed, isTrue);
+    });
+
+    test('work begun before sign-out never lands in the next account', () async {
+      final idCall = Completer<String?>();
+      final s = fakeSession(
+        location: location,
+        channels: channels,
+        rides: () => myRides,
+        loadMyId: () => idCall.future,
+      );
+      unawaited(s.start());
+      await settle();
+      s.stop();
+      // The old account's answer arrives after sign-out.
+      idCall.complete('old-account');
+      await settle();
+      expect(s.myId, isNull);
+      expect(s.active, isFalse);
+      expect(channels, isEmpty);
+
+      // A late rides list from before is dropped too.
+      final ridesCall = Completer<List<Map<String, dynamic>>>();
+      final t = fakeSession(
+        location: location,
+        channels: channels,
+        loadMyRides: () => ridesCall.future,
+      );
+      unawaited(t.start());
+      await settle();
+      t.stop();
+      unawaited(t.start(myId: 'new-account'));
+      ridesCall.complete([fakeRide()]);
+      await settle();
+      expect(t.myId, 'new-account');
+      t.stop();
+    });
+
+    test('offline at the start: not "sharing", and tried again on refresh',
+        () async {
+      var online = false;
+      final s = fakeSession(
+          location: location,
+          channels: channels,
+          rides: () => myRides,
+          online: () => online);
+      await s.start();
+      await settle();
+      expect(s.rideId, 'ride-1');
+      expect(s.sharing, LiveSharing.offline);
+      online = true;
+      await s.refresh();
+      await settle();
+      expect(channels, hasLength(1));
+      expect(s.sharing, LiveSharing.on);
+      s.stop();
+    });
+  });
+
+  group('sending positions', () {
+    test('at most every 5 s or 50 m, the first at once', () async {
+      var now = DateTime(2026, 12, 11, 10);
+      final s = fakeSession(
+          location: location,
+          channels: channels,
+          rides: () => myRides,
+          clock: () => now);
+      await s.start();
+      await settle();
+      final ch = channels.single;
+      Future<void> fix(int secs, double metresNorth) async {
+        now = DateTime(2026, 12, 11, 10).add(Duration(seconds: secs));
+        location.fixes.add((lat: 12.0 + metresNorth / 111200, lng: 77.0));
+        await settle();
+      }
+
+      await fix(0, 0); // first: sent
+      await fix(1, 10); // too soon, too close
+      await fix(2, 30); // still within 50 m of the last sent
+      await fix(3, 90); // 90 m on: sent
+      await fix(4, 100); // too soon, too close
+      await fix(9, 105); // 6 s since the last: sent
+      expect(ch.sentOf('updateMemberLocation'), hasLength(3));
+      // The newest fix is still known, sent or not.
+      expect(s.myPosition!.lat, closeTo(12.0 + 105 / 111200, 1e-9));
+      s.stop();
+    });
+  });
+
+  group('sharing off is kept', () {
+    test('across a restart of the app, and forgotten at sign-out', () async {
+      final store = MemorySharingStore();
+      final first = fakeSession(
+          location: location, channels: channels, rides: () => myRides, store: store);
+      await first.start();
+      await settle();
+      await first.setSharing(false);
+      await settle();
+      expect(store.saved, {'ride-1'});
+      // The app is closed without signing out.
+      first.dispose();
+
+      final second = fakeSession(
+          location: location, channels: channels, rides: () => myRides, store: store);
+      final watchesBefore = location.watches;
+      await second.start();
+      await settle();
+      expect(second.rideId, 'ride-1');
+      expect(second.sharing, LiveSharing.off);
+      expect(location.watches, watchesBefore);
+
+      second.stop();
+      await settle();
+      expect(store.saved, isEmpty);
+    });
+
+    test('forgotten when the ride ends', () async {
+      final store = MemorySharingStore()..saved = {'ride-1'};
+      final s = fakeSession(
+          location: location, channels: channels, rides: () => myRides, store: store);
+      await s.start();
+      await settle();
+      expect(s.sharing, LiveSharing.off);
+      myRides = [fakeRide(status: 'completed')];
+      channels.single.receive('rideStatus', {'rideId': 'ride-1', 'status': 'completed'});
+      await settle();
+      expect(store.saved, isEmpty);
+      s.stop();
+    });
+  });
+
+  group('location permission', () {
+    test('never asks on its own when permission is missing', () async {
+      location.now = LiveLocationAccess.denied;
+      await session.start();
+      await settle();
+      expect(session.active, isTrue);
+      expect(session.sharing, LiveSharing.noPermission);
+      expect(location.requests, 0);
+      expect(location.settingsOpened, 0);
+      expect(location.watches, 0);
+
+      // Coming back to the app checks again, and still does not ask.
+      session.didChangeAppLifecycleState(AppLifecycleState.paused);
+      session.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await settle();
+      expect(location.requests, 0);
+      expect(location.watches, 0);
+    });
+
+    test('nor when location is off on the phone', () async {
+      location.now = LiveLocationAccess.servicesOff;
+      await session.start();
+      await settle();
+      expect(session.sharing, LiveSharing.servicesOff);
+      expect(location.requests, 0);
+      expect(location.settingsOpened, 0);
+    });
+
+    test('"Turn on location" asks, then shares', () async {
+      location.now = LiveLocationAccess.denied;
+      await session.start();
+      await settle();
+      final on = await session.turnOnLocation();
+      expect(on, isTrue);
+      expect(location.requests, 1);
+      expect(session.sharing, LiveSharing.on);
+      expect(location.listening, isTrue);
+    });
+
+    test('refused for good: the tap opens settings instead', () async {
+      location.now = LiveLocationAccess.blocked;
+      await session.start();
+      await settle();
+      await session.turnOnLocation();
+      expect(location.requests, 0);
+      expect(location.settingsOpened, 1);
+      expect(location.watches, 0);
+    });
+  });
+
+  group('the sharing switch', () {
+    test('off stops sending and has the server forget me; on resumes', () async {
+      await session.start();
+      await settle();
+      final ch = channels.single;
+
+      await session.setSharing(false);
+      expect(session.sharing, LiveSharing.off);
+      expect(location.listening, isFalse);
+      expect(ch.rejoins, 1);
+      location.fixes.add((lat: 1, lng: 1));
+      await settle();
+      expect(ch.sentOf('updateMemberLocation'), isEmpty);
+
+      // Off holds across a return to the app.
+      session.didChangeAppLifecycleState(AppLifecycleState.paused);
+      session.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await settle();
+      expect(location.listening, isFalse);
+
+      await session.setSharing(true);
+      expect(session.sharing, LiveSharing.on);
+      location.fixes.add((lat: 2, lng: 2));
+      await settle();
+      expect(ch.sentOf('updateMemberLocation'), hasLength(1));
+    });
+  });
+
+  group('from the room', () {
+    test('positions become members, with history; SOS is kept', () async {
+      await session.start();
+      await settle();
+      final ch = channels.single;
+      ch.receive('memberLocations', [
+        {'userId': 'host-1', 'name': 'Vikram', 'lat': 12.0, 'lng': 77.0, 'updatedAt': DateTime.now().toUtc().toIso8601String()},
+        {'userId': 'me-1', 'name': 'Me', 'lat': 12.1, 'lng': 77.0, 'updatedAt': DateTime.now().toUtc().toIso8601String()},
+      ]);
+      expect(session.sharingCount, 2);
+      expect(session.riderCount, 2);
+      expect(session.historyOf('host-1'), hasLength(1));
+
+      ch.receive('rideSos', {
+        'rideId': 'ride-1',
+        'userId': 'host-1',
+        'name': 'Vikram',
+        'lat': 12.0,
+        'lng': 77.0,
+        'at': '2026-12-11T05:00:00Z',
+      });
+      expect(session.sos.single.name, 'Vikram');
+
+      // Another ride's SOS is not this one's.
+      ch.receive('rideSos', {'rideId': 'other', 'userId': 'x', 'name': 'X'});
+      expect(session.sos, hasLength(1));
+    });
+
+  });
+}

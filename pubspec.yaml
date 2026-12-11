@@ -44,6 +44,7 @@ dependencies:
   # calls an archive method that arrives later, so the two do not compile
   # together. Drop this line once `pdf` allows a newer archive.
   image: ">=4.5.0 <4.11.0"
+  emoji_picker_flutter: ^4.4.0
 
 dev_dependencies:
   flutter_test:

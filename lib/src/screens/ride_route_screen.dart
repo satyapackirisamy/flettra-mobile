@@ -1,0 +1,280 @@
+import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+
+import '../theme/app_spacing.dart';
+import '../theme/app_typography.dart';
+import '../theme/flettra_colors.dart';
+import '../utils/polyline.dart';
+import '../utils/ride_schedule.dart';
+import '../widgets/ride/ride_page_parts.dart';
+
+/// A stop on the way, as the ride page passes it in.
+typedef RouteStop = ({String name, double lat, double lng});
+
+/// The stops of a ride, in order, from `waypoints`. Anything without a
+/// position is skipped.
+List<RouteStop> rideRouteStops(Map ride) {
+  final raw = ride['waypoints'];
+  if (raw is! List) return const [];
+  final entries = <(num, RouteStop)>[];
+  for (var i = 0; i < raw.length; i++) {
+    final w = raw[i];
+    if (w is! Map) continue;
+    final lat = _toDouble(w['lat']);
+    final lng = _toDouble(w['lng']);
+    if (lat == null || lng == null) continue;
+    final order = w['order'] is num ? w['order'] as num : i;
+    final name = '${w['name'] ?? ''}'.trim();
+    entries.add((order, (name: name.isEmpty ? 'Stop ${i + 1}' : name, lat: lat, lng: lng)));
+  }
+  entries.sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final e in entries) e.$2];
+}
+
+double? _toDouble(Object? raw) {
+  if (raw is num) return raw.toDouble();
+  return double.tryParse('${raw ?? ''}');
+}
+
+/// The ride's chosen route on a map: the line, where it starts and ends, and
+/// the stops on the way.
+///
+/// Opened from "See route" on the ride page. It never asks for or shows the
+/// rider's own location: this is the plan, not the live map.
+class RideRouteScreen extends StatefulWidget {
+  const RideRouteScreen({super.key, required this.ride});
+
+  final Map<String, dynamic> ride;
+
+  @override
+  State<RideRouteScreen> createState() => _RideRouteScreenState();
+}
+
+class _RideRouteScreenState extends State<RideRouteScreen> {
+  GoogleMapController? _map;
+  late final List<LatLng> _line;
+  late final List<RouteStop> _stops;
+  late final LatLng? _start;
+  late final LatLng? _end;
+
+  @override
+  void initState() {
+    super.initState();
+    final ride = widget.ride;
+    _line = [
+      for (final p in decodePolyline(ride['routePolyline']?.toString()))
+        LatLng(p.lat, p.lng),
+    ];
+    _stops = rideRouteStops(ride);
+    _start = _pointOf(ride['originLat'], ride['originLng']) ??
+        (_line.isEmpty ? null : _line.first);
+    _end = _pointOf(ride['destinationLat'], ride['destinationLng']) ??
+        (_line.isEmpty ? null : _line.last);
+  }
+
+  @override
+  void dispose() {
+    _map?.dispose();
+    super.dispose();
+  }
+
+  LatLng? _pointOf(Object? lat, Object? lng) {
+    final a = _toDouble(lat);
+    final b = _toDouble(lng);
+    return (a == null || b == null) ? null : LatLng(a, b);
+  }
+
+  List<LatLng> get _allPoints => [
+        ..._line,
+        if (_start case final start?) start,
+        if (_end case final end?) end,
+        for (final s in _stops) LatLng(s.lat, s.lng),
+      ];
+
+  LatLngBounds? get _bounds {
+    final points = _allPoints;
+    if (points.isEmpty) return null;
+    var minLat = points.first.latitude, maxLat = minLat;
+    var minLng = points.first.longitude, maxLng = minLng;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLng) minLng = p.longitude;
+      if (p.longitude > maxLng) maxLng = p.longitude;
+    }
+    return LatLngBounds(
+        southwest: LatLng(minLat, minLng), northeast: LatLng(maxLat, maxLng));
+  }
+
+  Future<void> _fit() async {
+    final map = _map;
+    final bounds = _bounds;
+    if (map == null || bounds == null) return;
+    // The platform view may not have its size on the first frame; a camera
+    // update with bounds then throws. Try again once it has.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (bounds.southwest == bounds.northeast) {
+          await map.moveCamera(CameraUpdate.newLatLngZoom(bounds.southwest, 11));
+        } else {
+          await map.moveCamera(CameraUpdate.newLatLngBounds(bounds, 56));
+        }
+        return;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!mounted) return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final ride = widget.ride;
+    final origin = rideText(ride, 'origin') ?? 'Start';
+    final destination = rideText(ride, 'destination') ?? 'End';
+    final via = rideText(ride, 'routeVia');
+    final facts = [
+      if (rideDistanceLabel(ride) case final d?) d,
+      if (rideDriveTimeLabel(ride) case final t?) t,
+    ].join(' · ');
+
+    final markers = <Marker>{
+      if (_start case final start?)
+        Marker(
+          markerId: const MarkerId('start'),
+          position: start,
+          infoWindow: InfoWindow(title: origin),
+          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+        ),
+      if (_end case final end?)
+        Marker(
+          markerId: const MarkerId('end'),
+          position: end,
+          infoWindow: InfoWindow(title: destination),
+          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
+        ),
+      for (var i = 0; i < _stops.length; i++)
+        Marker(
+          markerId: MarkerId('stop-$i'),
+          position: LatLng(_stops[i].lat, _stops[i].lng),
+          infoWindow: InfoWindow(title: _stops[i].name),
+          icon:
+              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+        ),
+    };
+
+    final bounds = _bounds;
+    final centre = bounds == null
+        ? const LatLng(20.5937, 78.9629)
+        : LatLng(
+            (bounds.southwest.latitude + bounds.northeast.latitude) / 2,
+            (bounds.southwest.longitude + bounds.northeast.longitude) / 2);
+
+    return Scaffold(
+      backgroundColor: c.surface,
+      body: LayoutBuilder(builder: (context, box) {
+        final cardRoom = (box.maxHeight * 0.36).clamp(160.0, 320.0);
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: GoogleMap(
+                initialCameraPosition:
+                    CameraPosition(target: centre, zoom: bounds == null ? 4 : 6),
+                onMapCreated: (map) {
+                  _map = map;
+                  _fit();
+                },
+                polylines: {
+                  if (_line.length > 1)
+                    Polyline(
+                      polylineId: const PolylineId('route'),
+                      points: _line,
+                      color: c.route,
+                      width: 5,
+                    ),
+                },
+                markers: markers,
+                // The plan, not the live map: no location, no prompt for it.
+                myLocationEnabled: false,
+                myLocationButtonEnabled: false,
+                zoomControlsEnabled: false,
+                mapToolbarEnabled: false,
+                tiltGesturesEnabled: false,
+                padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top + AppTouch.min,
+                    bottom: cardRoom),
+              ),
+            ),
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + AppSpacing.xxs,
+              left: AppSpacing.xs,
+              child: RideRoundButton(
+                icon: Icons.arrow_back_rounded,
+                tooltip: 'Back',
+                onTap: () => Navigator.of(context).maybePop(),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: cardRoom),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: c.surfaceRaised,
+                    borderRadius: AppRadius.sheetR,
+                    border: Border(top: BorderSide(color: c.rule)),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(AppSpacing.md,
+                          AppSpacing.md, AppSpacing.md, AppSpacing.md),
+                      children: [
+                        Text('$origin to $destination',
+                            style: AppTypography.footnote.copyWith(color: c.ink2)),
+                        const SizedBox(height: 2),
+                        Text(via == null ? 'The route' : 'Via $via',
+                            style: AppTypography.title.copyWith(color: c.ink)),
+                        if (facts.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxs),
+                          Text(facts,
+                              style: AppTypography.callout
+                                  .copyWith(color: c.route, fontWeight: FontWeight.w600)),
+                        ],
+                        if (_stops.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Text('Stops',
+                              style: AppTypography.footnote
+                                  .copyWith(color: c.ink3, fontWeight: FontWeight.w600)),
+                          for (final s in _stops)
+                            Padding(
+                              padding: const EdgeInsets.only(top: AppSpacing.xs),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.place_outlined, size: 16, color: c.route),
+                                  const SizedBox(width: AppSpacing.xs),
+                                  Expanded(
+                                    child: Text(s.name,
+                                        style: AppTypography.callout
+                                            .copyWith(color: c.ink)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+}

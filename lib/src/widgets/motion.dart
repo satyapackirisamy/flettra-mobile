@@ -235,16 +235,24 @@ class StateSwitcher extends StatelessWidget {
 
 /// A page route that slides up from the bottom — for anything modal-feeling
 /// (the live map, a full-screen sheet).
-Route<T> slideUpRoute<T>(Widget page) => PageRouteBuilder<T>(
-      pageBuilder: (_, __, ___) => page,
-      transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: AppDuration.base,
-      transitionsBuilder: (_, anim, __, child) => SlideTransition(
-        position: Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero)
-            .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
-        child: FadeTransition(opacity: anim, child: child),
-      ),
-    );
+Route<T> slideUpRoute<T>(Widget page) => TaskPageRoute<T>(page);
+
+/// What [slideUpRoute] pushes: a full-screen task or form (create a ride, add
+/// a vehicle, an editor, the recap). Its type lets overlays such as the
+/// floating live map stay off it, so they never sit on its main button.
+class TaskPageRoute<T> extends PageRouteBuilder<T> {
+  TaskPageRoute(Widget page)
+      : super(
+          pageBuilder: (_, __, ___) => page,
+          transitionDuration: const Duration(milliseconds: 320),
+          reverseTransitionDuration: AppDuration.base,
+          transitionsBuilder: (_, anim, __, child) => SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero)
+                .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+            child: FadeTransition(opacity: anim, child: child),
+          ),
+        );
+}
 
 /// A page route that fades and scales in gently — for drilling into detail
 /// where a horizontal push would fight a Hero image.

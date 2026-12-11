@@ -1,50 +1,45 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../constants/feature_flags.dart';
+import '../services/api_account.dart';
+import '../services/api_service.dart';
+import '../services/auth_service.dart';
+import '../services/cloudinary_service.dart';
+import '../theme/app_spacing.dart';
+import '../theme/app_typography.dart';
+import '../theme/flettra_colors.dart';
 import '../utils/post_format.dart';
+import '../utils/rider_stats.dart';
 import '../utils/share_sheet.dart';
+import '../utils/social_handles.dart';
+import '../utils/snackbar_helper.dart';
+import '../widgets/account/account_sheets.dart';
+import '../widgets/avatar.dart';
+import '../widgets/garage/garage_source.dart';
+import '../widgets/garage/garage_tab.dart';
+import '../widgets/motion.dart';
+import '../widgets/network_image_widget.dart';
+import '../widgets/places_autocomplete_field.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
-import 'post_detail_screen.dart';
-import 'dart:math' as math;
-import 'package:flutter/material.dart';
-import '../theme/flettra_colors.dart';
-import '../theme/app_typography.dart';
-import '../theme/app_spacing.dart';
-import 'package:image_picker/image_picker.dart';
-import '../services/cloudinary_service.dart';
-import '../services/auth_service.dart';
-import '../services/api_service.dart';
-import '../widgets/network_image_widget.dart';
-import '../widgets/ride_cover.dart';
-import 'onboarding_screen.dart';
-import 'leaderboard_screen.dart';
-import '../utils/rider_stats.dart';
-import '../widgets/stats_panel.dart';
-import 'all_rides_screen.dart';
+import '../widgets/profile/profile_link_fields.dart';
+import '../widgets/profile/profile_links.dart';
+import '../widgets/you_page_parts.dart';
 import 'buddies_screen.dart';
-import '../widgets/avatar.dart';
-import '../widgets/motion.dart';
-import '../widgets/places_autocomplete_field.dart';
+import 'onboarding_screen.dart';
+import 'plans_screen.dart';
+import 'post_detail_screen.dart';
+import 'ride_details_screen.dart';
+import 'your_stats_screen.dart';
 
-class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
-  const _StickyTabBarDelegate(this.tabBar);
-  final TabBar tabBar;
+/// The address the Help and support row writes to.
+const supportEmail = 'admin@flettra.com';
 
-  @override
-  double get minExtent => tabBar.preferredSize.height;
-  @override
-  double get maxExtent => tabBar.preferredSize.height;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return Container(
-      color: context.c.surfaceRaised,
-      child: tabBar,
-    );
-  }
-
-  @override
-  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) => false;
-}
-
+/// The signed-in rider's own page: who you are, your numbers, and your posts,
+/// rides and buddies.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -52,25 +47,29 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProviderStateMixin {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
   final AuthService _authService = AuthService();
   final ApiService _apiService = ApiService();
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _stats;
-  bool _statsFailed = false;
-  List<dynamic> _myPosts   = [];
-  List<dynamic> _myRides   = [];
-  bool _isLoading   = true;
-  bool _loadFailed  = false;
+  List<dynamic> _myPosts = [];
+  List<dynamic> _myRides = [];
+  bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isUploading = false;
-  int  _avatarVersion = 0;
-  late TabController _tabController;
+  int _avatarVersion = 0;
+  late final TabController _tabController;
 
+  static const _tabs = ['Posts', 'Rides', 'Buddies', 'Garage'];
+
+  final _garage = GlobalKey<GarageTabState>();
+  late final GarageSource _garageSource = GarageSource.mine(_apiService);
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: _tabs.length, vsync: this);
     // Nuke image cache every time the profile screen opens so the avatar always
     // fetches fresh from the server — never from a stale in-memory entry.
     PaintingBinding.instance.imageCache.clear();
@@ -84,15 +83,31 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     super.dispose();
   }
 
-  Future<void> _fetch() async {
-    setState(() { _isLoading = true; _loadFailed = false; });
+  /// Loads everything on the page. [quiet] keeps what is on screen while it
+  /// reloads (pull to refresh, after saving an edit) instead of swapping the
+  /// page for a spinner.
+  Future<void> _fetch({bool quiet = false}) async {
+    setState(() {
+      _isLoading = !quiet || _user == null;
+      _loadFailed = false;
+    });
     try {
       final u = await _authService.getUser();
-      if (mounted) setState(() { _user = u; _isLoading = false; });
+      if (mounted) {
+        setState(() {
+          _user = u;
+          _isLoading = false;
+        });
+      }
     } catch (_) {
       // This used to be unguarded, so a failed request left the spinner — and
       // with it the only Sign Out button in the app — out of reach for good.
-      if (mounted) setState(() { _isLoading = false; _loadFailed = _user == null; });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadFailed = _user == null;
+        });
+      }
       return;
     }
 
@@ -104,6 +119,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       // and print your name on them.
       _loadMyPosts(),
 
+      if (quiet) _garage.currentState?.reload() ?? Future<void>.value(),
+
       _apiService.getMyRides().then((res) {
         if (mounted) {
           setState(() => _myRides = _parseList(res.data));
@@ -112,31 +129,26 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     ]);
   }
 
-  /// The numbers behind the header row and the Stats tab.
+  /// The numbers behind the stats strip.
   Future<void> _loadStats() async {
-    if (mounted && _statsFailed) setState(() => _statsFailed = false);
     try {
       final res = await _apiService.getMyAnalytics();
       if (!mounted) return;
       final data = res.data;
-      setState(() {
-        _stats = data is Map ? Map<String, dynamic>.from(data) : null;
-        _statsFailed = data is! Map;
-      });
+      if (data is Map) {
+        setState(() => _stats = Map<String, dynamic>.from(data));
+      }
     } catch (_) {
-      // Numbers already on screen stay; only a first load shows the failure.
-      if (mounted) setState(() => _statsFailed = _stats == null);
+      // Numbers already on screen stay; the stats page retries on its own.
     }
   }
 
-  void _openLeaderboard() {
-    final stats = RiderStats.from(_stats);
+  void _openStats() {
     Navigator.push(
       context,
-      fadeThroughRoute(LeaderboardScreen(
+      fadeThroughRoute(YourStatsScreen(
+        initial: _stats,
         myId: _user?['id']?.toString(),
-        myRank: stats.rank,
-        myPoints: stats.points,
       )),
     );
   }
@@ -212,7 +224,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     try {
       // Upload to Cloudinary so the URL is publicly accessible on any device
       final cloudUrl = await CloudinaryService.pickAndUpload(context, imageQuality: 85, maxWidth: 400);
-      if (cloudUrl == null) { setState(() => _isUploading = false); return; }
+      if (cloudUrl == null) {
+        if (mounted) setState(() => _isUploading = false);
+        return;
+      }
 
       await _apiService.client.patch('/users/profile', data: {'profilePicture': cloudUrl});
 
@@ -227,20 +242,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           _avatarVersion++;
           _isUploading = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Profile picture updated!', style: AppTypography.dmSans(fontWeight: FontWeight.w600)),
-          backgroundColor: context.c.brand, behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ));
+        showSuccess(context, 'Profile photo updated');
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _isUploading = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Upload failed: $e', style: AppTypography.dmSans(fontWeight: FontWeight.w600)),
-          backgroundColor: Colors.red, behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ));
+        showError(context, "Couldn't upload the photo. Try again.");
       }
     }
   }
@@ -248,6 +255,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   /// Shown when the profile could not be fetched at all. Sign-out stays
   /// reachable here: it must never depend on a request succeeding.
   Widget _buildLoadFailed() {
+    final c = context.c;
     return SafeArea(
       child: Center(
         child: Padding(
@@ -257,13 +265,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             children: [
               Container(
                 padding: const EdgeInsets.all(AppSpacing.lg),
-                decoration: BoxDecoration(color: context.c.surfaceSunken, shape: BoxShape.circle),
-                child: Icon(Icons.cloud_off_rounded, size: 48, color: context.c.ink3),
+                decoration: BoxDecoration(color: c.surfaceSunken, shape: BoxShape.circle),
+                child: Icon(Icons.cloud_off_rounded, size: 48, color: c.ink3),
               ),
               const SizedBox(height: AppSpacing.lg),
-              Text("Couldn't load your profile", style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink), textAlign: TextAlign.center),
+              Text("Couldn't load your profile",
+                  style: AppTypography.title.copyWith(color: c.ink), textAlign: TextAlign.center),
               const SizedBox(height: AppSpacing.xs),
-              Text('Check your connection and try again.', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
+              Text('Check your connection and try again.',
+                  style: AppTypography.callout.copyWith(color: c.ink3), textAlign: TextAlign.center),
               const SizedBox(height: AppSpacing.xl),
               ElevatedButton(onPressed: _fetch, child: const Text('Try again')),
               const SizedBox(height: AppSpacing.xs),
@@ -286,282 +296,272 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
   // ─── Build ────────────────────────────────────────────────────────────────────
 
+  String get _fullName {
+    final first = (_user?['firstName'] ?? '').toString().trim();
+    final last = (_user?['lastName'] ?? '').toString().trim();
+    return (first.isNotEmpty || last.isNotEmpty) ? '$first $last'.trim() : 'Flettra Traveler';
+  }
+
+  String get _avatarUrl {
+    // Try multiple field names in case the backend serialises differently
+    final picField = _user?['profilePicture'] ?? _user?['profile_picture'] ?? _user?['avatar'];
+    final picPath = picField?.toString().trim() ?? '';
+    if (picPath.isEmpty) return '';
+    // Only external URLs get the cache bust.
+    final cacheBust = '${_avatarVersion}_${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
+    final raw = Avatar.resolveUrl(picPath) ?? '';
+    if (raw.isEmpty) return '';
+    return raw.contains('?') ? '$raw&v=$cacheBust' : '$raw?v=$cacheBust';
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return Center(child: CircularProgressIndicator(color: context.c.brand));
+    final c = context.c;
+    if (_isLoading) return Center(child: CircularProgressIndicator(color: c.brand));
     if (_loadFailed) return _buildLoadFailed();
 
-    // Safely extract name fields — the server may return empty strings instead of null
-    final rawFirst  = (_user?['firstName'] ?? '').toString().trim();
-    final rawLast   = (_user?['lastName']  ?? '').toString().trim();
-    final firstName = rawFirst.isNotEmpty ? rawFirst : '';    // keep truly empty for avatar logic
-    final fullName  = (rawFirst.isNotEmpty || rawLast.isNotEmpty)
-        ? '$rawFirst $rawLast'.trim()
-        : 'Flettra Traveler';
-    final handle    = (rawFirst.isNotEmpty || rawLast.isNotEmpty)
-        ? '@${rawFirst.toLowerCase()}${rawLast.toLowerCase()}'
-        : '';
-    final bio        = (_user?['bio'] ?? '').toString().trim().isNotEmpty
-        ? _user!['bio'].toString().trim()
-        : 'Nomad by choice, traveler by heart. Exploring the world one ride at a time.';
-    final totalRides = _stats?['totalRides'] ?? 0;
-    final distanceKm = _stats?['totalDistanceKm'] ?? 0;
-    final compass    = _stats?['compassPoints'] ?? 0;
-    final plan       = (_user?['subscriptionPlan'] ?? 'free').toString().toLowerCase();
-    // Try multiple field names in case the backend serialises differently
-    final picField   = _user?['profilePicture'] ?? _user?['profile_picture'] ?? _user?['avatar'];
-    // Build avatar URL — only add cache bust to external URLs
-    final picPath    = picField?.toString().trim() ?? '';
-    final cacheBust  = '${_avatarVersion}_${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
-    // If there's an actual uploaded pic, build the full URL; else fall back to ''
-    // so _buildAvatarImage immediately renders the initials fallback (avoids localhost calls)
-    String avatarUrl = '';
-    if (picPath.isNotEmpty) {
-      final raw = Avatar.resolveUrl(picPath) ?? '';
-      if (raw.isNotEmpty) {
-        avatarUrl = raw.contains('?') ? '$raw&v=$cacheBust' : '$raw?v=$cacheBust';
-      }
-    }
-
-    // The page scrolls below the status bar, not under it: once the header has
-    // folded away the tab bar pins there, and pinned at the very top of the
-    // screen its labels sat behind the clock and the camera cutout. The strip
-    // above carries the cover's colour, so the cover still reads as reaching
-    // the top of the screen.
-    final topInset = MediaQuery.paddingOf(context).top;
-
     return Scaffold(
-      backgroundColor: context.c.surface,
-      body: Column(
-        children: [
-          Container(height: topInset, color: context.c.brandWash),
-          Expanded(
-            child: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: NestedScrollView(
-            physics: const BouncingScrollPhysics(),
-        headerSliverBuilder: (context, innerBoxIsScrolled) => [
-          SliverToBoxAdapter(
-            child: Column(
-              children: [
-                // ── Cover + AppBar ───────────────────────────────────────
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    // Cover illustration
-                    Container(
-                      // With the strip above, the cover is as tall as before.
-                      height: math.max(96.0, 180 - topInset),
-                      width: double.infinity,
-                      decoration: BoxDecoration(color: context.c.brandWash),
-                      child: Stack(
-                        children: [
-                          // Geometric shapes for visual interest
-                          Positioned(top: 20, right: 40, child: _geoShape(80, context.c.brand.withValues(alpha: 0.10), 20)),
-                          Positioned(top: 60, right: 80, child: _geoShape(50, context.c.brand.withValues(alpha: 0.07), 14)),
-                          Positioned(top: 10, right: 20, child: _geoShape(30, context.c.brand.withValues(alpha: 0.05), 8)),
-                          // Settings icon top-left
-                          SafeArea(
-                            child: Padding(
-                              // 6 + the button's own 6 keeps it 12 from the edge.
-                              padding: const EdgeInsets.all(6),
-                              child: Row(
-                                children: [
-                                  const Spacer(),
-                                  // The one way into Settings. A gear on the
-                                  // left used to open the same sheet.
-                                  Semantics(
-                                    button: true,
-                                    label: 'Settings',
-                                    excludeSemantics: true,
-                                    child: Pressable(
-                                      onTap: () => _showSettings(context, plan),
-                                      child: Container(
-                                        width: AppTouch.min,
-                                        height: AppTouch.min,
-                                        alignment: Alignment.center,
-                                        color: Colors.transparent,
-                                        child: Container(
-                                          padding: const EdgeInsets.all(8),
-                                          decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), borderRadius: BorderRadius.circular(10)),
-                                          child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // Avatar overlapping cover
-                    Positioned(
-                      bottom: -40,
-                      left: 20,
-                      child: GestureDetector(
-                        onTap: _pickAndUploadAvatar,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: context.c.surfaceRaised,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 16, offset: const Offset(0, 4))],
-                          ),
-                          padding: const EdgeInsets.all(3),
-                          child: _isUploading
-                              ? SizedBox(width: 84, height: 84, child: Center(child: CircularProgressIndicator(color: context.c.brand)))
-                              : ClipRRect(
-                                  borderRadius: BorderRadius.circular(17),
-                                  child: _buildAvatarImage(avatarUrl, firstName, 84),
-                                ),
+      backgroundColor: c.surface,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildTopRow(),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () => _fetch(quiet: true),
+                color: c.brand,
+                backgroundColor: c.surfaceRaised,
+                // A pull reaches the top as the list inside a tab overscrolling
+                // (NestedScrollView hands overscroll to the inner list), which is
+                // two scroll views down: the tab pager, then the page.
+                notificationPredicate: (n) => n.depth == 2,
+                child: NestedScrollView(
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                    SliverToBoxAdapter(child: _buildHeader()),
+                    // Absorbed so each tab's list can keep its first row clear
+                    // of the pinned control (see SliverOverlapInjector below).
+                    SliverOverlapAbsorber(
+                      handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+                      sliver: SliverPersistentHeader(
+                        pinned: true,
+                        delegate: YouSegmentsDelegate(
+                          YouSegments(controller: _tabController, labels: _tabs),
                         ),
                       ),
                     ),
                   ],
-                ),
-
-                const SizedBox(height: 52), // space for overlapping avatar
-
-                // ── Name + handle + actions ──────────────────────────────
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  body: TabBarView(
+                    controller: _tabController,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(fullName, style: AppTypography.dmSans(fontSize: 22, fontWeight: FontWeight.w700, color: context.c.ink, letterSpacing: -0.3)),
-                                Text(handle, style: AppTypography.dmSans(fontSize: 13, color: context.c.brand, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      // Action buttons
-                      Row(
-                        children: [
-                          GestureDetector(
-                            onTap: _showEditProfile,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 11),
-                              decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(24)),
-                              child: Text('Edit Profile', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: context.c.onBrand)),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          // This button was drawn with nothing behind it: a tap
-                          // did nothing.
-                          Builder(
-                            builder: (button) => Semantics(
-                              button: true,
-                              label: 'Share your profile',
-                              excludeSemantics: true,
-                              child: Pressable(
-                                onTap: () => shareProfile(
-                                  context,
-                                  name: fullName,
-                                  userId: (_user?['id'] ?? '').toString(),
-                                  origin: shareOriginOf(button),
-                                ),
-                                child: Container(
-                                  constraints: const BoxConstraints(minWidth: AppTouch.min, minHeight: AppTouch.min),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.c.ink3)),
-                                  child: Icon(Icons.share_outlined, size: 18, color: context.c.ink),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      // Bio
-                      if (bio.isNotEmpty) ...[
-                        const SizedBox(height: 14),
-                        Text(bio, style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, height: 1.55, fontStyle: FontStyle.italic)),
-                      ],
-                      const SizedBox(height: 20),
-
-                      // ── Stats row ────────────────────────────────────────
-                      Container(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          color: context.c.surfaceRaised,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          children: [
-                            _statCol('$totalRides', 'RIDES'),
-                            _statDivider(),
-                            _statCol('${distanceKm}km', 'KILOMETERS'),
-                            _statDivider(),
-                            _statCol('$compass', 'POINTS'),
-                          ],
-                        ),
-                      ),
-                                      const SizedBox(height: 20),
+                      _buildPostsTab(),
+                      _buildRidesTab(),
+                      // Search, requests and a message button beside every
+                      // name. Its search bar pins under the control.
+                      const BuddiesScreen(embedded: true, pinnedInset: YouSegments.height),
+                      GarageTab(key: _garage, source: _garageSource),
                     ],
                   ),
                 ),
-
-                // ── Member level ─────────────────────────────────────────
-                _buildMemberCard(plan, context),
-                const SizedBox(height: 8),
-
-              ],
-            ),
-          ),
-          // Absorbed so each tab's list can keep its first row clear of the
-          // pinned tab bar (see SliverOverlapInjector in the tabs).
-          SliverOverlapAbsorber(
-            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
-            sliver: SliverPersistentHeader(
-            pinned: true,
-            delegate: _StickyTabBarDelegate(
-              TabBar(
-                controller: _tabController,
-                labelStyle: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 0.8),
-                unselectedLabelStyle: AppTypography.dmSans(fontWeight: FontWeight.w600, fontSize: 12, letterSpacing: 0.8),
-                labelColor: context.c.brand,
-                unselectedLabelColor: context.c.ink3,
-                indicatorColor: context.c.brand,
-                indicatorWeight: 3,
-                dividerColor: Colors.grey[100],
-                // Four labels share a narrow phone's width; the default side
-                // padding would squeeze the longest one.
-                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                tabs: const [
-                  Tab(text: 'TIMELINE'),
-                  Tab(text: 'BUDDIES'),
-                  Tab(text: 'JOURNAL'),
-                  Tab(text: 'STATS'),
-                ],
               ),
             ),
-            ),
-          ),
-        ],
-        body: TabBarView(
-          controller: _tabController,
-          children: [
-            _buildTimelineTab(),
-            // Search, requests and a message button beside every name.
-            // Its search bar pins under the tab menu, so it needs the
-            // menu's height: 46 for a row of text tabs plus the indicator.
-            const BuddiesScreen(embedded: true, pinnedInset: 46 + 3),
-            _buildJournalTab(),
-            _buildStatsTab(),
           ],
         ),
-          ))),
+      ),
+    );
+  }
+
+  /// "You", with share and settings on the right. It stays put; the page
+  /// scrolls under it.
+  Widget _buildTopRow() {
+    final c = context.c;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xxs, AppSpacing.xs, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text('You', style: AppTypography.title.copyWith(color: c.ink)),
+            ),
+          ),
+          Builder(
+            builder: (button) => _RoundIconButton(
+              icon: Icons.ios_share_rounded,
+              label: 'Share your profile',
+              onTap: () => shareProfile(
+                context,
+                name: _fullName,
+                userId: (_user?['id'] ?? '').toString(),
+                origin: shareOriginOf(button),
+              ),
+            ),
+          ),
+          _RoundIconButton(
+            icon: Icons.settings_outlined,
+            label: 'Settings',
+            onTap: _showSettings,
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    final c = context.c;
+    final meta = youMetaLine(_user);
+    final bio = (_user?['bio'] ?? '').toString().trim();
+    final plan = (_user?['subscriptionPlan'] ?? 'free').toString().toLowerCase();
+    final stats = RiderStats.from(_stats);
+    final links = ProfileLinks.fromUser(_user);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _buildAvatar(),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_fullName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.display.copyWith(color: c.ink)),
+                    if (meta.isNotEmpty)
+                      Text(meta, style: AppTypography.callout.copyWith(color: c.ink2)),
+                    const SizedBox(height: AppSpacing.xs - 2),
+                    _LevelChip(name: memberLevelName(plan)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          if (bio.isNotEmpty)
+            Text(bio, style: AppTypography.body.copyWith(color: c.ink2))
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                button: true,
+                label: 'Add a short bio',
+                excludeSemantics: true,
+                onTap: _showEditProfile,
+                child: Pressable(
+                  onTap: _showEditProfile,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: AppTouch.min),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_rounded, size: 18, color: c.brand),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Text('Add a short bio',
+                            style: AppTypography.callout.copyWith(color: c.brand, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (!links.isEmpty) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            ProfileLinkPills(links: links),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+          OutlinedButton(
+            onPressed: _showEditProfile,
+            style: OutlinedButton.styleFrom(
+              shape: const StadiumBorder(),
+              side: BorderSide(color: c.rule),
+            ),
+            child: const Text('Edit profile'),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          YouStatsStrip(
+            rides: stats.totalRides,
+            km: stats.distanceKm,
+            points: stats.points,
+            onTap: _openStats,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The round photo with a camera badge. Tapping it changes the photo.
+  Widget _buildAvatar() {
+    final c = context.c;
+    const size = 68.0;
+    final initials = Avatar.initialsOf(_fullName == 'Flettra Traveler' ? '' : _fullName);
+    final fallback = Container(
+      width: size,
+      height: size,
+      color: c.brandWash,
+      alignment: Alignment.center,
+      child: initials == null
+          ? Icon(Icons.person_rounded, size: size * 0.55, color: c.brand)
+          : Text(initials,
+              style: AppTypography.display.copyWith(color: c.brand)),
+    );
+    final url = _avatarUrl;
+
+    return Semantics(
+      button: true,
+      label: 'Change profile photo',
+      excludeSemantics: true,
+      onTap: _isUploading ? null : _pickAndUploadAvatar,
+      child: Pressable(
+        onTap: _isUploading ? null : _pickAndUploadAvatar,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ClipOval(
+                child: _isUploading
+                    ? Container(
+                        width: size,
+                        height: size,
+                        color: c.surfaceSunken,
+                        alignment: Alignment.center,
+                        child: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: c.brand),
+                        ),
+                      )
+                    : url.isEmpty
+                        ? fallback
+                        // SafeNetworkImage rather than Image.network: it caches
+                        // to disk, so the avatar does not re-download on every
+                        // rebuild.
+                        : SafeNetworkImage(url: url, width: size, height: size, errorWidget: fallback),
+              ),
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: c.ink,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.surface, width: 2),
+                  ),
+                  child: Icon(Icons.photo_camera_rounded, size: 12, color: c.onInk),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -576,7 +576,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     required String storageKey,
     required int itemCount,
     required NullableIndexedWidgetBuilder itemBuilder,
-    EdgeInsets padding = const EdgeInsets.fromLTRB(16, 16, 16, 120),
+    EdgeInsets padding = const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xxs, AppSpacing.md, AppSpacing.xl),
   }) {
     // A Builder, because the overlap handle is found from below the page's
     // scroll view and this State's own context is above it.
@@ -599,57 +599,46 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     );
   }
 
-  // ─── Stats Tab ────────────────────────────────────────────────────────────────
-
-  /// Points, rank, ride numbers, badges and top routes. These used to sit
-  /// behind three separate Settings entries that all opened the same screen.
-  Widget _buildStatsTab() {
+  /// An empty tab, still scrolling with the page so a pull refreshes it.
+  Widget _emptyTab(String storageKey, IconData icon, String title, String line) {
+    final c = context.c;
     return _tabList(
-      storageKey: 'stats',
+      storageKey: storageKey,
       itemCount: 1,
-      itemBuilder: (context, _) => StatsPanel(
-        stats: _stats == null ? null : RiderStats.from(_stats),
-        failed: _statsFailed,
-        onRetry: _loadStats,
-        onOpenLeaderboard: _openLeaderboard,
+      padding: const EdgeInsets.fromLTRB(AppSpacing.xxxl, AppSpacing.xxl, AppSpacing.xxxl, AppSpacing.xl),
+      itemBuilder: (context, _) => Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(color: c.surfaceSunken, shape: BoxShape.circle),
+            child: Icon(icon, size: 36, color: c.ink3),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(title, style: AppTypography.heading.copyWith(color: c.ink), textAlign: TextAlign.center),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(line, style: AppTypography.callout.copyWith(color: c.ink3), textAlign: TextAlign.center),
+        ],
       ),
     );
   }
 
-  // ─── Timeline Tab ─────────────────────────────────────────────────────────────
+  // ─── Posts tab ────────────────────────────────────────────────────────────────
 
-  Widget _buildTimelineTab() {
+  Widget _buildPostsTab() {
     if (_myPosts.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.photo_library_outlined, size: 52, color: context.c.ink3),
-              const SizedBox(height: 14),
-              Text('No posts yet', style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.ink3)),
-              const SizedBox(height: 6),
-              Text('Share your travel moments', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
-            ],
-          ),
-        ),
-      );
+      return _emptyTab('posts', Icons.photo_library_outlined, 'No posts yet', 'Share your travel moments');
     }
-
     return _tabList(
-      storageKey: 'timeline',
+      storageKey: 'posts',
       // Post rows carry their own side margins and run edge to edge.
-      padding: const EdgeInsets.only(bottom: 120),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
       itemCount: _myPosts.length,
-      itemBuilder: (context, i) => _buildTimelinePost(_myPosts[i]),
+      itemBuilder: (context, i) => _buildPost(_myPosts[i]),
     );
   }
 
   /// The same row the feed draws, so a post looks the same here as there.
-  /// The old card printed "Somewhere beautiful" as the place on every post and
-  /// read a photo field the server never sends, so photos were missing.
-  Widget _buildTimelinePost(dynamic raw) {
+  Widget _buildPost(dynamic raw) {
     final post = Map<String, dynamic>.from(raw as Map);
     final myId = _user?['id']?.toString();
     return Column(
@@ -674,308 +663,77 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildJournalTab() {
+  // ─── Rides tab ────────────────────────────────────────────────────────────────
+
+  Widget _buildRidesTab() {
     if (_myRides.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(padding: EdgeInsets.all(20), decoration: BoxDecoration(color: context.c.brand.withOpacity(0.10), shape: BoxShape.circle), child: Icon(Icons.luggage_rounded, size: 48, color: context.c.brand)),
-              const SizedBox(height: 16),
-              Text('No trips yet', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink)),
-              const SizedBox(height: 8),
-              Text('Your travel history will appear here', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3), textAlign: TextAlign.center),
-            ],
-          ),
-        ),
-      );
+      return _emptyTab('rides', Icons.two_wheeler_rounded, 'No rides yet', 'Your ride history will appear here');
     }
-
     return _tabList(
-      storageKey: 'journal',
+      storageKey: 'rides',
       itemCount: _myRides.length,
-      itemBuilder: (context, i) => _buildJournalRideCard(_myRides[i]),
+      itemBuilder: (context, i) {
+        final raw = _myRides[i];
+        if (raw is! Map) return const SizedBox.shrink();
+        final ride = Map<String, dynamic>.from(raw);
+        final id = '${ride['id'] ?? ''}';
+        return FadeSlideIn(
+          index: i.clamp(0, 8),
+          child: YouRideRow(
+            ride: ride,
+            first: i == 0,
+            onTap: id.isEmpty
+                ? null
+                : () => Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: id))),
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildJournalRideCard(dynamic ride) {
-    final isRejected = (ride['adminStatus']?.toString() ?? 'active') == 'rejected';
-    final rejectionReason = ride['adminRejectionReason']?.toString() ?? '';
-    final name   = ride['name'] ?? ride['title'] ?? 'Trip';
-    final origin = ride['origin'] ?? '';
-    final dest   = ride['destination'] ?? '';
-    final status = isRejected ? 'rejected' : (ride['status'] ?? 'pending').toString().toLowerCase();
-    final date   = ride['departureDate'] ?? ride['createdAt'] ?? '';
-    String dateStr = '';
-    try {
-      final dt = DateTime.parse(date.toString()).toLocal();
-      const m  = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-      dateStr  = '${dt.day} ${m[dt.month - 1]}, ${dt.year}';
-    } catch (_) {}
+  // ─── Settings sheet ───────────────────────────────────────────────────────────
 
-    Color statusColor;
-    switch (status) {
-      case 'completed': statusColor = context.c.ok; break;
-      case 'ongoing':
-      case 'in_progress': statusColor = context.c.brand; break;
-      case 'rejected': statusColor = const Color(0xFFE53935); break;
-      default: statusColor = context.c.ink3;
-    }
-
-    return Opacity(
-      opacity: isRejected ? 0.6 : 1.0,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isRejected)
-            Container(
-              decoration: BoxDecoration(
-                color: context.c.badWash,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(children: [
-                const Icon(Icons.block_rounded, size: 12, color: Color(0xFFE53935)),
-                const SizedBox(width: 6),
-                const Text('Removed by admin', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFE53935))),
-                if (rejectionReason.isNotEmpty) ...[
-                  const Text('  ·  ', style: TextStyle(color: Color(0xFFE57373))),
-                  Expanded(child: Text(rejectionReason, style: const TextStyle(fontSize: 11, color: Color(0xFFE57373)), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                ],
-              ]),
-            ),
-      Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: isRejected ? context.c.surfaceSunken : Colors.white,
-        borderRadius: isRejected
-            ? const BorderRadius.vertical(bottom: Radius.circular(20))
-            : BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          // Thumbnail
-          ClipRRect(
-            borderRadius: const BorderRadius.horizontal(left: Radius.circular(20)),
-            child: RideCover(ride: ride, width: 90, height: 90),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(name, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink), overflow: TextOverflow.ellipsis)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: statusColor.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
-                        child: Text(status.toUpperCase(), style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w800, color: statusColor)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  if (origin.isNotEmpty)
-                    Text('$origin → $dest', style: AppTypography.dmSans(fontSize: 11, color: context.c.ink2, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Icon(Icons.calendar_today_rounded, size: 10, color: context.c.ink3),
-                      const SizedBox(width: 4),
-                      Text(dateStr, style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-        ],
-      ),
-    ),
-        ],
-      ),
-    );
-  }
-
-  // ─── Avatar with initials fallback ───────────────────────────────────────────
-
-  /// The rounded-square variant of [Avatar], for the profile header and the
-  /// user's own post rows.
-  ///
-  /// [Avatar] is a circle, and this shape is deliberate here, so the two share
-  /// [Avatar.initialsOf] rather than the widget. That matters: the old inline
-  /// version took `nameOrInitial[0]`, which turns any non-name value into a
-  /// single meaningless character.
-  Widget _buildAvatarImage(String url, String nameOrInitial, double size) {
-    final initials = Avatar.initialsOf(nameOrInitial);
-    final radius   = BorderRadius.circular(size * 0.2);
-
-    final fallback = Container(
-      width: size,
-      height: size,
-      color: context.c.brandWash,
-      alignment: Alignment.center,
-      child: initials == null
-          ? Icon(Icons.person_rounded,
-              size: size * 0.55, color: context.c.brand.withValues(alpha: 0.75))
-          : Text(
-              initials,
-              style: AppTypography.dmSans(
-                fontSize: size * (initials.length > 1 ? 0.34 : 0.4),
-                fontWeight: FontWeight.w700,
-                color: context.c.brand,
-              ),
-            ),
-    );
-
-    if (url.isEmpty) return ClipRRect(borderRadius: radius, child: fallback);
-
-    return ClipRRect(
-      borderRadius: radius,
-      // SafeNetworkImage rather than Image.network: it caches to disk, so the
-      // header avatar does not re-download on every rebuild.
-      child: SafeNetworkImage(
-        url: url,
-        width: size,
-        height: size,
-        errorWidget: fallback,
-      ),
-    );
-  }
-
-  // ─── Member Level Card ────────────────────────────────────────────────────────
-
-  Widget _buildMemberCard(String plan, BuildContext ctx) {
-    final levelInfo = _getMemberLevel(plan);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: context.c.rule),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('MEMBER LEVEL', style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.brand, letterSpacing: 1.5)),
-                const SizedBox(height: 4),
-                Text(levelInfo['name'] as String, style: AppTypography.dmSans(fontSize: 22, fontWeight: FontWeight.w700, color: context.c.ink, fontStyle: FontStyle.italic)),
-                Text(levelInfo['desc'] as String, style: AppTypography.dmSans(fontSize: 11, color: context.c.onBrand.withValues(alpha: 0.54), fontWeight: FontWeight.w500)),
-              ],
-            ),
-          ),
-          // Star badge
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(width: 52, height: 52, decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle)),
-              Icon(Icons.star_rounded, color: context.c.onBrand, size: 28),
-            ],
-          ),
-          const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(8)),
-            child: Text('VIP', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Map<String, dynamic> _getMemberLevel(String plan) {
-    switch (plan) {
-      case 'premium':   return {'name': 'Sage Elite',       'desc': 'Unlock exclusive routes & priority access.', 'color': const Color(0xFF8B1A1A)};
-      case 'basic':     return {'name': 'Road Ranger',      'desc': 'Exploring more, discovering more.',           'color': const Color(0xFF1A4A8B)};
-      case 'enterprise':return {'name': 'Legend Status',    'desc': 'The pinnacle of Flettra travel.',             'color': const Color(0xFF5A1A8B)};
-      default:          return {'name': 'Flettra Explorer', 'desc': 'Enjoy all features for your first year!',     'color': const Color(0xFF1A5A2A)};
-    }
-  }
-
-  // ─── Settings Sheet ───────────────────────────────────────────────────────────
-
-  void _showSettings(BuildContext context, String plan) {
-    showModalBottomSheet(
+  void _showSettings() {
+    showModalBottomSheet<void>(
       context: context,
-      // This sheet draws its own handle; the theme's would float above it.
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => Container(
-        margin: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(28)),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 12),
-              Container(width: 40, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(height: 16),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(
-                  children: [
-                    Container(padding: EdgeInsets.all(10), decoration: BoxDecoration(color: context.c.surface, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.settings_rounded, color: context.c.brand, size: 20)),
-                    const SizedBox(width: 12),
-                    Text('Settings', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w800, color: context.c.ink)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Divider(height: 1),
-              _settingsTile(Icons.history_rounded, 'Trip History', 'View all your past trips', () {
-                Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const AllRidesScreen(history: true)));
-              }),
-              _settingsTile(Icons.settings_suggest_rounded, 'Preferences', 'Customize your experience', () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Coming soon!', style: AppTypography.dmSans(fontWeight: FontWeight.w600)), backgroundColor: context.c.brand, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
-              }),
-              _settingsTile(Icons.help_outline_rounded, 'Support', 'Get help & contact us', () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Email: help@flettra.com', style: AppTypography.dmSans(fontWeight: FontWeight.w600)), backgroundColor: context.c.brand, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
-              }),
-              const Divider(height: 1),
-              // Delete Account
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                leading: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.red.withOpacity(0.06), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.delete_forever_rounded, color: Colors.red, size: 20)),
-                title: Text('Delete Account', style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.red)),
-                subtitle: Text('Permanently remove your account & data', style: AppTypography.dmSans(fontSize: 11, color: Colors.red.withOpacity(0.6))),
-                onTap: () {
-                  Navigator.pop(context); // close settings sheet
-                  _confirmDeleteAccount(context);
-                },
-              ),
-              // Logout
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                leading: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.red.withOpacity(0.08), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.logout_rounded, color: Colors.red, size: 20)),
-                title: Text('Sign Out', style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.red)),
-                onTap: () {
-                  Navigator.pop(context);
-                  _signOut();
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
+      builder: (sheet) => YouSettingsSheet(
+        onHelp: () {
+          Navigator.pop(sheet);
+          _contactSupport();
+        },
+        onPlans: () {
+          Navigator.pop(sheet);
+          Navigator.push(context, fadeThroughRoute(const PlansScreen()));
+        },
+        onSignOut: () {
+          Navigator.pop(sheet);
+          _signOut();
+        },
+        onAccount: () {
+          Navigator.pop(sheet);
+          Navigator.push(
+            context,
+            fadeThroughRoute(AccountScreen(onDeleteAccount: _confirmDeleteAccount)),
+          );
+        },
       ),
     );
   }
 
-  // ─── Delete Account Confirmation ──────────────────────────────────────────────
+  /// Opens the mail app to [supportEmail]. With no mail app to open, copies
+  /// the address instead.
+  Future<void> _contactSupport() async {
+    var opened = false;
+    try {
+      opened = await launchUrl(Uri(scheme: 'mailto', path: supportEmail));
+    } catch (_) {}
+    if (opened) return;
+    await Clipboard.setData(const ClipboardData(text: supportEmail));
+    if (mounted) showSuccess(context, 'Email address copied');
+  }
+
+  // ─── Delete account confirmation ──────────────────────────────────────────────
 
   void _confirmDeleteAccount(BuildContext context) {
     final confirmController = TextEditingController();
@@ -985,100 +743,82 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              const Icon(Icons.warning_rounded, color: Colors.red, size: 22),
-              const SizedBox(width: 8),
-              Text('Delete Account', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 17, color: Colors.red)),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'This action cannot be undone. Your account, rides, posts, and all personal data will be permanently deleted after 60 days.',
-                style: AppTypography.dmSans(fontSize: 13, color: const Color(0xFF6B7280), height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Type DELETE to confirm:',
-                style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.ink),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: confirmController,
-                onChanged: (_) => setDialogState(() {}),
-                style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: 'DELETE',
-                  hintStyle: AppTypography.dmSans(color: context.c.ink3),
-                  filled: true,
-                  fillColor: context.c.surfaceSunken,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: deleting ? null : () => Navigator.pop(ctx),
-              child: Text('Cancel', style: AppTypography.dmSans(color: const Color(0xFF6B7280))),
+        builder: (ctx, setDialogState) {
+          final c = ctx.c;
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.warning_rounded, color: c.bad, size: 22),
+                const SizedBox(width: AppSpacing.xs),
+                Text('Delete account', style: AppTypography.title.copyWith(color: c.bad)),
+              ],
             ),
-            ElevatedButton(
-              onPressed: (confirmController.text.trim() == 'DELETE' && !deleting)
-                  ? () async {
-                      setDialogState(() => deleting = true);
-                      try {
-                        await _apiService.client.delete('/users/me');
-                        await _authService.logout();
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
-                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                            fadeThroughRoute(const OnboardingScreen()),
-                            (route) => false,
-                          );
-                        }
-                      } catch (e) {
-                        setDialogState(() => deleting = false);
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(
-                              content: Text('Failed to delete account. Please try again.', style: AppTypography.dmSans()),
-                              backgroundColor: Colors.red,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This action cannot be undone. Your account, rides, posts, and all personal data will be permanently deleted after 60 days.',
+                  style: AppTypography.callout.copyWith(color: c.ink2),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text('Type DELETE to confirm:', style: AppTypography.callout.copyWith(fontWeight: FontWeight.w700, color: c.ink)),
+                const SizedBox(height: AppSpacing.xs),
+                TextField(
+                  controller: confirmController,
+                  onChanged: (_) => setDialogState(() {}),
+                  style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                  decoration: InputDecoration(
+                    hintText: 'DELETE',
+                    hintStyle: AppTypography.body.copyWith(color: c.ink3),
+                    filled: true,
+                    fillColor: c.surfaceSunken,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs + 2),
+                    border: const OutlineInputBorder(borderRadius: AppRadius.chipR, borderSide: BorderSide.none),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: deleting ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: AppTypography.bodyStrong.copyWith(color: c.ink2)),
+              ),
+              ElevatedButton(
+                onPressed: (confirmController.text.trim() == 'DELETE' && !deleting)
+                    ? () async {
+                        setDialogState(() => deleting = true);
+                        try {
+                          await _apiService.client.delete('/users/me');
+                          await _authService.logout();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            Navigator.of(this.context, rootNavigator: true).pushAndRemoveUntil(
+                              fadeThroughRoute(const OnboardingScreen()),
+                              (route) => false,
+                            );
+                          }
+                        } catch (e) {
+                          setDialogState(() => deleting = false);
+                          if (ctx.mounted) {
+                            showError(ctx, 'Failed to delete account. Please try again.');
+                          }
                         }
                       }
-                    }
-                  : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-                foregroundColor: context.c.onBrand,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: c.bad,
+                  foregroundColor: c.onBrand,
+                  minimumSize: const Size(0, AppTouch.min),
+                ),
+                child: deleting
+                    ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand))
+                    : const Text('Delete my account'),
               ),
-              child: deleting
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: context.c.surfaceRaised))
-                  : Text('Delete My Account', style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 13)),
-            ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
-    );
-  }
-
-  Widget _settingsTile(IconData icon, String title, String sub, VoidCallback onTap) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-      leading: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: context.c.surface, borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: context.c.brand, size: 20)),
-      title: Text(title, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink)),
-      subtitle: Text(sub, style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3)),
-      trailing: Icon(Icons.arrow_forward_ios_rounded, size: 13, color: context.c.ink3),
-      onTap: onTap,
     );
   }
 
@@ -1086,81 +826,94 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
   void _showEditProfile() {
     final firstCtrl = TextEditingController(text: _user?['firstName'] ?? '');
-    final lastCtrl  = TextEditingController(text: _user?['lastName'] ?? '');
-    final bioCtrl   = TextEditingController(text: _user?['bio'] ?? '');
-    final locCtrl   = TextEditingController(text: _user?['location'] ?? '');
+    final lastCtrl = TextEditingController(text: _user?['lastName'] ?? '');
+    final bioCtrl = TextEditingController(text: _user?['bio'] ?? '');
+    final locCtrl = TextEditingController(text: _user?['location'] ?? '');
+    final saved = ProfileLinks.fromUser(_user);
+    final igCtrl = TextEditingController(text: saved.instagram ?? '');
+    final ytCtrl = TextEditingController(text: saved.youtube ?? '');
+    String? igError;
+    String? ytError;
 
     showModalBottomSheet(
       context: context,
-      // This sheet draws its own handle; the theme's would float above it.
-      showDragHandle: false,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (_) => StatefulBuilder(
-        builder: (ctx, _) => Container(
-          padding: EdgeInsets.fromLTRB(24, 16, 24, MediaQuery.of(ctx).viewInsets.bottom + 32),
-          decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2)))),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Container(padding: EdgeInsets.all(10), decoration: BoxDecoration(color: context.c.surface, borderRadius: BorderRadius.circular(14)), child: Icon(Icons.edit_rounded, color: context.c.brand, size: 20)),
-                  const SizedBox(width: 14),
-                  Text('Edit Profile', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
-                ],
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(child: _field(firstCtrl, 'First name', Icons.person_outline_rounded)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _field(lastCtrl, 'Last name', Icons.person_outline_rounded)),
-                ],
-              ),
-              const SizedBox(height: 12),
-              // The city sits above the bio so its dropdown opens over the
-              // fields below it, not under the keyboard.
-              PlacesAutocompleteField(
-                controller: locCtrl,
-                hint: 'City',
-                icon: Icons.location_on_outlined,
-                textStyle: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
-                decorationBuilder: _fieldDecoration,
-                dropdownMaxHeight: 176,
-              ),
-              const SizedBox(height: 12),
-              _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
+        builder: (ctx, setSheet) {
+          final c = ctx.c;
+          // Scrolls, so the Links fields stay reachable above the keyboard.
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+                AppSpacing.xl, 0, AppSpacing.xl, MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.xxl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Edit profile', style: AppTypography.title.copyWith(color: c.ink)),
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  children: [
+                    Expanded(child: _field(firstCtrl, 'First name', Icons.person_outline_rounded)),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(child: _field(lastCtrl, 'Last name', Icons.person_outline_rounded)),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                // The city sits above the bio so its dropdown opens over the
+                // fields below it, not under the keyboard.
+                PlacesAutocompleteField(
+                  controller: locCtrl,
+                  hint: 'City',
+                  icon: Icons.location_on_outlined,
+                  textStyle: AppTypography.body.copyWith(color: c.ink),
+                  decorationBuilder: _fieldDecoration,
+                  dropdownMaxHeight: 176,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
+                const SizedBox(height: AppSpacing.lg),
+                ProfileLinkFields(
+                  instagram: igCtrl,
+                  youtube: ytCtrl,
+                  instagramError: igError,
+                  youtubeError: ytError,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                ElevatedButton(
                   onPressed: () async {
+                    final links = checkLinkEdits(
+                      instagram: igCtrl.text,
+                      youtube: ytCtrl.text,
+                      savedInstagram: saved.instagram,
+                      savedYoutube: saved.youtube,
+                    );
+                    setSheet(() {
+                      igError = links.instagramError;
+                      ytError = links.youtubeError;
+                    });
+                    if (!links.ok) return;
                     try {
                       await _apiService.client.patch('/users/profile', data: {
                         'firstName': firstCtrl.text.trim(),
                         'lastName': lastCtrl.text.trim(),
                         'bio': bioCtrl.text.trim(),
                         'location': locCtrl.text.trim(),
+                        // Only links that changed, so a save that leaves them
+                        // alone still works against an older server.
+                        ...links.changes,
                       });
                       if (ctx.mounted) Navigator.pop(ctx);
-                      await _fetch();
+                      await _fetch(quiet: true);
                     } catch (_) {
-                      if (ctx.mounted) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Save failed. Try again.', style: AppTypography.dmSans(fontWeight: FontWeight.w600)), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
-                      }
+                      if (ctx.mounted) showError(ctx, 'Save failed. Try again.');
                     }
                   },
-                  style: ElevatedButton.styleFrom(backgroundColor: context.c.brand, foregroundColor: context.c.onBrand, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), elevation: 0),
-                  child: Text('Save Changes', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
+                  child: const Text('Save changes'),
                 ),
-              ),
-            ],
-          ),
-        ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1169,39 +922,325 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     return TextField(
       controller: ctrl,
       maxLines: maxLines,
-      style: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
+      style: AppTypography.body.copyWith(color: context.c.ink),
       decoration: _fieldDecoration(hint, icon),
     );
   }
 
   InputDecoration _fieldDecoration(String hint, IconData icon) {
+    final c = context.c;
     return InputDecoration(
       hintText: hint,
-      hintStyle: AppTypography.dmSans(color: context.c.ink3),
-      prefixIcon: Icon(icon, color: context.c.ink3, size: 18),
-      filled: true, fillColor: context.c.surfaceSunken,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      hintStyle: AppTypography.body.copyWith(color: c.ink3),
+      prefixIcon: Icon(icon, color: c.ink3, size: 18),
+      filled: true,
+      fillColor: c.surfaceSunken,
+      border: const OutlineInputBorder(borderRadius: AppRadius.cardR, borderSide: BorderSide.none),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm + 2),
     );
   }
+}
 
-  // ─── Widget helpers ───────────────────────────────────────────────────────────
+// ─── Small parts ───────────────────────────────────────────────────────────────
 
-  Widget _statCol(String value, String label) {
-    return Expanded(
-      child: Column(
+/// A round icon button for the top row: a 36-pt sunken circle in a 48-pt
+/// tap area.
+class _RoundIconButton extends StatelessWidget {
+  const _RoundIconButton({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Pressable(
+        onTap: onTap,
+        child: SizedBox(
+          width: AppTouch.min,
+          height: AppTouch.min,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: c.surfaceSunken, shape: BoxShape.circle),
+              child: Icon(icon, size: 19, color: c.ink),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The member level, as a small chip under the name.
+class _LevelChip extends StatelessWidget {
+  const _LevelChip({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: 3),
+      decoration: BoxDecoration(color: c.brandWash, borderRadius: AppRadius.pillR),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(value, style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w700, color: context.c.ink)),
-          const SizedBox(height: 2),
-          Text(label, style: AppTypography.dmSans(fontSize: 9, fontWeight: FontWeight.w700, color: context.c.ink3, letterSpacing: 0.8)),
+          Icon(Icons.star_rounded, size: 13, color: c.brand),
+          const SizedBox(width: AppSpacing.xxs),
+          Flexible(
+            child: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.caption.copyWith(color: c.brand)),
+          ),
         ],
       ),
     );
   }
+}
 
-  Widget _statDivider() => Container(height: 32, width: 1, color: context.c.ink3);
+/// The Settings sheet, opened from the gear on the You page.
+class YouSettingsSheet extends StatelessWidget {
+  const YouSettingsSheet({
+    super.key,
+    required this.onHelp,
+    required this.onPlans,
+    required this.onAccount,
+    required this.onSignOut,
+    this.plans = plansEnabled,
+    this.version,
+  });
 
-  Widget _geoShape(double size, Color color, double radius) {
-    return Container(width: size, height: size, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(radius)));
+  final VoidCallback onHelp;
+  final VoidCallback onPlans;
+
+  /// Opens the Account screen, where Delete account lives.
+  final VoidCallback onAccount;
+  final VoidCallback onSignOut;
+
+  /// Whether the Plans row shows. Fixed at compile time; tests pass it.
+  final bool plans;
+
+  /// The app version for the footer. Null asks the platform; a test passes it
+  /// because there is no platform to ask.
+  final Future<String?>? version;
+
+  static Future<String?> _platformVersion() async {
+    try {
+      return (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      return null;
+    }
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: AppSpacing.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+              child: Text('Settings', style: AppTypography.title.copyWith(color: c.ink)),
+            ),
+            SettingsRow(
+              icon: Icons.support_agent_rounded,
+              title: 'Help and support',
+              subtitle: supportEmail,
+              onTap: onHelp,
+            ),
+            ...plansSettingsRows(context, enabled: plans, onOpen: onPlans),
+            SettingsRow(
+              icon: Icons.manage_accounts_outlined,
+              title: 'Account',
+              onTap: onAccount,
+            ),
+            const Divider(indent: AppSpacing.md, endIndent: AppSpacing.md),
+            SettingsRow(
+              icon: Icons.logout_rounded,
+              title: 'Sign out',
+              chevron: false,
+              onTap: onSignOut,
+            ),
+            FutureBuilder<String?>(
+              future: version ?? _platformVersion(),
+              builder: (context, snap) {
+                final v = snap.data;
+                if (v == null || v.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: Text('Flettra $v',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.footnote.copyWith(color: c.ink3)),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Settings > Account: the emergency contact an SOS texts, and Delete account, last and one step away from the
+/// everyday rows so it is not tapped by accident.
+class AccountScreen extends StatefulWidget {
+  const AccountScreen({super.key, required this.onDeleteAccount, this.source});
+
+  /// Asks for confirmation, over the context it is given, before deleting.
+  final void Function(BuildContext context) onDeleteAccount;
+
+  /// Where the emergency contact is read and saved. Null uses the
+  /// server; a test passes its own.
+  final AccountDetailsSource? source;
+
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  late final AccountDetailsSource _source = widget.source ?? AccountDetailsSource.api();
+  AccountInfo _account = const AccountInfo();
+
+  /// Until the server answers, the rows cannot say whether anything is set,
+  /// so they say they are loading and their sheets stay shut.
+  bool _loading = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!_loading) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
+    try {
+      final account = await _source.load();
+      if (!mounted) return;
+      setState(() {
+        _account = account;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  /// What a row says while its value is not known yet, or null once it is.
+  String? get _unknown => _loading ? 'Loading…' : (_failed ? "Couldn't load" : null);
+
+  void _whenLoaded(VoidCallback open) {
+    if (_loading) return;
+    if (_failed) {
+      _load();
+      return;
+    }
+    open();
+  }
+
+  Future<void> _editContact() async {
+    final saved = await showEmergencyContactSheet(context,
+        current: _account.emergencyContact, save: _source.saveEmergencyContact);
+    if (saved != null && mounted) setState(() => _account = saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final contact = _account.emergencyContact;
+    return Scaffold(
+      backgroundColor: c.surface,
+      appBar: AppBar(
+        backgroundColor: c.surface,
+        title: Text('Account', style: AppTypography.title.copyWith(color: c.ink)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(top: AppSpacing.xs),
+        children: [
+          if (_failed)
+            Padding(
+              key: const Key('account-load-failed'),
+              padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.xs, AppSpacing.xxs),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      "Couldn't load your emergency contact.",
+                      style: AppTypography.callout.copyWith(color: c.ink2),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _load,
+                    style: TextButton.styleFrom(minimumSize: const Size(AppTouch.min, AppTouch.min)),
+                    child: Text('Try again', style: AppTypography.callout.copyWith(color: c.brand, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
+          SettingsRow(
+            icon: Icons.health_and_safety_outlined,
+            title: 'Emergency contact',
+            subtitle: _unknown ??
+                (contact == null ? 'Told by SMS when you send an SOS' : '${contact.name} · ${contact.phone}'),
+            onTap: () => _whenLoaded(_editContact),
+          ),
+          const Divider(height: AppElevation.hairline, indent: AppSpacing.md, endIndent: AppSpacing.md),
+          SettingsRow(
+            icon: Icons.delete_outline_rounded,
+            title: 'Delete account',
+            subtitle: 'Removes your account and data for good',
+            danger: true,
+            chevron: false,
+            onTap: () => widget.onDeleteAccount(context),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Settings sheet's "Plans" row: one row when [enabled], none otherwise.
+///
+/// [enabled] defaults to the compile-time [plansEnabled], which release builds
+/// never set, so the row does not exist there. Tests pass it explicitly to
+/// cover both states; nothing at runtime can change it.
+List<Widget> plansSettingsRows(
+  BuildContext context, {
+  required VoidCallback onOpen,
+  bool enabled = plansEnabled,
+}) {
+  if (!enabled) return const [];
+  return [
+    SettingsRow(
+      icon: Icons.workspace_premium_rounded,
+      title: 'Plans',
+      subtitle: 'Compare Free, Ride Pro and Ride Premium',
+      onTap: onOpen,
+    ),
+  ];
 }

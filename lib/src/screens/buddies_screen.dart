@@ -9,6 +9,8 @@ import 'buddy_requests_screen.dart';
 import 'chat_screen.dart';
 import 'chats_screen.dart' show UnreadBadge;
 import 'rider_profile_screen.dart';
+import '../utils/api_errors.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/skeleton.dart';
@@ -52,6 +54,9 @@ class _BuddiesScreenState extends State<BuddiesScreen>
   List<dynamic> _searchResults = [];
   List<dynamic> _suggested     = []; // non-buddy users
 
+  /// Riders already asked to be buddies, waiting on their answer.
+  Set<String> _sentIds         = {};
+
   bool _isLoading   = true;
   bool _isSearching = false;
   String _query     = '';
@@ -74,6 +79,8 @@ class _BuddiesScreenState extends State<BuddiesScreen>
 
   Future<void> _loadData({bool showSkeleton = true}) async {
     if (showSkeleton) setState(() => _isLoading = true);
+    // Never fails: an older server without the list counts as none sent.
+    final sentFuture = _apiService.getSentBuddyRequests();
     try {
       final results = await Future.wait([
         _apiService.getBuddies(),
@@ -81,6 +88,7 @@ class _BuddiesScreenState extends State<BuddiesScreen>
         _apiService.searchUsers('').catchError((_) =>
             Response(requestOptions: RequestOptions(path: ''), data: [])),
       ]);
+      final sentIds = await sentFuture;
       if (mounted) {
         final buddiesRaw  = results[0].data;
         final requestsRaw = results[1].data;
@@ -101,6 +109,7 @@ class _BuddiesScreenState extends State<BuddiesScreen>
           _buddies   = parsedBuddies;
           _requests  = parsedRequests;
           _suggested = suggested;
+          _sentIds   = sentIds.toSet();
           _isLoading = false;
         });
       }
@@ -141,17 +150,25 @@ class _BuddiesScreenState extends State<BuddiesScreen>
   }
 
   Future<void> _sendRequest(String id) async {
+    if (id.isEmpty || _sentIds.contains(id)) return;
     try {
-      await _apiService.sendBuddyRequest(id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Request sent!', style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
-          backgroundColor: context.c.brand, behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ));
-        _handleSearch(_searchController.text);
+      final res = await _apiService.sendBuddyRequest(id);
+      if (!mounted) return;
+      final data = res.data;
+      if (data is Map && data['status'] == 'accepted') {
+        // They had already asked first, so the two are buddies now.
+        showSuccess(context, 'You are now buddies');
+        _loadData(showSkeleton: false);
+        return;
       }
-    } catch (_) {}
+      setState(() => _sentIds = {..._sentIds, id});
+      showSuccess(context, 'Buddy request sent');
+    } catch (e) {
+      if (mounted) {
+        showError(context, serverMessage(e,
+            fallback: "Couldn't send the request. Try again."));
+      }
+    }
   }
 
   Future<void> _removeBuddy(String buddyId, String name) async {
@@ -472,13 +489,26 @@ class _BuddiesScreenState extends State<BuddiesScreen>
                     minWidth: AppTouch.iosMin, minHeight: AppTouch.iosMin),
                 icon: const Icon(Icons.chat_bubble_outline_rounded),
               )
+            else if (_sentIds.contains(userId))
+              TextButton(
+                onPressed: null,
+                style: TextButton.styleFrom(
+                  disabledForegroundColor: c.ink2,
+                  disabledBackgroundColor: c.surfaceSunken,
+                  textStyle: AppTypography.bodyStrong,
+                  minimumSize: const Size(0, AppTouch.min),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                ),
+                child: const Text('Request sent'),
+              )
             else
               TextButton(
                 onPressed: () => _sendRequest(userId),
                 style: TextButton.styleFrom(
                   foregroundColor: c.brand,
                   textStyle: AppTypography.bodyStrong,
-                  minimumSize: const Size(0, AppTouch.iosMin),
+                  minimumSize: const Size(0, AppTouch.min),
                   padding:
                       const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                 ),

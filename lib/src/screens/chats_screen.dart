@@ -10,6 +10,8 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/chat_time.dart';
+import '../utils/chat_merge.dart';
+import '../utils/html_entities.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
@@ -191,7 +193,12 @@ class ChatsScreenState extends State<ChatsScreen>
     final hasUnread = unread > 0;
 
     final fromMe = last is Map && last['fromMe'] == true;
-    final text = last is Map ? (last['preview'] ?? '').toString() : '';
+    // A photo with no caption has no words to preview.
+    final text = last is Map
+        ? chatPreviewText(
+            decodeHtmlEntities((last['preview'] ?? last['content'] ?? '').toString()),
+            messageType: last['messageType']?.toString())
+        : '';
     final preview = fromMe ? 'You: $text' : text;
     final sentAt =
         last is Map ? DateTime.tryParse('${last['createdAt'] ?? ''}') : null;

@@ -13,6 +13,27 @@ import 'package:flettra_mobile/src/services/places_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/utils/ride_plan.dart';
 import 'package:flettra_mobile/src/widgets/plan_ride_box.dart';
+import 'package:flettra_mobile/src/widgets/route_picker.dart';
+import 'package:flettra_mobile/src/utils/route_options.dart';
+
+/// Answers every route question with [routes] at once.
+class _FakeRoutes extends RouteFetcher {
+  _FakeRoutes(this.routes);
+
+  final List<RouteOption> routes;
+  final asked = <String>[];
+
+  @override
+  Future<RoutesAnswer> fetch({
+    required String origin,
+    required String destination,
+    List<String> stops = const [],
+    String? transportMode,
+  }) async {
+    asked.add('$origin > $destination ($transportMode)');
+    return RoutesAnswer(routes);
+  }
+}
 
 /// The new-ride form: everything on one screen, the rest in sheets.
 ///
@@ -129,6 +150,7 @@ void main() {
     ThemeData? theme,
     bool planner = true,
     List<dynamic>? members,
+    RouteFetcher routes = const RouteFetcher(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -151,6 +173,7 @@ void main() {
                 builder: (_) => CreateRideScreen(
                   plannerApi: _FakePlanner(available: planner),
                   selectedMembers: members,
+                  routeFetcher: routes,
                 ),
               )),
               child: const Text('open'),
@@ -228,14 +251,16 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Riding with'), findsOneWidget);
       expect(find.text('2 riders'), findsOneWidget);
-      expect(formScroll(tester).maxScrollExtent, 0);
+      // The meeting point row is the one thing that may need a short scroll.
+      expect(formScroll(tester).maxScrollExtent, lessThanOrEqualTo(48));
     });
 
     testWidgets('a 360 x 800 Android phone keeps seats and budget side by side',
         (tester) async {
       await open(tester, size: const Size(360, 800));
       expect(tester.takeException(), isNull);
-      expect(formScroll(tester).maxScrollExtent, 0);
+      // The meeting point row is the one thing that may need a short scroll.
+      expect(formScroll(tester).maxScrollExtent, lessThanOrEqualTo(48));
       final seats = tester.getRect(find.text('Seats'));
       final perHead = tester.getRect(find.text('Per head'));
       expect(perHead.left, greaterThan(seats.left + 120));
@@ -390,6 +415,105 @@ void main() {
       expect(server.calls.where((c) => c.startsWith('PATCH')), isEmpty);
       // Back where the form was opened from.
       expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('sends the chosen route and the meeting point',
+        (tester) async {
+      final routes = _FakeRoutes(parseRoutes({
+        'available': true,
+        'routes': [
+          {
+            'id': 'r1',
+            'via': 'Krishnagiri',
+            'distanceKm': 590,
+            'durationMin': 600,
+            'polyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+            'tags': ['fastest'],
+            'origin': {'lat': 13.08, 'lng': 80.27},
+            'destination': {'lat': 10.09, 'lng': 77.06},
+            'stops': [],
+          },
+          {
+            'id': 'r2',
+            'via': 'Madurai',
+            'distanceKm': 620,
+            'durationMin': 680,
+            'polyline': '',
+            'tags': ['shortest'],
+          },
+        ],
+      }));
+      await open(tester, routes: routes);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(routes.asked.last, 'Chennai > Munnar (bike)');
+      expect(find.text('Which way are you going?'), findsOneWidget);
+      expect(find.text('Via Krishnagiri'), findsOneWidget);
+
+      await tester.ensureVisible(field('Meeting point'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('Meeting point'), 'Maduravoyal toll plaza');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Name, notes and rules'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Name, notes and rules'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(
+            TextField, "What's this trip about? Who should join?"),
+        'Easy pace',
+      );
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['meetingPoint'], 'Maduravoyal toll plaza');
+      expect(sent['routeVia'], 'Krishnagiri');
+      expect(sent['routePolyline'], '_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+      expect(sent['estimatedDistanceKm'], 590);
+      expect(sent['estimatedDurationMin'], 600);
+      expect(sent['originLat'], 13.08);
+      expect(sent['destinationLng'], 77.06);
+      expect(sent['waypoints'], isEmpty);
+    });
+
+    testWidgets('with no routes the ride is sent with no route fields',
+        (tester) async {
+      await open(tester);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      // The fake server answers the route question with nothing usable.
+      expect(server.calls, contains('POST /places/routes'));
+      expect(server.bodies['POST /places/routes'], {
+        'origin': 'Chennai',
+        'destination': 'Munnar',
+        'transportMode': 'bike',
+      });
+      expect(find.text('Which way are you going?'), findsNothing);
+
+      await tester.tap(find.text('Name, notes and rules'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(
+            TextField, "What's this trip about? Who should join?"),
+        'Easy pace',
+      );
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      for (final key in ['routeVia', 'routePolyline', 'waypoints', 'meetingPoint']) {
+        expect(sent.containsKey(key), isFalse, reason: key);
+      }
     });
 
     testWidgets('a plan fills the form, and its days are saved with the ride',

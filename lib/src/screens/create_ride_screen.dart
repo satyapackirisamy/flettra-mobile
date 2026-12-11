@@ -17,6 +17,8 @@ import '../utils/ride_plan.dart';
 import '../widgets/plan_ride_box.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
+import '../widgets/meeting_point_field.dart';
+import '../widgets/route_picker.dart';
 import 'ride_plan_screen.dart';
 
 // Values mirror backend ride.enums.ts
@@ -48,12 +50,16 @@ class CreateRideScreen extends StatefulWidget {
   /// Where "Plan it for me" asks for plans. Tests pass their own.
   final PlannerApi plannerApi;
 
+  /// Where "Which way are you going?" asks for routes. Tests pass their own.
+  final RouteFetcher routeFetcher;
+
   const CreateRideScreen({
     super.key,
     this.selectedMembers,
     this.initialDestination,
     this.initialImage,
     this.plannerApi = const PlannerApi(),
+    this.routeFetcher = const RouteFetcher(),
   });
 
   @override
@@ -71,6 +77,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   final _descriptionController = TextEditingController();
   final _rulesController = TextEditingController();
   final _coverImageController = TextEditingController();
+  final _meetingPointController = TextEditingController();
+
+  /// The way the host picked, or null when the route section is hidden.
+  /// Stored without a rebuild: it is only read when the ride is published.
+  RouteChoice? _routeChoice;
 
   DateTime _selectedDate = DateTime.now().add(const Duration(hours: 1));
   DateTime _arrivalDate = DateTime.now().add(const Duration(days: 1, hours: 1));
@@ -125,6 +136,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     _descriptionController.dispose();
     _rulesController.dispose();
     _coverImageController.dispose();
+    _meetingPointController.dispose();
     super.dispose();
   }
 
@@ -314,6 +326,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
         if (_currentSelectedMembers.isNotEmpty)
           'passengerIds': _currentSelectedMembers.map((m) => m['id']).toList(),
+        if (_meetingPointController.text.trim().isNotEmpty)
+          'meetingPoint': _meetingPointController.text.trim(),
+        // Only when the route section was shown and a route chosen.
+        ...?_routeChoice?.toRideFields(),
       });
 
       // Saved as the ride's itinerary so joiners see the same day-by-day
@@ -439,6 +455,14 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
               // Shown only when the server has planning on.
               PlanRidePill(onPlan: _reviewPlan, api: widget.plannerApi),
               _routeCard(),
+              // Takes no room unless the server has routes for these towns.
+              RoutePicker(
+                originController: _originController,
+                destinationController: _destinationController,
+                transportMode: _transportMode.value,
+                fetcher: widget.routeFetcher,
+                onChanged: (choice) => _routeChoice = choice,
+              ),
               const SizedBox(height: AppSpacing.sm - 2),
               _datesCard(),
               const SizedBox(height: AppSpacing.sm - 2),
@@ -684,6 +708,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
               ),
             ],
           ),
+          Divider(height: 1, thickness: 1, color: c.ruleSoft),
+          MeetingPointField(controller: _meetingPointController),
           Divider(height: 1, thickness: 1, color: c.ruleSoft),
           SameDayCheck(value: _sameDay, onChanged: _setSameDay),
         ],

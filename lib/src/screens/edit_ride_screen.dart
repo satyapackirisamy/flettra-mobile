@@ -2,6 +2,7 @@ import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:dio/dio.dart';
@@ -12,11 +13,22 @@ import '../services/cloudinary_service.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
+import '../widgets/meeting_point_field.dart';
+import '../widgets/route_picker.dart';
+import '../utils/route_options.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
 
 class EditRideScreen extends StatefulWidget {
   final Map<String, dynamic> ride;
-  const EditRideScreen({super.key, required this.ride});
+
+  /// Where "Which way are you going?" asks for routes. Tests pass their own.
+  final RouteFetcher routeFetcher;
+
+  const EditRideScreen({
+    super.key,
+    required this.ride,
+    this.routeFetcher = const RouteFetcher(),
+  });
 
   @override
   State<EditRideScreen> createState() => _EditRideScreenState();
@@ -36,6 +48,20 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late TextEditingController _descriptionController;
   late TextEditingController _rulesController;
   late TextEditingController _coverImageController;
+  late TextEditingController _meetingPointController;
+
+  /// The route the ride was saved with, shown as chosen until the towns,
+  /// the stops or the mode change.
+  late final RouteOption? _savedRoute = RouteOption.fromRide(widget.ride);
+
+  /// The way chosen now, or null when the route section is hidden. Stored
+  /// without a rebuild: it is only read when the ride is saved.
+  late RouteChoice? _routeChoice =
+      _savedRoute == null ? null : RouteChoice(_savedRoute!, _savedRoute!.via);
+
+  /// The host changed something about the route since the screen opened, so
+  /// it is sent (or cleared) on save.
+  bool _routeChanged = false;
 
   late DateTime _selectedDate;
   late DateTime _arrivalDate;
@@ -64,6 +90,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     final cover = r['coverImage'] as String? ?? '';
     _coverImageController  = TextEditingController(text: cover == oldDefaultRideCover ? '' : cover);
     _priceType             = ridePriceType(r);
+    _meetingPointController = TextEditingController(text: _savedMeetingPoint);
 
     _selectedDate = _parseDateTime(r['departureDate'], r['departureTime']);
     _arrivalDate  = _parseDateTime(r['arrivalDate'],   r['arrivalTime'],
@@ -105,6 +132,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _descriptionController.dispose();
     _rulesController.dispose();
     _coverImageController.dispose();
+    _meetingPointController.dispose();
     super.dispose();
   }
 
@@ -205,6 +233,8 @@ class _EditRideScreenState extends State<EditRideScreen> {
         'visibility':      _isPrivateCircle ? 'circle' : 'anyone',
         'duration':        _calculatedDuration,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
+        ..._meetingPointFields,
+        ..._routeFields,
       });
       if (mounted) Navigator.pop(context, true);
     } on DioException catch (e) {
@@ -227,6 +257,33 @@ class _EditRideScreenState extends State<EditRideScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// The meeting point as typed; null clears one the ride had.
+  /// The meeting point the ride was saved with; anything not text is none.
+  String get _savedMeetingPoint {
+    final saved = widget.ride['meetingPoint'];
+    return saved is String ? saved.trim() : '';
+  }
+
+  /// Nothing when it was left as it was; otherwise the new text, or null
+  /// when an existing one was cleared.
+  Map<String, dynamic> get _meetingPointFields {
+    final text = _meetingPointController.text.trim();
+    if (text == _savedMeetingPoint) return const {};
+    return {'meetingPoint': text.isEmpty ? null : text};
+  }
+
+  /// Nothing unless the route was touched. Then the new choice, or
+  /// `routeVia: null` so a route for the old towns is not left behind.
+  Map<String, dynamic> get _routeFields {
+    // Only what the host did counts: a fetch or a default never does.
+    if (!_routeChanged) return const {};
+    final choice = _routeChoice;
+    if (choice != null) return choice.toRideFields();
+    // Clear a saved route the new towns no longer fit. A ride that had none
+    // sends nothing, so an older server never sees the field.
+    return _savedRoute != null ? {'routeVia': null} : const {};
   }
 
   Future<void> _deleteRide() async {
@@ -355,6 +412,20 @@ class _EditRideScreenState extends State<EditRideScreen> {
                   Expanded(child: _buildLocationAutocomplete(label: 'To', icon: Icons.location_on, controller: _destinationController)),
                 ],
               ),
+              // Takes no room unless the ride has a route or the server has
+              // routes for the towns.
+              RoutePicker(
+                originController: _originController,
+                destinationController: _destinationController,
+                transportMode: _transportMode.value,
+                fetcher: widget.routeFetcher,
+                initialRoute: _savedRoute,
+                // A ride with no route opens with none chosen: the host
+                // opts in by picking one.
+                selectFirstByDefault: _savedRoute != null,
+                onChanged: (choice) => _routeChoice = choice,
+                onHostChange: () => _routeChanged = true,
+              ),
               const SizedBox(height: 24),
 
               // ── Timeline ─────────────────────────────────────────────────
@@ -379,6 +450,17 @@ class _EditRideScreenState extends State<EditRideScreen> {
                 ],
               ),
               SameDayCheck(value: _sameDay, onChanged: _setSameDay),
+              const SizedBox(height: 4),
+              _buildField(
+                controller: _meetingPointController,
+                label: 'Meeting point',
+                hint: 'Maduravoyal toll plaza',
+                icon: Icons.place_outlined,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(MeetingPointField.maxLength),
+                ],
+              ),
+              const SizedBox(height: 12),
               Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -658,9 +740,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
     TextInputType? keyboard,
     String? Function(String?)? validator,
     Widget? suffix,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return TextFormField(
       controller: controller,
+      inputFormatters: inputFormatters,
       maxLines: maxLines,
       keyboardType: keyboard,
       validator: validator,

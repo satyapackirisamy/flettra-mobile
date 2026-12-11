@@ -5,17 +5,20 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import 'common_fab.dart';
+import 'motion.dart';
 
-/// The app's menu bar: the four tabs as a floating pill, with the create
-/// button docked beside it.
+/// The app's menu bar: one floating pill with the tabs split two and two, and
+/// the round create button raised in the middle of it.
 ///
 /// It lives on the main shell, and on pages opened over the shell that are
 /// part of a tab's own ground (the full ride list), so the way to the other
 /// tabs does not disappear one tap in.
 ///
-/// The create button used to be a Scaffold FAB hovering over the bottom-right
-/// of every list, which meant it always covered something. Sitting in the
-/// same row as the tabs it covers nothing, and is still one thumb-reach away.
+/// The raised button pokes above the pill, but that part is still inside this
+/// widget's own box: the dock is [overhang] taller than the pill. The Scaffold
+/// measures the dock by that box, so a list padding itself by the covered
+/// height and a floating snackbar both clear the button too, without knowing
+/// it is there.
 class MainDock extends StatelessWidget {
   const MainDock({
     super.key,
@@ -26,13 +29,30 @@ class MainDock extends StatelessWidget {
     this.onRideCreated,
   });
 
-  /// Tab order is Rides, Feed, Community, You.
+  /// Tab order is Rides, Feed, Community, You. The first two sit left of the
+  /// create button, the last two right of it.
   static const tabs = <DockTab>[
-    DockTab(Icons.directions_car_outlined, Icons.directions_car_rounded, 'Rides'),
+    DockTab(Icons.two_wheeler_outlined, Icons.two_wheeler_rounded, 'Rides'),
     DockTab(Icons.article_outlined, Icons.article_rounded, 'Feed'),
     DockTab(Icons.forum_outlined, Icons.forum_rounded, 'Community'),
     DockTab(Icons.person_outline_rounded, Icons.person_rounded, 'You'),
   ];
+
+  /// Height of the pill itself.
+  static const double pillHeight = 62;
+
+  /// How far the create button rises above the pill's top edge.
+  static const double overhang = 10;
+
+  /// The create button's outer size, ring included.
+  static const double createSize = CommonFab.size;
+
+  /// Width kept clear in the middle of the pill for the create button.
+  static const double createSlot = createSize + AppSpacing.xxs;
+
+  /// The selected tab's soft pill, behind its icon. Also the narrowest a tab
+  /// may be.
+  static const double _iconPillWidth = 46;
 
   final int currentIndex;
 
@@ -51,6 +71,8 @@ class MainDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final scaler = AppTypography.clampScaler(MediaQuery.textScalerOf(context));
+
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -68,94 +90,150 @@ class MainDock extends StatelessWidget {
       child: SafeArea(
         top: false,
         minimum: const EdgeInsets.only(bottom: AppSpacing.sm),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.sm + 2, AppSpacing.xs, AppSpacing.sm + 2, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Container(
-                  height: 62,
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs + 2),
-                  decoration: BoxDecoration(
-                    // Opaque, so rows passing underneath do not ghost through.
-                    color: c.surfaceRaised,
-                    borderRadius: AppRadius.pillR,
-                    border: Border.all(color: c.rule),
-                    // This one genuinely floats, so it gets the shadow that
-                    // list rows are not allowed.
-                    boxShadow: [
-                      BoxShadow(
-                          color: c.scrim.withValues(alpha: 0.14),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10)),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < tabs.length; i++)
-                        Expanded(child: _button(i, tabs[i], c)),
-                    ],
-                  ),
-                ),
-              ),
-              // On every tab, You included. Hiding it there made the tab bar
-              // stretch to fill the gap, so the whole dock shifted on one tab.
-              const SizedBox(width: AppSpacing.xs),
-              CommonFab(onPostCreated: onPostCreated, onRideCreated: onRideCreated),
+        child: LayoutBuilder(builder: (context, box) {
+          final fit = DockFit.solve(
+            width: box.maxWidth,
+            labelWidths: [
+              for (final tab in tabs) _labelWidth(tab.label, scaler),
             ],
-          ),
-        ),
+          );
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+                fit.margin, AppSpacing.xxs, fit.margin, 0),
+            child: SizedBox(
+              height: pillHeight + overhang,
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.topCenter,
+                children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: pillHeight,
+                    child: _pill(c, fit),
+                  ),
+                  // Painted last, so it sits on the pill.
+                  Positioned(
+                    top: 0,
+                    child: CommonFab(
+                      onPostCreated: onPostCreated,
+                      onRideCreated: onRideCreated,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
       ),
     );
   }
 
+  Widget _pill(FlettraColors c, DockFit fit) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: fit.inset),
+      decoration: BoxDecoration(
+        // Opaque, so rows passing underneath do not ghost through.
+        color: c.surfaceRaised,
+        borderRadius: AppRadius.pillR,
+        border: Border.all(color: c.rule),
+        // This one genuinely floats, so it gets the shadow that list rows are
+        // not allowed.
+        boxShadow: [
+          BoxShadow(
+              color: c.scrim.withValues(alpha: 0.14),
+              blurRadius: 24,
+              offset: const Offset(0, 10)),
+        ],
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < 2; i++)
+            SizedBox(width: fit.widths[i], child: _button(i, c)),
+          const Spacer(),
+          for (var i = 2; i < 4; i++)
+            SizedBox(width: fit.widths[i], child: _button(i, c)),
+        ],
+      ),
+    );
+  }
+
+  static double _labelWidth(String label, TextScaler scaler) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        // Measured at the selected weight, the wider of the two.
+        style: AppTypography.caption.copyWith(fontWeight: FontWeight.w600),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
   /// A tab button.
   ///
-  /// The icon lifts and scales as it becomes active and the colour animates
-  /// rather than cutting, so a tab change reads as a movement between two
-  /// places instead of an instant repaint.
-  Widget _button(int index, DockTab tab, FlettraColors c) {
+  /// The colour and the pill behind the icon animate rather than cut, so a
+  /// tab change reads as a movement between two places instead of an instant
+  /// repaint.
+  Widget _button(int index, FlettraColors c) {
+    final tab = tabs[index];
     final selected = currentIndex == index;
+    void press() {
+      HapticFeedback.selectionClick();
+      onTab(index);
+    }
 
     return Semantics(
-      selected: selected,
       button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
       label: tab.label,
-      child: InkResponse(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTab(index);
-        },
-        radius: 36,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // The active tab is marked by a soft pill behind its icon, which
-            // grows in rather than cutting between two colours.
-            AnimatedContainer(
-              duration: AppDuration.base,
-              curve: Curves.easeOut,
-              width: 46,
-              height: 28,
-              decoration: BoxDecoration(
-                color: c.brandWash.withValues(alpha: selected ? 1 : 0),
-                borderRadius: AppRadius.pillR,
+      onTap: press,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: press,
+        haptic: false,
+        scale: 0.94,
+        child: SizedBox.expand(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // The active tab is marked by a soft pill behind its icon, which
+              // grows in rather than cutting between two colours.
+              AnimatedContainer(
+                duration: AppDuration.base,
+                curve: Curves.easeOut,
+                width: _iconPillWidth,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: c.brandWash.withValues(alpha: selected ? 1 : 0),
+                  borderRadius: AppRadius.pillR,
+                ),
+                child: Icon(selected ? tab.activeIcon : tab.icon,
+                    color: selected ? c.brand : c.ink3, size: 22),
               ),
-              child: Icon(selected ? tab.activeIcon : tab.icon,
-                  color: selected ? c.brand : c.ink3, size: 22),
-            ),
-            const SizedBox(height: 2),
-            AnimatedDefaultTextStyle(
-              duration: AppDuration.base,
-              curve: Curves.easeOut,
-              style: AppTypography.caption.copyWith(
-                color: selected ? c.ink : c.ink3,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              const SizedBox(height: 2),
+              // Scales down only when even the tightest gaps leave too little
+              // room; [DockFit] gives up space before it gives up type size.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: AnimatedDefaultTextStyle(
+                  duration: AppDuration.base,
+                  curve: Curves.easeOut,
+                  style: AppTypography.caption.copyWith(
+                    color: selected ? c.ink : c.ink3,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                  child: Text(tab.label, maxLines: 1, softWrap: false),
+                ),
               ),
-              child: Text(tab.label, maxLines: 1, softWrap: false),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -167,4 +245,85 @@ class DockTab {
   final IconData icon;
   final IconData activeIcon;
   final String label;
+}
+
+/// How the dock's four tabs share the width a phone gives them.
+///
+/// Equal slots look best and are used whenever every label fits its half of a
+/// side. "Community" at a large text size does not fit half a side on a
+/// 360-wide phone, so then each tab on that side gets its label's width and
+/// the room left over is split between the two. If that still does not fit,
+/// the gaps around the pill shrink, and only after the tightest gaps does the
+/// text itself scale down.
+@immutable
+class DockFit {
+  const DockFit({
+    required this.margin,
+    required this.inset,
+    required this.widths,
+  });
+
+  /// Space between the screen edge and the pill.
+  final double margin;
+
+  /// Space between the pill's edge and its outer tabs.
+  final double inset;
+
+  /// The four tab widths, in tab order.
+  final List<double> widths;
+
+  /// Gaps to try, roomiest first: (margin, inset).
+  static const _gaps = <(double, double)>[
+    (AppSpacing.sm, AppSpacing.xxs),
+    (AppSpacing.xs, AppSpacing.xxs),
+    (AppSpacing.xxs, 0),
+  ];
+
+  /// Padding either side of a label inside its slot.
+  static const double _labelPad = AppSpacing.xxs;
+
+  static DockFit solve({
+    required double width,
+    required List<double> labelWidths,
+  }) {
+    assert(labelWidths.length == 4);
+    final natural = [
+      for (final w in labelWidths)
+        (w + 2 * _labelPad).clamp(MainDock._iconPillWidth + 2 * _labelPad,
+            double.infinity),
+    ];
+    final need = [natural[0] + natural[1], natural[2] + natural[3]];
+    final needSide = need[0] > need[1] ? need[0] : need[1];
+
+    late double margin, inset, side;
+    for (final (m, i) in _gaps) {
+      margin = m;
+      inset = i;
+      // The pill's 1-pt border on each side counts too.
+      side = (width - 2 * m - 2 * i - 2 - MainDock.createSlot) / 2;
+      if (side >= needSide) break;
+    }
+    if (side < 0) side = 0;
+
+    List<double> split(double a, double b) {
+      final half = side / 2;
+      if (a <= half && b <= half) return [half, half];
+      if (a + b <= side) {
+        final spare = (side - a - b) / 2;
+        return [a + spare, b + spare];
+      }
+      // Too tight even now: share in proportion, and let the labels scale.
+      final total = a + b;
+      return [side * a / total, side * b / total];
+    }
+
+    return DockFit(
+      margin: margin,
+      inset: inset,
+      widths: [
+        ...split(natural[0], natural[1]),
+        ...split(natural[2], natural[3]),
+      ],
+    );
+  }
 }

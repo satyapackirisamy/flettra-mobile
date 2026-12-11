@@ -100,7 +100,8 @@ void main() {
         _ride('near-soon', leavesIn: 2),
         _ride('far-late', origin: 'Mumbai', leavesIn: 20),
       ];
-      final sorted = nearbyThenSoonest(rides, (r) => rideStartsIn(r, 'Chennai'));
+      final sorted = nearbyThenSoonest(
+          rides, (r) => rideStartsIn(r, 'Chennai'), now: _now);
       expect([for (final r in sorted) r['id']],
           ['near-soon', 'near-late', 'far-soon', 'far-late']);
     });
@@ -129,7 +130,7 @@ void main() {
       final rides = [
         _ride('later', leavesIn: 1),
         _ride('riding', leavesIn: -1, status: 'ongoing'),
-      ]..sort(compareSoonest);
+      ]..sort((a, b) => compareSoonest(a, b, now: _now));
       expect(rides.first['id'], 'riding');
     });
   });
@@ -208,7 +209,7 @@ void main() {
     ];
 
     test('where it is going counts ahead of where it starts and its name', () {
-      final hits = searchRides(rides, 'goa');
+      final hits = searchRides(rides, 'goa', now: _now);
       expect([for (final h in hits) (h.ride as Map)['id']],
           ['from-goa', 'to-goa', 'named', 'old']);
       expect(hits[0].field, RideField.from);
@@ -222,7 +223,7 @@ void main() {
     });
 
     test('the start and the destination are counted apart', () {
-      final hits = searchRides(rides, 'goa');
+      final hits = searchRides(rides, 'goa', now: _now);
       expect(hits.where((h) => h.inFrom).length, 1);
       expect(hits.where((h) => h.inTo).length, 2);
     });

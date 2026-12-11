@@ -13,6 +13,9 @@ enum PushDestination {
   /// A ride's page; the id is the ride.
   ride,
 
+  /// A ride's page with its group chat open on top; the id is the ride.
+  rideChat,
+
   /// A circle's page; the id is the group.
   group,
 
@@ -22,8 +25,17 @@ enum PushDestination {
   /// The buddy list, where requests are answered.
   buddies,
 
+  /// A ride's full live map; the id is the ride. For an SOS.
+  liveMap,
+
+  /// A ride's settle-up screen: who owes whom, and the Confirm button.
+  settleUp,
+
   /// The notification list, the fallback when nothing more specific is known.
   notifications,
+
+  /// Nothing to open: a push of a known kind that lost its id.
+  none,
 }
 
 /// A destination together with the record it refers to, if any.
@@ -62,11 +74,22 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
     return (value == null || value.isEmpty) ? null : value;
   }
 
+  // An SOS opens the live map where the rider is; a settle-up update opens
+  // that ride's settle-up screen. Without the ride there is nowhere to go.
+  final kind = read('type') ?? '';
+  if (kind == 'ride_sos' || kind == 'settlement') {
+    final ride = read('relatedId') ?? read('rideId');
+    if (ride == null) return const PushTarget(PushDestination.none);
+    return PushTarget(
+        kind == 'ride_sos' ? PushDestination.liveMap : PushDestination.settleUp,
+        ride);
+  }
+
   final buddyId = read('buddyId');
   if (buddyId != null) return PushTarget(PushDestination.buddyChat, buddyId);
 
   final rideId = read('rideId');
-  if (rideId != null) return PushTarget(PushDestination.ride, rideId);
+  if (rideId != null) return PushTarget(PushDestination.rideChat, rideId);
 
   final groupId = read('groupId');
   if (groupId != null) return PushTarget(PushDestination.group, groupId);
@@ -77,6 +100,10 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
   }
 
   final relatedId = read('relatedId');
+  // The in-app row for a ride chat message: its related id is the ride.
+  if (relatedId != null && type == 'chat_message') {
+    return PushTarget(PushDestination.rideChat, relatedId);
+  }
   // "Someone commented on your post" opens that post, at its comments.
   if (relatedId != null && type == 'post_comment') {
     return PushTarget(PushDestination.post, relatedId);

@@ -10,10 +10,23 @@ void main() {
       );
     });
 
-    test('a ride chat message opens the ride', () {
+    test('a ride chat message opens the ride with its chat', () {
       expect(
         pushTargetFor({'type': 'chat_message', 'rideId': 'r1'}),
-        const PushTarget(PushDestination.ride, 'r1'),
+        const PushTarget(PushDestination.rideChat, 'r1'),
+      );
+    });
+
+    test('a ride chat notification row opens the ride with its chat', () {
+      // The in-app notification carries the ride as its related id.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'relatedId': 'r2'}),
+        const PushTarget(PushDestination.rideChat, 'r2'),
+      );
+      // A buddy chat still goes to that chat, not to a ride.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'buddyId': 'u1', 'relatedId': 'r2'}),
+        const PushTarget(PushDestination.buddyChat, 'u1'),
       );
     });
 
@@ -67,6 +80,22 @@ void main() {
         pushTargetFor({'type': 'ride_started'}),
         const PushTarget(PushDestination.notifications),
       );
+    });
+
+    test('ride completed opens the ride; a deleted ride opens nothing dead', () {
+      expect(
+        pushTargetFor({'type': 'ride_completed', 'relatedId': 'r8'}),
+        const PushTarget(PushDestination.ride, 'r8'),
+      );
+      // A deleted ride is cancelled without a ride reference.
+      for (final data in [
+        {'type': 'ride_cancelled'},
+        {'type': 'ride_cancelled', 'relatedId': ''},
+        {'type': 'ride_cancelled', 'relatedId': null},
+      ]) {
+        expect(pushTargetFor(data),
+            const PushTarget(PushDestination.notifications));
+      }
     });
 
     test('unknown or empty payloads open the notification list', () {
