@@ -6,16 +6,21 @@ import '../services/api_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/api_errors.dart';
 import '../utils/post_format.dart';
 import '../utils/rider_stats.dart';
 import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
+import '../utils/social_handles.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/garage/garage_source.dart';
+import '../widgets/garage/garage_tab.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
+import '../widgets/profile/profile_links.dart';
 import 'chat_screen.dart';
 import 'leaderboard_screen.dart';
 import 'post_detail_screen.dart';
@@ -61,6 +66,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     with SingleTickerProviderStateMixin {
   final ApiService _api = ApiService();
   late final TabController _tabs;
+  late final GarageSource _garageSource = GarageSource.rider(widget.userId, _api);
 
   Map<String, dynamic>? _user;
   bool _loading = true;
@@ -96,7 +102,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     super.initState();
     // Made here, not on first use: a page that never shows its tabs (a rider
     // who is gone) must still have something to dispose.
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _load();
   }
 
@@ -194,6 +200,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
       quiet(_api.getProfile()),
       quiet(_api.getBuddies()),
       quiet(_api.getBuddyRequests()),
+      _api.getSentBuddyRequests(),
     ]);
     if (!mounted) return;
 
@@ -211,6 +218,8 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     }
     final isBuddy = buddies.any(
         (b) => b is Map && (b['id'] ?? b['_id'])?.toString() == widget.userId);
+    final sent = answers[3];
+    final asked = sent is List && sent.contains(widget.userId);
 
     setState(() {
       _myId = me is Map ? me['id']?.toString() : null;
@@ -220,6 +229,8 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
         _tie = _Tie.buddies;
       } else if (incoming != null) {
         _tie = _Tie.incoming;
+      } else if (asked) {
+        _tie = _Tie.requested;
       } else if (_tie != _Tie.requested) {
         _tie = _Tie.none;
       }
@@ -253,12 +264,26 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     if (_tieBusy) return;
     setState(() => _tieBusy = true);
     try {
-      await _api.sendBuddyRequest(widget.userId);
+      final res = await _api.sendBuddyRequest(widget.userId);
       if (!mounted) return;
+      final data = res.data;
+      if (data is Map && data['status'] == 'accepted') {
+        // They had already asked first, so the two are buddies now.
+        setState(() {
+          _tie = _Tie.buddies;
+          _incomingRequestId = null;
+        });
+        showSuccess(context, 'You are now buddies');
+        _loadStats();
+        return;
+      }
       setState(() => _tie = _Tie.requested);
       showSuccess(context, 'Buddy request sent');
-    } catch (_) {
-      if (mounted) showError(context, "Couldn't send the request. Try again.");
+    } catch (e) {
+      if (mounted) {
+        showError(context, serverMessage(e,
+            fallback: "Couldn't send the request. Try again."));
+      }
     } finally {
       if (mounted) setState(() => _tieBusy = false);
     }
@@ -451,10 +476,15 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                           indicatorWeight: 3,
                           indicatorSize: TabBarIndicatorSize.label,
                           dividerColor: Colors.transparent,
+                          // Four tabs share a 320-pt phone at large text: a
+                          // long label shrinks a little rather than clipping.
+                          labelPadding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xxs),
                           tabs: const [
-                            Tab(text: 'Posts'),
-                            Tab(text: 'Rides'),
-                            Tab(text: 'Stats'),
+                            Tab(child: _TabLabel('Posts')),
+                            Tab(child: _TabLabel('Rides')),
+                            Tab(child: _TabLabel('Stats')),
+                            Tab(child: _TabLabel('Garage')),
                           ],
                         ),
                       ),
@@ -467,6 +497,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                     _buildPostsTab(),
                     _buildRidesTab(),
                     _buildStatsTab(),
+                    GarageTab(source: _garageSource),
                   ],
                 ),
               ),
@@ -484,6 +515,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     final name = _name;
     final meta = _metaLine;
     final bio = '${_user?['bio'] ?? ''}'.trim();
+    final links = ProfileLinks.fromUser(_user);
     final verified = _user?['isVerified'] == true;
     final mutual = _mutualBuddies;
     final stats = _stats;
@@ -575,6 +607,10 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                 const SizedBox(height: AppSpacing.sm),
                 Text(bio, style: AppTypography.body.copyWith(color: c.ink)),
               ],
+              if (!links.isEmpty) ...[
+                const SizedBox(height: AppSpacing.xxs),
+                ProfileLinkPills(links: links),
+              ],
               if (mutual > 0 && !_isSelf) ...[
                 const SizedBox(height: AppSpacing.sm),
                 Row(
@@ -664,7 +700,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
         );
       case _Tie.requested:
         main = const _StatePill(
-          label: 'Requested',
+          label: 'Request sent',
           icon: Icons.schedule_rounded,
           semantics: 'Buddy request sent, waiting for an answer',
         );
@@ -974,6 +1010,17 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
 // ─────────────────────────────────────────────────────────────────────────────
 // Pieces
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// A tab's label that shrinks to fit rather than being cut off.
+class _TabLabel extends StatelessWidget {
+  const _TabLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
+}
 
 class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   const _TabBarDelegate({

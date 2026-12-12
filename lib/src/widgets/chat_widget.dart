@@ -1,13 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import '../services/api_live.dart';
 import '../services/api_service.dart';
+import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/auth_service.dart';
 import 'package:intl/intl.dart';
 import '../screens/rider_profile_screen.dart';
+import '../utils/chat_merge.dart';
+import '../utils/chat_outbox.dart';
+import '../utils/snackbar_helper.dart';
+import '../utils/mentions.dart';
+import '../utils/user_display.dart';
+import 'chat_composer.dart';
+import 'chat_message_body.dart';
+import 'chat_photo.dart';
+import 'mention_text.dart';
 import 'motion.dart';
 
 class ChatWidget extends StatefulWidget {
@@ -25,7 +38,7 @@ class ChatWidget extends StatefulWidget {
 class _ChatWidgetState extends State<ChatWidget> {
   final ApiService           _apiService  = ApiService();
   final AuthService          _authService = AuthService();
-  final TextEditingController _msgCtrl    = TextEditingController();
+  final MentionTextController _msgCtrl    = MentionTextController();
   final ScrollController      _scrollCtrl = ScrollController();
 
   List<dynamic> _messages = [];
@@ -33,19 +46,49 @@ class _ChatWidgetState extends State<ChatWidget> {
   LiveSocket?   _live;
   String?       _userId;
 
+  /// Messages written while the connection was down; see [ChatOutbox].
+  final ChatOutbox _outbox = ChatOutbox();
+  Timer? _outboxTimeout;
+
+  /// How long a held message waits for the connection before it is handed
+  /// back.
+  static const _outboxPatience = Duration(seconds: 12);
 
   @override
   void initState() {
     super.initState();
+    // The floating live map would cover the send button.
+    LiveRideSession.instance.blockFloat(this);
+    final rideId = widget.rideId;
+    if (rideId != null) {
+      // Messages that arrive while it is open are read, not unread.
+      LiveRideSession.instance.readingChat(this, rideId);
+      _markRead();
+    }
     _setupChat();
   }
 
   @override
   void dispose() {
+    LiveRideSession.instance.unblockFloat(this);
+    if (widget.rideId != null) {
+      LiveRideSession.instance.readingChat(this, null);
+      // Messages that came in while this was open have been read too.
+      _markRead();
+    }
+    _outboxTimeout?.cancel();
     _live?.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  /// Moves the ride chat's read marker to now, so the unread count on the
+  /// ride page starts again from zero. Quietly: a miss only leaves a count.
+  void _markRead() {
+    final rideId = widget.rideId;
+    if (rideId == null) return;
+    _apiService.markRideChatRead(rideId).catchError((_) {});
   }
 
   Future<void> _setupChat() async {
@@ -54,21 +97,7 @@ class _ChatWidgetState extends State<ChatWidget> {
       _userId = user['id']?.toString();
     } catch (_) {}
 
-    // Fetch history
-    try {
-      final dynamic response;
-      if (widget.rideId != null) {
-        response = await _apiService.getRideMessages(widget.rideId!);
-      } else if (widget.groupId != null) {
-        response = await _apiService.getGroupMessages(widget.groupId!);
-      } else {
-        response = await _apiService.getBuddyMessages(widget.buddyId!);
-      }
-      if (mounted) {
-        setState(() => _messages = (response.data is List) ? response.data : []);
-        _scrollToBottom();
-      }
-    } catch (_) {}
+    await _fetchHistory();
 
     // Connect socket
     final live = await LiveSocket.open();
@@ -98,15 +127,62 @@ class _ChatWidgetState extends State<ChatWidget> {
       } else if (widget.buddyId != null) {
         _socket!.emit('joinBuddyChat', {'userId': _userId, 'buddyId': widget.buddyId});
       }
+      _flushOutbox();
     });
+    // Out of the room while the app is in the background, so the server
+    // sends this rider a push; back in, with what was missed, on return.
+    live.leaveWhileAway(onBack: _fetchHistory);
     live.start();
   }
 
+  Future<void> _fetchHistory() async {
+    try {
+      final dynamic response;
+      if (widget.rideId != null) {
+        response = await _apiService.getRideMessages(widget.rideId!);
+      } else if (widget.groupId != null) {
+        response = await _apiService.getGroupMessages(widget.groupId!);
+      } else {
+        response = await _apiService.getBuddyMessages(widget.buddyId!);
+      }
+      if (mounted) {
+        final history = (response.data is List)
+            ? List<dynamic>.from(response.data)
+            : <dynamic>[];
+        // Someone reading older messages stays where they are.
+        final stick = _messages.isEmpty || _atBottom;
+        setState(() => _messages = [
+              ...mergeChatHistory(history, _messages),
+              ...pendingStillWaiting(_messages, history),
+            ]);
+        if (stick) _scrollToBottom();
+      }
+    } catch (_) {}
+  }
+
   void _onMsg(dynamic data) {
-    if (mounted) {
-      setState(() => _messages.add(data));
-      _scrollToBottom();
-    }
+    if (!mounted || data is! Map) return;
+    // A message fetched with the history after a return from the background
+    // can also come over the socket.
+    if (chatHasMessage(_messages, data)) return;
+    final stick = _atBottom || chatSenderId(data) == _userId;
+    setState(() {
+      // The server's copy of a photo sent from here takes the place of the
+      // bubble that showed it while it was sending.
+      final pending = indexOfPendingEcho(_messages, data);
+      if (pending != -1) {
+        _messages[pending] = data;
+      } else {
+        _messages.add(data);
+      }
+    });
+    if (stick) _scrollToBottom();
+  }
+
+  bool get _atBottom {
+    if (!_scrollCtrl.hasClients || _scrollCtrl.positions.length != 1) return true;
+    final p = _scrollCtrl.position;
+    return shouldStickToBottom(p.pixels, p.maxScrollExtent);
   }
 
   void _scrollToBottom() {
@@ -118,20 +194,209 @@ class _ChatWidgetState extends State<ChatWidget> {
     });
   }
 
+  /// Mentions belong to ride and group chats; a chat between two has none.
+  bool get _hasMentions => widget.rideId != null || widget.groupId != null;
+
   void _sendMessage() {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _socket == null) return;
-    // The socket holds a message written while it is down and sends it on
-    // reconnect, so make sure a reconnect is on its way.
-    if (!_socket!.connected) _live?.reconnectNow();
-    if (widget.rideId != null) {
-      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
-    } else if (widget.groupId != null) {
-      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
-    } else if (widget.buddyId != null) {
-      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddyId, 'content': text});
+    _sendOrHold({
+      'content': text,
+      if (_hasMentions) ..._mentionsField(_msgCtrl.mentions),
+    });
+    _msgCtrl.reset();
+    _scrollToBottom();
+  }
+
+  /// Sends now on a live connection, or holds the message until it is back.
+  /// True when it went out now.
+  bool _sendOrHold(Map<String, dynamic> fields, {Map<String, dynamic>? photo}) {
+    final sent = _outbox.sendOrHold(
+      fields,
+      connected: _socket?.connected == true,
+      emit: _emit,
+      photo: photo,
+    );
+    if (!sent) {
+      _live?.reconnectNow();
+      _outboxTimeout ??= Timer(_outboxPatience, _giveUpOnOutbox);
     }
-    _msgCtrl.clear();
+    return sent;
+  }
+
+  /// The connection is back: send what was waiting, in the order written.
+  void _flushOutbox() {
+    _outboxTimeout?.cancel();
+    _outboxTimeout = null;
+    if (_outbox.isEmpty || _socket == null) return;
+    for (final held in _outbox.takeAll()) {
+      _emit(held.fields);
+      final photo = held.photo;
+      if (photo != null) _watchForEcho(photo);
+    }
+  }
+
+  /// The connection did not come back in time. Words go back into the box
+  /// and a photo is marked so it can be tried again; nothing looks sent that
+  /// was not.
+  void _giveUpOnOutbox() {
+    _outboxTimeout = null;
+    if (!mounted || _outbox.isEmpty) return;
+    final unsent = _outbox.takeAll();
+    final words = [
+      for (final h in unsent)
+        if (h.photo == null) '${h.fields['content']}',
+    ];
+    setState(() {
+      for (final h in unsent) {
+        h.photo?['_failed'] = true;
+      }
+    });
+    if (words.isNotEmpty && _msgCtrl.text.trim().isEmpty) {
+      _msgCtrl.text = words.join('\n');
+    }
+    showError(context, 'Not connected. Your message was not sent.');
+  }
+
+  static Map<String, dynamic> _mentionsField(List<Mention> mentions) => mentions.isEmpty
+      ? const {}
+      : {'mentions': [for (final m in mentions) m.toJson()]};
+
+  /// Sends one message to this chat; [fields] carries its content and
+  /// anything else, such as a photo or mentions. Only on a live connection:
+  /// see [_sendOrHold].
+  void _emit(Map<String, dynamic> fields) {
+    final socket = _socket;
+    if (socket == null) return;
+    if (widget.rideId != null) {
+      socket.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, ...fields});
+    } else if (widget.groupId != null) {
+      socket.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, ...fields});
+    } else if (widget.buddyId != null) {
+      socket.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddyId, ...fields});
+    }
+  }
+
+  // ─── Photos ──────────────────────────────────────────────────────────────
+
+  /// Picks a photo and sends it, with whatever is in the box as its caption.
+  /// It shows at once as a sending bubble, and stays there with a way to
+  /// retry if it cannot be sent.
+  Future<void> _addPhoto() async {
+    final picked = await pickChatPhoto(context);
+    if (picked == null || !mounted) return;
+    final caption = _msgCtrl.text.trim();
+    final mentions = _hasMentions ? _msgCtrl.mentions : const <Mention>[];
+    _msgCtrl.reset();
+    final message = <String, dynamic>{
+      '_pending': true,
+      '_uploading': false, // set by _sendPhoto
+      '_file': picked.file,
+      '_bytes': picked.bytes,
+      'messageType': 'image',
+      'content': caption,
+      if (mentions.isNotEmpty) 'mentions': [for (final m in mentions) m.toJson()],
+      'createdAt': DateTime.now().toIso8601String(),
+      'sender': {'id': _userId},
+      'senderId': _userId,
+    };
+    setState(() => _messages.add(message));
+    _scrollToBottom();
+    await _sendPhoto(message);
+  }
+
+  /// Uploads the photo, unless that already worked, then sends the message.
+  Future<void> _sendPhoto(Map<String, dynamic> message) async {
+    // Already on its way: a second tap must not send it twice.
+    if (message['_uploading'] == true || _outbox.holdsPhoto(message)) return;
+    setState(() {
+      message['_failed'] = false;
+      message['_uploading'] = chatMediaUrl(message).isEmpty;
+    });
+    try {
+      if (chatMediaUrl(message).isEmpty) {
+        final url = await _apiService.uploadImage(message['_file']);
+        if (!mounted) return;
+        setState(() {
+          message['mediaUrl'] = url;
+          message['_uploading'] = false;
+        });
+      }
+      if (_socket == null) throw StateError('not connected');
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          message['_uploading'] = false;
+          message['_failed'] = true;
+        });
+      }
+      return;
+    }
+    final sent = _sendOrHold({
+      'messageType': 'image',
+      'mediaUrl': message['mediaUrl'],
+      'content': message['content'] ?? '',
+      if (message['mentions'] != null) 'mentions': message['mentions'],
+    }, photo: message);
+    // Held: the check starts when it actually goes out.
+    if (sent) _watchForEcho(message);
+  }
+
+  /// The server's copy normally replaces the bubble within a moment. If it
+  /// has not, ask for the history; a photo still missing from it was not
+  /// sent, and can be tried again.
+  void _watchForEcho(Map<String, dynamic> message) {
+    Future.delayed(const Duration(seconds: 10), () async {
+      if (!mounted || !_messages.contains(message)) return;
+      await _fetchHistory();
+      if (mounted && _messages.contains(message) && message['_failed'] != true) {
+        setState(() => message['_failed'] = true);
+      }
+    });
+  }
+
+  // ─── Mentions ────────────────────────────────────────────────────────────
+
+  /// Who can be mentioned here: the ride's host and riders, or the group's
+  /// members, never the one writing. Asked once, at the first "@".
+  Future<List<MentionCandidate>> _loadPeople() async {
+    // Without knowing who is writing, they could be offered themself. Ask
+    // again; if still unknown, offer nobody this time.
+    if (_userId == null) {
+      final user = await _authService.getUser();
+      _userId = user['id']?.toString();
+    }
+    final myId = _userId;
+    if (myId == null || myId.isEmpty) throw StateError('signed-in rider unknown');
+    final people = <MentionCandidate>[];
+    void add(dynamic user, {String? tag}) {
+      if (user is! Map) return;
+      final id = user['id']?.toString() ?? '';
+      if (id.isEmpty || id == myId || people.any((p) => p.id == id)) return;
+      final name = userName(user, fallback: '');
+      if (name.isEmpty) return;
+      people.add(MentionCandidate(
+          id: id, name: name, picture: userPicture(user), tag: tag));
+    }
+
+    if (widget.rideId != null) {
+      final res = await _apiService.getRideDetails(widget.rideId!);
+      final ride = res.data;
+      if (ride is Map) {
+        add(ride['driver'], tag: 'Host');
+        final riders = ride['passengers'];
+        if (riders is List) riders.forEach(add);
+      }
+    } else if (widget.groupId != null) {
+      final res = await _apiService.getGroupDetails(widget.groupId!);
+      final group = res.data;
+      if (group is Map) {
+        add(group['admin'], tag: 'Admin');
+        final members = group['members'];
+        if (members is List) members.forEach(add);
+      }
+    }
+    return people;
   }
 
   @override
@@ -139,7 +404,12 @@ class _ChatWidgetState extends State<ChatWidget> {
     return Column(
       children: [
         Expanded(child: _buildMessageList()),
-        _buildInputBar(),
+        ChatComposer(
+          controller: _msgCtrl,
+          onSend: _sendMessage,
+          onAddPhoto: _addPhoto,
+          loadMentionCandidates: _hasMentions ? _loadPeople : null,
+        ),
       ],
     );
   }
@@ -158,7 +428,7 @@ class _ChatWidgetState extends State<ChatWidget> {
             const SizedBox(height: 14),
             Text('No messages yet', style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.ink3)),
             const SizedBox(height: 4),
-            Text('Be the first to say hello!', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
+            Text('Be the first to say hello.', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
           ],
         ),
       );
@@ -252,8 +522,8 @@ class _ChatWidgetState extends State<ChatWidget> {
         ? (sender['name'] ?? sender['firstName'] ?? 'User').toString()
         : 'User';
     final isMe       = senderId == _userId;
-    final content    = msg['content']?.toString() ?? '';
     final pending    = msg['_pending'] == true;
+    final isPhoto    = isImageMessage(msg);
 
     String timeStr = '';
     DateTime? sentAt;
@@ -279,8 +549,10 @@ class _ChatWidgetState extends State<ChatWidget> {
     final bubbleInk = isMe ? c.onBrand : c.ink;
     final bubbleMeta = isMe ? c.onBrand.withValues(alpha: 0.78) : c.ink3;
     final bubble = Container(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.sm + 1, AppSpacing.xs + 1, AppSpacing.sm + 1, AppSpacing.xs),
+      padding: isPhoto
+          ? ChatMessageBody.photoPadding
+          : const EdgeInsets.fromLTRB(
+              AppSpacing.sm + 1, AppSpacing.xs + 1, AppSpacing.sm + 1, AppSpacing.xs),
       decoration: BoxDecoration(
         color: isMe ? c.brand : c.surfaceSunken,
         borderRadius: BorderRadius.only(
@@ -294,10 +566,23 @@ class _ChatWidgetState extends State<ChatWidget> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(content,
-              style: AppTypography.body.copyWith(color: bubbleInk, height: 1.35)),
+          ChatMessageBody(
+            message: msg,
+            isMe: isMe,
+            myId: _userId,
+            textStyle: AppTypography.body.copyWith(color: bubbleInk, height: 1.35),
+            onRetry: msg is Map<String, dynamic> && msg['_failed'] == true
+                ? () => _sendPhoto(msg)
+                : null,
+          ),
           const SizedBox(height: 2),
-          Row(
+          if (!(isPhoto && msg['_failed'] == true))
+          Padding(
+            padding: isPhoto
+                ? const EdgeInsets.fromLTRB(
+                    AppSpacing.xs, 0, AppSpacing.xs, AppSpacing.xxs)
+                : EdgeInsets.zero,
+            child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
@@ -312,6 +597,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                 Icon(Icons.done_all_rounded, size: 12, color: bubbleMeta),
               ],
             ],
+          ),
           ),
         ],
       ),
@@ -374,7 +660,8 @@ class _ChatWidgetState extends State<ChatWidget> {
                                   .copyWith(color: c.ink3)),
                         ),
                       ),
-                    Opacity(opacity: pending ? 0.6 : 1, child: bubble),
+                    // A photo shows its own sending state on the picture.
+                    Opacity(opacity: pending && !isPhoto ? 0.6 : 1, child: bubble),
                   ],
                 ),
               ),
@@ -382,110 +669,6 @@ class _ChatWidgetState extends State<ChatWidget> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildInputBar() {
-    final c = context.c;
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surfaceRaised,
-        border: Border(top: BorderSide(color: c.rule, width: 0.5)),
-      ),
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.sm, AppSpacing.xs, AppSpacing.sm, AppSpacing.xs),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: c.surfaceSunken,
-                shape: BoxShape.circle,
-                border: Border.all(color: c.rule),
-              ),
-              child: IconButton(
-                onPressed: _showAttachSheet,
-                tooltip: 'Attach',
-                iconSize: 18,
-                color: c.ink2,
-                padding: EdgeInsets.zero,
-                icon: const Icon(Icons.attach_file_rounded),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: c.surfaceSunken,
-                  borderRadius: AppRadius.pillR,
-                  border: Border.all(color: c.rule),
-                ),
-                child: TextField(
-                  controller: _msgCtrl,
-                  minLines: 1,
-                  maxLines: 4,
-                  keyboardType: TextInputType.text,
-                  textInputAction: TextInputAction.send,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: AppTypography.body.copyWith(color: c.ink),
-                  decoration: InputDecoration(
-                    hintText: 'Type a message…',
-                    hintStyle: AppTypography.body.copyWith(color: c.ink3),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md, vertical: AppSpacing.xs + 2),
-                  ),
-                  onSubmitted: (_) => _sendMessage(),
-                ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            GestureDetector(
-              onTap: _sendMessage,
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(color: c.brand, shape: BoxShape.circle),
-                alignment: Alignment.center,
-                child: Icon(Icons.arrow_forward_rounded,
-                    color: c.onBrand, size: 20),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Attachment options. The paperclip previously did nothing.
-  void _showAttachSheet() {
-    final c = context.c;
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.photo_outlined, color: c.brand),
-              title: const Text('Photo'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: Icon(Icons.location_on_outlined, color: c.route),
-              title: const Text('Share live location'),
-              onTap: () => Navigator.pop(context),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -227,6 +227,25 @@ class ApiService {
   Future<Response> getBuddies() => _dio.get('/users/buddies');
   Future<Response> getBuddyRequests() => _dio.get('/users/buddies/requests');
   Future<Response> sendBuddyRequest(String id) => _dio.post('/users/buddies/requests/$id');
+
+  /// The ids of the riders this person has asked to be buddies with and who
+  /// have not answered yet. A server that predates the list counts as none.
+  Future<List<String>> getSentBuddyRequests() async {
+    try {
+      final res = await _dio.get('/users/buddies/requests/sent');
+      final raw = res.data;
+      final list = raw is List
+          ? raw
+          : (raw is Map && raw['data'] is List ? raw['data'] as List : const []);
+      return [
+        for (final item in list)
+          if (item is Map && item['receiverId'] != null) item['receiverId'].toString(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<Response> acceptBuddyRequest(String requestId) => _dio.post('/users/buddies/requests/$requestId/accept');
   Future<Response> rejectBuddyRequest(String requestId) => _dio.post('/users/buddies/requests/$requestId/reject');
   Future<Response> searchUsers(String query) => _dio.get('/users/search', queryParameters: {'location': query});
@@ -287,6 +306,14 @@ class ApiService {
   Future<Response> getPostComments(String postId) => _dio.get('/timeline/$postId/comments');
   Future<Response> addPostComment(String postId, String content) =>
       _dio.post('/timeline/$postId/comments', data: {'content': content});
+  /// A comment with the people it mentions, each `{id, name}`. Sent without
+  /// the field when there are none, as an older server expects.
+  Future<Response> addPostCommentWithMentions(
+          String postId, String content, List<Map<String, String>> mentions) =>
+      _dio.post('/timeline/$postId/comments', data: {
+        'content': content,
+        if (mentions.isNotEmpty) 'mentions': mentions,
+      });
   Future<Response> deletePostComment(String postId, String commentId) =>
       _dio.delete('/timeline/$postId/comments/$commentId');
   Future<Response> createPost(Map<String, dynamic> data) => _dio.post('/timeline', data: data);
@@ -328,6 +355,20 @@ class ApiService {
 
   // Shared Rides
   Future<Response> getSharedRide(String token) => _dio.get('/rides/share/$token');
+
+  // Route options between two towns, for the host to choose from.
+  Future<Response> getRouteOptions({
+    required String origin,
+    required String destination,
+    List<String> stops = const [],
+    String? transportMode,
+  }) =>
+      _dio.post('/places/routes', data: {
+        'origin': origin,
+        'destination': destination,
+        if (stops.isNotEmpty) 'stops': stops,
+        if (transportMode != null) 'transportMode': transportMode,
+      });
 
   // FCM Token
   Future<Response> registerFcmToken(String token, String platform) => _dio.post('/notifications/register-token', data: {'token': token, 'platform': platform});

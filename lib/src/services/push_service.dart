@@ -12,9 +12,12 @@ import '../screens/group_details_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/post_detail_screen.dart';
 import '../screens/ride_details_screen.dart';
+import '../screens/settle_up_screen.dart';
 import '../utils/push_routing.dart';
 import '../widgets/motion.dart';
+import '../screens/group_live_map_screen.dart';
 import 'api_service.dart';
+import 'live_ride_session.dart';
 import 'notification_service.dart';
 
 /// Push notifications: this phone's registration with the server, the banner
@@ -153,6 +156,12 @@ class PushService {
   /// system, so it gets the in-app banner instead.
   void _showBanner(RemoteMessage message) {
     if (!_started) return;
+    // A ride started, paused, finished or was called off: the live ride may
+    // need to start or stop. This is how it hears without polling.
+    final type = message.data['type']?.toString() ?? '';
+    if (type.startsWith('ride_') && type != 'ride_sos') {
+      unawaited(LiveRideSession.instance.refresh());
+    }
     final overlay = _navigatorKey?.currentState?.overlay;
     final title = message.notification?.title ?? '';
     final body = message.notification?.body ?? '';
@@ -185,16 +194,25 @@ class PushService {
 
     final target = pushTargetFor(message.data);
     final id = target.id ?? '';
+    if (target.destination == PushDestination.none) return;
+    if (target.destination == PushDestination.liveMap) {
+      navigator.push(slideUpRoute(GroupLiveMapScreen(rideId: id)));
+      return;
+    }
     final Widget screen = switch (target.destination) {
       PushDestination.buddyChat => ChatScreen(buddy: {
           'id': id,
           'name': message.notification?.title ?? 'Chat',
         }),
       PushDestination.ride => RideDetailsScreen(rideId: id),
+      PushDestination.settleUp => SettleUpScreen(rideId: id),
+      PushDestination.rideChat => RideDetailsScreen(rideId: id, openChat: true),
       PushDestination.group => GroupDetailsScreen(groupId: id),
       PushDestination.post => PostDetailScreen(postId: id),
       PushDestination.buddies => const BuddiesScreen(),
       PushDestination.notifications => const NotificationsScreen(),
+      // Handled above.
+      PushDestination.liveMap || PushDestination.none => const SizedBox.shrink(),
     };
     navigator.push(fadeThroughRoute(screen));
   }

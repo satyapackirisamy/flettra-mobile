@@ -1,46 +1,91 @@
 import 'dart:async';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
-import 'dart:math' show cos, sqrt, asin, sin, pi;
 import 'dart:ui' as ui;
 
-import 'package:dio/dio.dart' show CancelToken, DioException;
+import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:socket_io_client/socket_io_client.dart' as IO;
 
+import '../services/api_service.dart';
+import '../services/auth_service.dart';
+import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
 import '../widgets/avatar.dart';
+import '../widgets/live/live_banners.dart';
+import '../widgets/live/live_map_view.dart';
+import '../widgets/live/live_ride_panel.dart';
+import '../widgets/live/ride_chat_page.dart';
+import '../widgets/live/sos_sheet.dart';
+import '../utils/lagging_riders.dart';
+import '../utils/live_route.dart';
+import '../utils/ride_schedule.dart';
 import '../utils/user_display.dart';
 import '../utils/map_view_pref.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/motion.dart';
 
-/// Google Maps JSON style for dark mode.
+/// The group's live map: everyone's position on the ride, places nearby, the
+/// rider's own sharing switch, SOS, and a word when someone drops back.
 ///
-/// The app is dark by default and the map was rendering in Google's stock
-/// daylight palette, which is why the live-map screen looked like a bright
-/// rectangle pasted into a black app. Greys and greens are pulled from
-/// [FlettraColors.dark] so the map reads as part of the same surface.
-const String _darkMapStyle = r'''[{"elementType":"geometry","stylers":[{"color":"#1c1f19"}]},{"elementType":"labels.icon","stylers":[{"visibility":"off"}]},{"elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"elementType":"labels.text.stroke","stylers":[{"color":"#0b0d0a"}]},{"featureType":"administrative","elementType":"geometry","stylers":[{"color":"#3a4034"}]},{"featureType":"administrative.country","elementType":"labels.text.fill","stylers":[{"color":"#b4c0aa"}]},{"featureType":"administrative.locality","elementType":"labels.text.fill","stylers":[{"color":"#c9d4bf"}]},{"featureType":"poi","elementType":"labels.text.fill","stylers":[{"color":"#8d9a85"}]},{"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#20301a"}]},{"featureType":"poi.park","elementType":"labels.text.fill","stylers":[{"color":"#6f8a5e"}]},{"featureType":"road","elementType":"geometry","stylers":[{"color":"#2a2e26"}]},{"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#1c1f19"}]},{"featureType":"road","elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#3d4436"}]},{"featureType":"road.highway","elementType":"geometry.stroke","stylers":[{"color":"#22261d"}]},{"featureType":"road.highway","elementType":"labels.text.fill","stylers":[{"color":"#d7e3c9"}]},{"featureType":"transit","elementType":"geometry","stylers":[{"color":"#2a2e26"}]},{"featureType":"transit.station","elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"featureType":"water","elementType":"geometry","stylers":[{"color":"#0e1417"}]},{"featureType":"water","elementType":"labels.text.fill","stylers":[{"color":"#4a5a63"}]}]''';
-
+/// Positions come from [LiveRideSession], which keeps running after this
+/// screen closes; the screen holds the session on its ride while open, even
+/// when the ride is paused. Opening it asks for location permission once, as
+/// it always has; nothing else here asks unless the rider taps.
 class GroupLiveMapScreen extends StatefulWidget {
   final String rideId;
+
+  /// The ride as the ride page has it. Without it the screen loads it.
+  final Map<String, dynamic>? ride;
   final List<Map<String, dynamic>> participants;
   final String? currentUserId;
   final String? destinationName;
   final String? originName;
 
+  /// Centre on this rider once their position is known, as from an SOS.
+  final String? focusUserId;
+
+  /// For tests; the app's session otherwise.
+  final LiveRideSession? session;
+
+  /// For tests; the real SOS calls otherwise.
+  final SosActions? sosActions;
+
   const GroupLiveMapScreen({
     super.key,
     required this.rideId,
-    required this.participants,
+    this.ride,
+    this.participants = const [],
     this.currentUserId,
     this.destinationName,
     this.originName,
+    this.focusUserId,
+    this.session,
+    this.sosActions,
   });
+
+  /// Off in widget tests, where Google's map cannot be drawn: a plain
+  /// stand-in takes its place.
+  @visibleForTesting
+  static bool showGoogleMap = true;
+
+  /// The phone's last known position for the place chips. Replaceable in
+  /// tests; never asks for permission.
+  @visibleForTesting
+  static Future<LivePoint?> Function() lastKnownPosition = _readLastKnown;
+
+  static Future<LivePoint?> _readLastKnown() async {
+    try {
+      final access = await const GeolocatorLocationSource().access();
+      if (access != LiveLocationAccess.granted) return null;
+      final p = await Geolocator.getLastKnownPosition();
+      return p == null ? null : (lat: p.latitude, lng: p.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   State<GroupLiveMapScreen> createState() => _GroupLiveMapScreenState();
@@ -48,114 +93,111 @@ class GroupLiveMapScreen extends StatefulWidget {
 
 class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   GoogleMapController? _mapController;
-  IO.Socket? _socket;
-  LiveSocket? _live;
-  StreamSubscription<Position>? _positionSub;
+  late final LiveRideSession _session = widget.session ?? LiveRideSession.instance;
+
+  Map<String, dynamic>? _ride;
+  String? _myId;
+  bool _holding = false;
 
   // ── Member tracking ────────────────────────────────────────────────────────
-  List<Map<String, dynamic>> _members = [];
   Set<Marker> _memberMarkers = {};
+  int _markerGen = 0;
+  String _markerKey = '';
   String? _selectedMemberId;
-  bool _locationDenied = false;
   bool _mapReady = false;
+  bool _framedOnce = false;
+  String? _focusPending;
+
+  /// Rereads the "not moving" and age figures while the screen is open.
+  Timer? _tick;
+
+  /// The bottom panel's height, so the map keeps its controls and Google's
+  /// attribution above it.
+  final GlobalKey _panelKey = GlobalKey();
+  double _panelHeight = 240;
 
   /// Satellite imagery with road and place names over it, in place of the road
   /// map. Remembered between visits.
   bool _satellite = false;
-  Position? _myPosition;
 
   // ── POI overlay ───────────────────────────────────────────────────────────
   String? _activeCategoryKey;
   List<PoiResult> _pois = [];
   bool _poisLoading = false;
+
+  /// The search could not be made, or there was nowhere to search from: the
+  /// line to show instead of results. Not the same as "nothing nearby".
   String? _poisError;
+
+  /// How far the last search looked, for "No fuel stations within 10 km".
+  int _poisRadiusM = NearbyPoiService.nearbyRadiusM;
+
+  /// "Near the start point, Bengaluru" when the search fell back to where
+  /// the ride starts.
+  String? _poisOriginNote;
   Set<Marker> _poiMarkers = {};
   PoiResult? _nextOnRoute;
   CancelToken? _poiCancelToken;
 
-  // Destination coordinates (geocoded lazily)
-  double? _destLat;
-  double? _destLng;
-  bool _geocodingDest = false;
-
-  // ── Palette ───────────────────────────────────────────────────────────────
-  static List<Color> _memberPalette = [
-    Color(0xFF6366F1), Color(0xFFF59E0B), Color(0xFF5FD98A),
-    Color(0xFFEF4444), Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFFF97316),
-  ];
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  Color _colorFor(String userId) {
-    final sorted = widget.participants.map((p) => p['id'] as String).toList()..sort();
-    final idx = sorted.indexOf(userId);
-    return _memberPalette[(idx < 0 ? 0 : idx) % _memberPalette.length];
+  /// The map runs the live ride: I am on it and it is moving. Anything else
+  /// is read-only: no GPS, no sharing switch, no SOS.
+  bool get _mine => _holding && _session.rideId == widget.rideId;
+
+  /// The route of a ride the map only shows, decoded once.
+  RouteLine? _ownRoute;
+  String? _ownPolyline;
+
+  RouteLine? get _route {
+    if (_mine) return _session.route;
+    final encoded = _ride?['routePolyline']?.toString();
+    if (encoded != _ownPolyline) {
+      _ownPolyline = encoded;
+      _ownRoute = RouteLine.decode(encoded);
+    }
+    return _ownRoute;
   }
+
+  /// Hears the ride's status changes while the map is open, so it turns
+  /// read-only the moment the host pauses and live again on resume.
+  LiveSocket? _statusSocket;
+  bool _rereading = false;
+
+  Map<String, LiveMember> get _members =>
+      _mine ? _session.members : const <String, LiveMember>{};
+
+  List<Map<String, dynamic>> get _participants {
+    final fromRide = LiveRideSession.participantsOf(_ride);
+    return fromRide.isNotEmpty ? fromRide : widget.participants;
+  }
+
+
+  Color _colorFor(String userId) => liveColorFor(
+      context.c,
+      userId,
+      [for (final p in _participants) '${p['id']}', ..._members.keys],
+      isMe: userId == _myId);
 
   String _participantName(Map<String, dynamic> p) => userName(p);
 
-  double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
-    const R = 6371.0;
-    final dLat = (lat2 - lat1) * pi / 180;
-    final dLng = (lng2 - lng1) * pi / 180;
-    final a = sin(dLat / 2) * sin(dLat / 2) +
-        cos(lat1 * pi / 180) * cos(lat2 * pi / 180) *
-            sin(dLng / 2) * sin(dLng / 2);
-    return R * 2 * asin(sqrt(a));
-  }
+  String _firstName(String userId) =>
+      _session.nameOf(userId).split(RegExp(r'\s+')).first;
 
   String _formatDist(double km) =>
       km < 1 ? '${(km * 1000).toStringAsFixed(0)} m' : '${km.toStringAsFixed(1)} km';
 
-  // ── Member marker bitmap ──────────────────────────────────────────────────
+  bool get _isMember =>
+      _myId != null && _participants.any((p) => '${p['id']}' == _myId);
 
-  /// Draws a member pin.
-  ///
-  /// [initial] used to be `name[0]` at the call site. Two problems: it throws
-  /// on an empty name, and the gateway was sending the encrypted `firstName`,
-  /// so the pin showed the first hex digit of the ciphertext — the lone "5" on
-  /// the map. The gateway is fixed and [Avatar.initialsOf] rejects anything
-  /// that is not a name, so a bad value now falls back to a dot.
-  Future<BitmapDescriptor> _buildMemberMarker(
-      String initial, Color color, bool isMe) async {
-    final size = isMe ? 52.0 : 44.0;
-    final pinH = size + 12.0;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size, pinH));
+  /// The newest status known: what the session last heard, else the ride.
+  String get _status =>
+      _session.statusOf(widget.rideId) ??
+      '${_ride?['status'] ?? ''}'.toLowerCase();
 
-    canvas.drawCircle(Offset(size / 2, size / 2 + 3), size / 2 - 4,
-        Paint()
-          ..color = Colors.black.withOpacity(0.22)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
-    canvas.drawCircle(Offset(size / 2, size / 2), size / 2 - 4, Paint()..color = color);
-    if (isMe) {
-      canvas.drawCircle(Offset(size / 2, size / 2), size / 2 - 7,
-          Paint()
-            ..color = Colors.white.withOpacity(0.55)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3);
-    }
-    final tp = TextPainter(
-      text: TextSpan(
-        text: initial.toUpperCase(),
-        style: TextStyle(color: Colors.white, fontSize: isMe ? 18 : 15, fontWeight: FontWeight.w700),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, Offset((size - tp.width) / 2, (size - tp.height) / 2));
-
-    final tri = Path()
-      ..moveTo(size / 2 - 5, size - 3)
-      ..lineTo(size / 2, pinH)
-      ..lineTo(size / 2 + 5, size - 3)
-      ..close();
-    canvas.drawPath(tri, Paint()..color = color);
-
-    final pic  = recorder.endRecording();
-    final img  = await pic.toImage(size.toInt(), pinH.toInt());
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    return BitmapDescriptor.bytes(data!.buffer.asUint8List());
-  }
+  /// SOS is for the people on a ride that is moving.
+  bool get _canSos => _mine && _isMember;
 
   // ── POI marker bitmap ─────────────────────────────────────────────────────
 
@@ -163,31 +205,31 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     const size = 40.0;
     const pinH = 52.0;
     final color = Color(cat.colorValue);
-    final bgColor = highlight ? color : color.withOpacity(0.85);
+    final bgColor = highlight ? color : color.withValues(alpha: 0.85);
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, pinH));
 
     // Shadow
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(2, 4, size - 4, size - 4), const Radius.circular(10)),
+      RRect.fromRectAndRadius(const Rect.fromLTWH(2, 4, size - 4, size - 4), const Radius.circular(10)),
       Paint()
-        ..color = Colors.black.withOpacity(0.2)
+        ..color = Colors.black.withValues(alpha: 0.2)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
     );
 
     // Rounded square
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, size, size - 4), const Radius.circular(10)),
+      RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, size, size - 4), const Radius.circular(10)),
       Paint()..color = bgColor,
     );
 
     // White inner ring if highlighted (next on route)
     if (highlight) {
       canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(2, 2, size - 4, size - 6), const Radius.circular(8)),
+        RRect.fromRectAndRadius(const Rect.fromLTWH(2, 2, size - 4, size - 6), const Radius.circular(8)),
         Paint()
-          ..color = Colors.white.withOpacity(0.3)
+          ..color = Colors.white.withValues(alpha: 0.3)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
@@ -206,7 +248,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final rectH = size - 4;
+    const rectH = size - 4;
     tp.paint(canvas, Offset((size - tp.width) / 2, (rectH - tp.height) / 2));
 
     // Pin triangle
@@ -223,56 +265,159 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     return BitmapDescriptor.bytes(data!.buffer.asUint8List());
   }
 
-  // ── Socket ────────────────────────────────────────────────────────────────
+  // ── Riders on the map ─────────────────────────────────────────────────────
 
-  Future<void> _connectSocket() async {
+  Set<String> get _alerts => {
+        for (final l in _lagging) l.userId,
+        if (_mine)
+          for (final s in _session.sos)
+            if (s.userId != _myId) s.userId,
+      };
+
+  List<LaggingRider> get _lagging => _mine ? _session.lagging() : const [];
+
+  Future<void> _rebuildMarkers() async {
+    if (!mounted) return;
+    final markers = LiveMapView.markersOf(
+      context,
+      _session,
+      alerts: _alerts,
+      onTap: (id) => setState(
+          () => _selectedMemberId = _selectedMemberId == id ? null : id),
+    );
+    final key = [
+      for (final m in markers)
+        '${m.id}:${m.lat.toStringAsFixed(5)},${m.lng.toStringAsFixed(5)}:${m.alert}',
+      Theme.of(context).brightness.name,
+    ].join('|');
+    if (_mine && key == _markerKey) return;
+    _markerKey = key;
+    final gen = ++_markerGen;
+    final out = <Marker>{};
+    for (final m in _mine ? markers : const <LiveMapMarker>[]) {
+      final icon = await livePinFor(context, m);
+      if (!mounted || gen != _markerGen) return;
+      out.add(Marker(
+        markerId: MarkerId(m.id),
+        position: LatLng(m.lat, m.lng),
+        icon: icon,
+        anchor: const Offset(0.5, 0.5),
+        zIndexInt: m.isMe ? 99 : (m.alert ? 50 : 1),
+        onTap: m.onTap,
+      ));
+    }
+    if (!mounted || gen != _markerGen) return;
+    setState(() => _memberMarkers = out);
+    if (!_framedOnce && _members.isNotEmpty) {
+      _framedOnce = true;
+      _fitCamera();
+    }
+    _focusIfPending();
+  }
+
+  void _onSession() {
+    if (!mounted) return;
+    setState(() {});
+    _rebuildMarkers();
+    _followStatus();
+  }
+
+  /// Live while the ride moves and I am on it; read-only otherwise. Runs on
+  /// open, and whenever a new status is heard.
+  bool _following = false;
+
+  void _followStatus() {
+    final ride = _ride;
+    // Holding and letting go tell the session's listeners, this one among
+    // them: no second round from inside the first.
+    if (ride == null || _following) return;
+    _following = true;
+    try {
+      _applyStatus(ride);
+    } finally {
+      _following = false;
+    }
+  }
+
+  void _applyStatus(Map<String, dynamic> ride) {
+    final live = _session.canHold(ride, myId: _myId);
+    if (live && !_holding) {
+      _holding = _session.hold(ride, myId: _myId);
+      if (_holding) {
+        // As the map always has on open: the system prompt only when
+        // location is undecided.
+        unawaited(_session.askFromMap());
+      }
+      setState(() {});
+    } else if (!live && _holding) {
+      // The session already stopped the GPS; let go of this map's hold.
+      _holding = false;
+      _session.release(widget.rideId);
+      setState(() {});
+    }
+  }
+
+  /// Reads the ride again, in the background: a ride handed in may be old.
+  Future<void> _reread() async {
+    if (_rereading) return;
+    _rereading = true;
+    try {
+      final res = await ApiService().getRideDetails(widget.rideId);
+      if (!mounted || res.data is! Map) return;
+      final fresh = Map<String, dynamic>.from(res.data as Map);
+      final status = '${fresh['status'] ?? ''}';
+      setState(() => _ride = {...fresh, 'id': fresh['id'] ?? widget.rideId});
+      if (status.isNotEmpty) _session.noteStatus(widget.rideId, status);
+      _followStatus();
+    } catch (_) {
+      // Offline: keep what the map has.
+    } finally {
+      _rereading = false;
+    }
+  }
+
+  Future<void> _watchStatus() async {
     final live = await LiveSocket.open();
     if (live == null) return;
     if (!mounted) {
       live.close();
       return;
     }
-    _live = live;
-    _socket = live.socket;
-    _socket!.onConnect((_) {
-      _socket!.emit('joinRide', widget.rideId);
-      _socket!.emit('getMemberLocations', widget.rideId);
+    _statusSocket = live;
+    live.socket.on('connect', (_) => live.socket.emit('joinRideLive', widget.rideId));
+    live.socket.on('rideStatus', (data) {
+      if (!mounted || data is! Map) return;
+      if ('${data['rideId'] ?? ''}' != widget.rideId) return;
+      final status = '${data['status'] ?? ''}';
+      if (status.isNotEmpty) _session.noteStatus(widget.rideId, status);
+      _followStatus();
+      unawaited(_reread());
     });
-    _socket!.on('memberLocations', (data) async {
-      if (!mounted) return;
-      final members = (data as List)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
-      await _updateMemberMarkers(members);
-    });
+    live.leaveWhileAway(onBack: _reread);
     live.start();
   }
 
-  Future<void> _updateMemberMarkers(List<Map<String, dynamic>> members) async {
-    final Set<Marker> newMarkers = {};
-    for (final m in members) {
-      final userId = m['userId'] as String;
-      final name = userName(m, fallback: 'User');
-      final lat = (m['lat'] as num).toDouble();
-      final lng = (m['lng'] as num).toDouble();
-      final isMe = userId == widget.currentUserId;
-      final icon = await _buildMemberMarker(
-          Avatar.initialsOf(name) ?? '•', _colorFor(userId), isMe);
-      newMarkers.add(Marker(
-        markerId: MarkerId(userId),
-        position: LatLng(lat, lng),
-        icon: icon,
-        zIndexInt: isMe ? 99 : 1,
-        onTap: () => setState(() =>
-            _selectedMemberId = _selectedMemberId == userId ? null : userId),
-      ));
+  void _focusIfPending() {
+    final id = _focusPending;
+    if (id == null || _mapController == null) return;
+    final m = _members[id];
+    if (m == null) return;
+    _focusPending = null;
+    _mapController!.animateCamera(CameraUpdate.newLatLngZoom(LatLng(m.lat, m.lng), 15));
+    setState(() => _selectedMemberId = id);
+  }
+
+  /// "Show on map" on an SOS: where they sent it from, else where they are.
+  void _showSos(LiveSos sos) {
+    final ctrl = _mapController;
+    if (ctrl == null) return;
+    if (sos.hasPosition) {
+      ctrl.animateCamera(CameraUpdate.newLatLngZoom(LatLng(sos.lat!, sos.lng!), 15));
+      setState(() => _selectedMemberId = sos.userId);
+    } else {
+      _focusPending = sos.userId;
+      _focusIfPending();
     }
-    if (!mounted) return;
-    setState(() {
-      _members = members;
-      _memberMarkers = newMarkers;
-    });
-    _fitCamera(members);
   }
 
   /// Moves the camera to the device's own position.
@@ -283,21 +428,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   Future<void> _centreOnMe({bool animate = true}) async {
     final ctrl = _mapController;
     if (ctrl == null) return;
-
-    LatLng? target;
-    final pos = _myPosition;
-    if (pos != null) {
-      target = LatLng(pos.latitude, pos.longitude);
-    } else {
-      final mine = _members.where((m) => m['userId'] == widget.currentUserId);
-      if (mine.isNotEmpty) {
-        target = LatLng((mine.first['lat'] as num).toDouble(),
-            (mine.first['lng'] as num).toDouble());
-      }
-    }
-    if (target == null) return;
-
-    final update = CameraUpdate.newLatLngZoom(target, 14);
+    final me = _mine ? _session.myPosition : null;
+    if (me == null) return;
+    final update = CameraUpdate.newLatLngZoom(LatLng(me.lat, me.lng), 14);
     if (animate) {
       await ctrl.animateCamera(update);
     } else {
@@ -305,56 +438,82 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     }
   }
 
-  void _fitCamera(List<Map<String, dynamic>> members) {
+  /// With nobody to show, the route (or the ride's ends) fills the screen
+  /// instead of the whole country.
+  void _frameRide() {
+    final ctrl = _mapController;
+    if (ctrl == null || _framedOnce || _members.isNotEmpty) return;
+    if (_mine && _session.myPosition != null) return;
+    final pts = <LivePoint>[
+      ...?_route?.points.map((p) => (lat: p.lat, lng: p.lng)),
+    ];
+    if (pts.isEmpty) {
+      final ride = _ride;
+      double? n(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+      for (final k in const ['origin', 'destination']) {
+        final lat = n(ride?['${k}Lat']), lng = n(ride?['${k}Lng']);
+        if (lat != null && lng != null) pts.add((lat: lat, lng: lng));
+      }
+    }
+    if (pts.isEmpty) return;
+    _framedOnce = true;
+    if (pts.length == 1) {
+      ctrl.moveCamera(CameraUpdate.newLatLngZoom(LatLng(pts[0].lat, pts[0].lng), 12));
+      return;
+    }
+    double minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (final p in pts) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    }
+    ctrl.moveCamera(CameraUpdate.newLatLngBounds(
+      LatLngBounds(southwest: LatLng(minLat, minLng), northeast: LatLng(maxLat, maxLng)),
+      48,
+    ));
+  }
+
+  void _fitCamera() {
+    final members = _members.values.toList();
     if (_mapController == null || members.isEmpty) return;
     if (members.length == 1) {
       _mapController!.animateCamera(CameraUpdate.newLatLngZoom(
-        LatLng((members[0]['lat'] as num).toDouble(), (members[0]['lng'] as num).toDouble()),
-        15,
-      ));
-    } else {
-      double minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
-      for (final m in members) {
-        final lat = (m['lat'] as num).toDouble();
-        final lng = (m['lng'] as num).toDouble();
-        if (lat < minLat) minLat = lat;
-        if (lat > maxLat) maxLat = lat;
-        if (lng < minLng) minLng = lng;
-        if (lng > maxLng) maxLng = lng;
-      }
-      _mapController!.animateCamera(CameraUpdate.newLatLngBounds(
-        LatLngBounds(southwest: LatLng(minLat, minLng), northeast: LatLng(maxLat, maxLng)),
-        80,
-      ));
-    }
-  }
-
-  // ── GPS ───────────────────────────────────────────────────────────────────
-
-  Future<void> _startLocationSharing() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      setState(() => _locationDenied = true);
+          LatLng(members[0].lat, members[0].lng), 15));
       return;
     }
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-    if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-      setState(() => _locationDenied = true);
-      return;
+    double minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (final m in members) {
+      if (m.lat < minLat) minLat = m.lat;
+      if (m.lat > maxLat) maxLat = m.lat;
+      if (m.lng < minLng) minLng = m.lng;
+      if (m.lng > maxLng) maxLng = m.lng;
     }
-    _positionSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10),
-    ).listen((pos) {
-      _myPosition = pos;
-      _socket?.emit('updateMemberLocation', {
-        'rideId': widget.rideId,
-        'lat': pos.latitude,
-        'lng': pos.longitude,
-      });
-    });
+    _mapController!.animateCamera(CameraUpdate.newLatLngBounds(
+      LatLngBounds(southwest: LatLng(minLat, minLng), northeast: LatLng(maxLat, maxLng)),
+      80,
+    ));
   }
 
   // ── POI search ────────────────────────────────────────────────────────────
+
+  /// Where the ride starts, from the ride the map holds. Coordinates come as
+  /// numbers, or as strings from older data.
+  LivePoint? get _rideStart {
+    final lat = poiCoord(_ride?['originLat']);
+    final lng = poiCoord(_ride?['originLng']);
+    if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) return null;
+    return (lat: lat, lng: lng);
+  }
+
+  /// Where the ride ends: its saved position, else the end of its route. No
+  /// geocoding.
+  LivePoint? get _rideEnd {
+    final ride = _ride;
+    if (ride == null) return null;
+    final end = rideDestinationOf(ride, line: _route);
+    return end == null ? null : (lat: end.lat, lng: end.lng);
+  }
 
   Future<void> _selectCategory(String key) async {
     // Toggle off
@@ -366,6 +525,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
         _poiMarkers = {};
         _nextOnRoute = null;
         _poisError = null;
+        _poisOriginNote = null;
+        _poisLoading = false;
       });
       return;
     }
@@ -380,27 +541,27 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       _nextOnRoute = null;
       _poisLoading = true;
       _poisError = null;
+      _poisOriginNote = null;
     });
 
-    // Get current position
-    final pos = _myPosition ??
-        (await Geolocator.getLastKnownPosition()) ??
-        (_members.isNotEmpty
-            ? null
-            : null);
-
-    double? lat = pos?.latitude;
-    double? lng = pos?.longitude;
-
-    // Fall back to first known member location
-    if ((lat == null || lng == null) && _members.isNotEmpty) {
-      final myMember = _members.where((m) => m['userId'] == widget.currentUserId).firstOrNull
-          ?? _members.first;
-      lat = (myMember['lat'] as num?)?.toDouble();
-      lng = (myMember['lng'] as num?)?.toDouble();
+    // Where to search from: my shared position, the phone's last known one
+    // (only read, never asked for), the first rider sharing, the ride's
+    // start. The read-only map has only the last two or three.
+    final members = _members;
+    String? note;
+    var here = _mine ? _session.myPosition : null;
+    here ??= await GroupLiveMapScreen.lastKnownPosition();
+    if (!mounted || _activeCategoryKey != key) return;
+    here ??= members.isNotEmpty ? members.values.first.point : null;
+    if (here == null) {
+      here = _rideStart;
+      if (here != null) {
+        final place = '${_ride?['origin'] ?? ''}'.trim();
+        note = place.isEmpty ? 'Near the start point' : 'Near the start point, $place';
+      }
     }
 
-    if (lat == null || lng == null) {
+    if (here == null) {
       setState(() {
         _poisLoading = false;
         _poisError = 'Location unavailable. Enable location and try again.';
@@ -409,72 +570,66 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     }
 
     try {
-      List<PoiResult> results;
-
-      // For fuel: if we have a destination, do on-route search
-      if (key == 'fuel' && widget.destinationName != null) {
-        final destCoords = await _getDestinationCoords();
-        if (destCoords != null) {
-          results = await NearbyPoiService.searchOnRoute(
-            currentLat: lat,
-            currentLng: lng,
-            destLat: destCoords.$1,
-            destLng: destCoords.$2,
-            categoryKey: key,
-            cancelToken: _poiCancelToken,
-          );
-          // If on-route search returns results, first one is "next on route"
-          if (results.isNotEmpty) {
-            if (mounted) setState(() => _nextOnRoute = results.first);
-          }
-          // Fall back to nearby if corridor is empty
-          if (results.isEmpty) {
-            results = await NearbyPoiService.searchNearby(
-              lat: lat, lng: lng, categoryKey: key,
+      // Fuel with somewhere to go: the next one ahead, else the nearest.
+      final end = key == 'fuel' ? _rideEnd : null;
+      final search = end != null
+          ? await NearbyPoiService.searchOnRoute(
+              currentLat: here.lat,
+              currentLng: here.lng,
+              destLat: end.lat,
+              destLng: end.lng,
+              categoryKey: key,
+              cancelToken: _poiCancelToken,
+            )
+          : await NearbyPoiService.searchNearby(
+              lat: here.lat,
+              lng: here.lng,
+              categoryKey: key,
               cancelToken: _poiCancelToken,
             );
-          }
-        } else {
-          results = await NearbyPoiService.searchNearby(
-            lat: lat, lng: lng, categoryKey: key,
-            cancelToken: _poiCancelToken,
-          );
-        }
-      } else {
-        results = await NearbyPoiService.searchNearby(
-          lat: lat, lng: lng, categoryKey: key,
-          cancelToken: _poiCancelToken,
-        );
+      if (!mounted || _activeCategoryKey != key) return;
+
+      if (search.unavailable) {
+        setState(() {
+          _poisLoading = false;
+          _poisError = "Couldn't search right now. Tap to try again.";
+        });
+        return;
       }
+      final results = search.places;
+      _nextOnRoute = search.nextOnRoute;
 
-      if (!mounted) return;
-
-      // Build POI markers
+      // Pins: only where there is a map to put them on.
       final cat = NearbyPoiService.categories[key]!;
       final Set<Marker> markers = {};
-      for (final poi in results) {
-        final isNext = poi.id == _nextOnRoute?.id;
-        final icon = await _buildPoiMarker(cat, highlight: isNext);
-        markers.add(Marker(
-          markerId: MarkerId('poi_${poi.id}'),
-          position: LatLng(poi.lat, poi.lng),
-          icon: icon,
-          zIndexInt: isNext ? 50 : 10,
-          infoWindow: InfoWindow(
-            title: poi.name,
-            snippet: poi.distanceKm != null ? _formatDist(poi.distanceKm!) : null,
-          ),
-          onTap: () {
-            _mapController?.animateCamera(
-              CameraUpdate.newLatLngZoom(LatLng(poi.lat, poi.lng), 16));
-          },
-        ));
+      if (GroupLiveMapScreen.showGoogleMap) {
+        for (final poi in results) {
+          final isNext = poi.id == _nextOnRoute?.id;
+          final icon = await _buildPoiMarker(cat, highlight: isNext);
+          if (!mounted || _activeCategoryKey != key) return;
+          markers.add(Marker(
+            markerId: MarkerId('poi_${poi.id}'),
+            position: LatLng(poi.lat, poi.lng),
+            icon: icon,
+            zIndexInt: isNext ? 50 : 10,
+            infoWindow: InfoWindow(
+              title: poi.name,
+              snippet: poi.distanceKm != null ? _formatDist(poi.distanceKm!) : null,
+            ),
+            onTap: () {
+              _mapController?.animateCamera(
+                CameraUpdate.newLatLngZoom(LatLng(poi.lat, poi.lng), 16));
+            },
+          ));
+        }
       }
 
-      if (!mounted) return;
+      if (!mounted || _activeCategoryKey != key) return;
       setState(() {
         _pois = results;
         _poiMarkers = markers;
+        _poisRadiusM = search.radiusM;
+        _poisOriginNote = note;
         _poisLoading = false;
       });
 
@@ -485,38 +640,79 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
           CameraUpdate.newLatLngZoom(LatLng(focusPoi.lat, focusPoi.lng), 12));
       }
     } on DioException catch (e) {
-      if (e.type.name == 'cancel') return;
-      if (!mounted) return;
-      setState(() { _poisLoading = false; _poisError = 'Search failed. Tap to retry.'; });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() { _poisLoading = false; _poisError = 'Search failed. Tap to retry.'; });
+      if (e.type == DioExceptionType.cancel) return;
+      if (!mounted || _activeCategoryKey != key) return;
+      setState(() {
+        _poisLoading = false;
+        _poisError = "Couldn't search right now. Tap to try again.";
+      });
     }
-  }
-
-  Future<(double, double)?> _getDestinationCoords() async {
-    if (_destLat != null && _destLng != null) return (_destLat!, _destLng!);
-    if (widget.destinationName == null) return null;
-    if (_geocodingDest) return null;
-    setState(() => _geocodingDest = true);
-    final coords = await NearbyPoiService.geocode(widget.destinationName!);
-    setState(() {
-      _geocodingDest = false;
-      if (coords != null) { _destLat = coords.$1; _destLng = coords.$2; }
-    });
-    return coords;
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+  bool _loadFailed = false;
+
   @override
   void initState() {
     super.initState();
-    _connectSocket();
-    _startLocationSharing();
+    // Only one map at a time: the floating window stays away while this is up.
+    _session.blockFloat(this);
+    _session.addListener(_onSession);
+    _focusPending = widget.focusUserId;
+    if (!GroupLiveMapScreen.showGoogleMap) _mapReady = true;
+    _ride = widget.ride;
+    _myId = widget.currentUserId ?? _session.myId;
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+    _start();
     loadSatelliteView().then((saved) {
       if (mounted && saved != _satellite) setState(() => _satellite = saved);
     });
+  }
+
+  Future<void> _start() async {
+    // Out of initState first: what follows reads the theme.
+    await Future<void>.value();
+    if (!mounted) return;
+    var ride = widget.ride;
+    if (ride == null) {
+      try {
+        final res = await ApiService().getRideDetails(widget.rideId);
+        if (res.data is Map) ride = Map<String, dynamic>.from(res.data as Map);
+      } catch (_) {}
+      if (!mounted) return;
+      if (ride == null) {
+        setState(() => _loadFailed = true);
+        return;
+      }
+    }
+    ride = {...ride, 'id': ride['id'] ?? widget.rideId};
+    var myId = _myId;
+    if (myId == null) {
+      try {
+        myId = (await AuthService().getUser())['id']?.toString();
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    setState(() {
+      _ride = ride;
+      _myId = myId;
+    });
+    // Only a moving ride I am on is run from here, by the newest status the
+    // session has heard. Anything else, an old SOS notification for a
+    // finished ride included, opens read-only and leaves the session's own
+    // ride alone.
+    // As it always has, the live map asks for location when it opens.
+    _followStatus();
+    _frameRide();
+    // A ride handed in may be old: read it again, and follow it while open.
+    if (widget.ride != null) unawaited(_reread());
+    unawaited(_watchStatus());
+    _rebuildMarkers();
   }
 
   void _toggleSatellite() {
@@ -526,38 +722,86 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
 
   @override
   void dispose() {
+    _tick?.cancel();
+    _session.removeListener(_onSession);
+    _session.unblockFloat(this);
+    if (_holding) _session.release(widget.rideId);
+    _statusSocket?.socket.emit('leaveRideLive', widget.rideId);
+    _statusSocket?.close();
     _poiCancelToken?.cancel();
-    _positionSub?.cancel();
-    _live?.close();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  void _openChat() {
+    final ride = _ride;
+    if (ride == null) return;
+    Navigator.push(
+        context, fadeThroughRoute(RideChatPage(rideId: widget.rideId, ride: ride)));
+  }
+
+  void _openSos() {
+    showSosSheet(
+      context,
+      rideId: widget.rideId,
+      rideName: rideTitle(_ride ?? const {}, fallback: 'Ride'),
+      position: () => _mine ? _session.myFix : null,
+      actions: widget.sosActions,
+    );
+  }
+
+  void _measurePanel() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final h = _panelKey.currentContext?.size?.height;
+      if (h != null && (h - _panelHeight).abs() > 1) {
+        setState(() => _panelHeight = h);
+      }
+    });
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final myMember = _members.where((m) => m['userId'] == widget.currentUserId);
-    final myLoc = myMember.isNotEmpty ? myMember.first : null;
+    final c = context.c;
     final allMarkers = {..._memberMarkers, ..._poiMarkers};
+    final route = _route;
+    final sos = _mine ? _session.sos : const <LiveSos>[];
+    final lagging = _laggingBanner();
+    _measurePanel();
 
     return Scaffold(
       body: Stack(
         children: [
           // ── Map ──────────────────────────────────────────────────────────
+          if (!GroupLiveMapScreen.showGoogleMap)
+            const SizedBox.expand(key: Key('full-map-stand-in'))
+          else
           GoogleMap(
             initialCameraPosition: const CameraPosition(
                 target: LatLng(20.5937, 78.9629), zoom: 5),
             markers: allMarkers,
+            polylines: {
+              if (route != null)
+                Polyline(
+                  polylineId: const PolylineId('route'),
+                  points: [for (final p in route.points) LatLng(p.lat, p.lng)],
+                  color: c.route,
+                  width: 5,
+                ),
+            },
             onMapCreated: (ctrl) {
               _mapController = ctrl;
               if (mounted) setState(() => _mapReady = true);
-              if (_members.isNotEmpty) _updateMemberMarkers(_members);
+              _markerKey = '';
+              _rebuildMarkers();
               // The camera is parked over the middle of India until something
               // to look at arrives. Move to the device's own position as soon
-              // as there is one, so the first frame is not an empty ocean of
-              // tiles the person has to pan out of.
+              // as there is one, else to the route, so the first frame is not
+              // the whole country.
               _centreOnMe(animate: false);
+              _frameRide();
             },
             // Gestures are on by default, but stating them makes it explicit
             // that this map is meant to be driven, and rules the plugin out as
@@ -566,21 +810,22 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
             scrollGesturesEnabled: true,
             rotateGesturesEnabled: true,
             tiltGesturesEnabled: false,
-            myLocationEnabled: !_locationDenied,
+            // Only once location is allowed: the blue dot must never be the
+            // thing that asks.
+            myLocationEnabled: _mine && _session.sharing == LiveSharing.on,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
             mapToolbarEnabled: false,
             compassEnabled: true,
-            // Keep the map out from under the bottom sheet so Google's
+            // Keep the map out from under the bottom panel so Google's
             // attribution stays visible (a Maps ToS requirement) and the
-            // "recentre" control is not covered. The location warning sits
-            // on top of the sheet, so make room for that as well.
-            padding: EdgeInsets.only(bottom: _locationDenied ? 264 : 216),
+            // "recentre" control is not covered.
+            padding: EdgeInsets.only(bottom: _panelHeight + AppSpacing.sm),
             // Hybrid, not bare satellite: a rider still needs the road and
             // town names over the imagery.
             mapType: _satellite ? MapType.hybrid : MapType.normal,
             style: Theme.of(context).brightness == Brightness.dark
-                ? _darkMapStyle
+                ? liveDarkMapStyle
                 : null,
           ),
 
@@ -589,111 +834,91 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
           if (!_mapReady)
             Positioned.fill(
               child: ColoredBox(
-                color: context.c.surfaceSunken,
+                color: c.surfaceSunken,
                 child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      CircularProgressIndicator(color: context.c.brand),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text('Loading map…',
-                          style: AppTypography.footnote
-                              .copyWith(color: context.c.ink2)),
+                      if (_loadFailed)
+                        Text("Couldn't load this ride.",
+                            style: AppTypography.footnote.copyWith(color: c.ink2))
+                      else ...[
+                        CircularProgressIndicator(color: c.brand),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text('Loading map…',
+                            style: AppTypography.footnote.copyWith(color: c.ink2)),
+                      ],
                     ],
                   ),
                 ),
               ),
             ),
 
-          // ── Top HUD ──────────────────────────────────────────────────────
+          // ── Top HUD and alerts ───────────────────────────────────────────
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Live badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: context.c.surfaceRaised.withValues(alpha: 0.96),
-                      borderRadius: AppRadius.pillR,
-                      border: Border.all(color: context.c.rule),
-                      boxShadow: [BoxShadow(color: context.c.scrim.withValues(alpha: 0.18), blurRadius: 12, offset: const Offset(0, 2))],
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const _PulseDot(),
-                      const SizedBox(width: 8),
-                      Text(
-                        'LIVE  ·  ${_members.length} / ${widget.participants.length} sharing',
-                        style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                        decoration: BoxDecoration(
+                          color: c.surfaceRaised.withValues(alpha: 0.96),
+                          borderRadius: AppRadius.pillR,
+                          border: Border.all(color: c.rule),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const _PulseDot(),
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            sharingLabel(_members.length, _riderCount),
+                            style: AppTypography.footnote.copyWith(
+                                color: c.ink, fontWeight: FontWeight.w700),
+                          ),
+                        ]),
                       ),
-                    ]),
-                  ),
-                  const Spacer(),
-                  // Close
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: context.c.surfaceRaised.withValues(alpha: 0.96),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: context.c.rule),
-                        boxShadow: [BoxShadow(color: context.c.scrim.withValues(alpha: 0.18), blurRadius: 12)],
+                      const Spacer(),
+                      Semantics(
+                        button: true,
+                        label: 'Close map',
+                        excludeSemantics: true,
+                        child: _mapButton(
+                          icon: Icons.close_rounded,
+                          onTap: () => Navigator.pop(context),
+                        ),
                       ),
-                      child: Icon(Icons.close_rounded, size: 18, color: context.c.ink),
-                    ),
+                    ],
                   ),
+                  if (sos.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    LiveSosBanner(
+                      sos: sos.first,
+                      mine: sos.first.userId == _myId,
+                      onShow: () => _showSos(sos.first),
+                      onDismiss: () => _session.dismissSos(sos.first),
+                    ),
+                  ],
+                  if (lagging != null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    lagging,
+                  ],
+                  if (_nextOnRoute != null && _activeCategoryKey == 'fuel') ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    _fuelBanner(),
+                  ],
                 ],
               ),
             ),
           ),
 
-          // ── Next-on-route banner (fuel only) ─────────────────────────────
-          if (_nextOnRoute != null && _activeCategoryKey == 'fuel')
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 68,
-              left: 16, right: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: context.c.brand,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: context.c.brand.withOpacity(0.4), blurRadius: 16, offset: const Offset(0, 4))],
-                ),
-                child: Row(children: [
-                  const Text('⛽', style: TextStyle(fontSize: 18)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(
-                        'Next fuel: ${_nextOnRoute!.distanceKm != null ? _formatDist(_nextOnRoute!.distanceKm!) : "ahead"}',
-                        style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w800, color: context.c.onBrand),
-                      ),
-                      Text(
-                        _nextOnRoute!.name,
-                        style: AppTypography.dmSans(fontSize: 11, color: context.c.onBrand.withValues(alpha: 0.8)),
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                      ),
-                    ]),
-                  ),
-                  GestureDetector(
-                    onTap: () => _mapController?.animateCamera(
-                        CameraUpdate.newLatLngZoom(LatLng(_nextOnRoute!.lat, _nextOnRoute!.lng), 15)),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.2), borderRadius: BorderRadius.circular(10)),
-                      child: Text('Go', style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w800, color: context.c.onBrand)),
-                    ),
-                  ),
-                ]),
-              ),
-            ),
-
-          // ── Map buttons, location warning, bottom panel ──────────────────
+          // ── Map buttons and the bottom panel ─────────────────────────────
           // One column from the bottom up, so each piece sits on the one below
-          // it. Fixed offsets put the recentre button behind the panel on tall
-          // phones, and anything beside the warning underneath it.
+          // it.
           Positioned(
             bottom: 0, left: 0, right: 0,
             child: Column(
@@ -707,6 +932,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (_canSos) ...[
+                          _SosButton(onTap: _openSos),
+                          const SizedBox(height: AppSpacing.sm),
+                        ],
                         Semantics(
                           button: true,
                           toggled: _satellite,
@@ -723,68 +952,259 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                         ),
                         const SizedBox(height: AppSpacing.xs),
                         // There was no way back to your own position once you
-                        // had panned away, which is a large part of why the map
-                        // felt unresponsive: it moved, and nothing brought it
-                        // back.
+                        // had panned away.
                         Semantics(
                           button: true,
                           label: 'Centre on me',
                           child: _mapButton(
                             icon: Icons.my_location_rounded,
                             onTap: _centreOnMe,
-                            iconColor: context.c.route,
+                            iconColor: c.route,
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-
-                if (_locationDenied)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(
-                        AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: context.c.warnWash,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: context.c.warn.withValues(alpha: 0.45)),
-                    ),
-                    child: Row(children: [
-                      Icon(Icons.warning_amber_rounded, size: 15, color: context.c.warn),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(
-                        'Location access denied — others can\'t see you',
-                        style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w600, color: context.c.warn),
-                      )),
-                    ]),
-                  ),
-
                 Container(
-              margin: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: context.c.surfaceRaised.withValues(alpha: 0.97),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: context.c.rule),
-                boxShadow: [BoxShadow(color: context.c.scrim.withValues(alpha: 0.22), blurRadius: 24, offset: const Offset(0, -4))],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // ── Category chips ────────────────────────────────────────
-                  _buildCategoryChips(),
-
-                  // ── Content: POI list OR member strip ─────────────────────
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: _activeCategoryKey != null
-                        ? _buildPoiContent()
-                        : _buildMemberStrip(myLoc),
+                  key: _panelKey,
+                  margin: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: c.surfaceRaised.withValues(alpha: 0.97),
+                    borderRadius: AppRadius.panelR,
+                    border: Border.all(color: c.rule),
+                    boxShadow: [
+                      BoxShadow(
+                          color: c.scrim.withValues(alpha: 0.22),
+                          blurRadius: 24,
+                          offset: const Offset(0, -AppElevation.raised)),
+                    ],
                   ),
-                ],
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildShareRows(),
+                        // ── Category chips ──────────────────────────────────
+                        _buildCategoryChips(),
+                        // ── Content: POI list OR member strip ───────────────
+                        AnimatedSwitcher(
+                          duration: AppDuration.base,
+                          child: _activeCategoryKey != null
+                              ? _buildPoiContent()
+                              : _buildMemberStrip(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Why the map is only showing, not sharing: null while it runs the ride
+  /// (or is still loading it).
+  String? get _readOnlyReason {
+    if (_mine || _ride == null) return null;
+    // Still loading who I am, or the session is starting up.
+    if (_holding && _session.rideId == widget.rideId) return null;
+    if (!_holding && _myId != null && !_isMember) {
+      return 'Only riders on this ride share their location here';
+    }
+    return switch (_status) {
+      'paused' => 'This ride is paused. Sharing comes back when it moves again.',
+      'completed' || 'cancelled' || 'canceled' || 'deleted' => 'This ride has ended',
+      'scheduled' || 'upcoming' || 'open' => "This ride hasn't started yet",
+      _ => _holding ? null : 'Live location is off for this ride',
+    };
+  }
+
+  int get _riderCount {
+    final n = _participants.length;
+    return n < _members.length ? _members.length : n;
+  }
+
+  /// "Rahul has fallen behind", or "You've fallen 8 km behind the group".
+  Widget? _laggingBanner() {
+    final lag = _lagging;
+    if (lag.isEmpty) return null;
+    final l = lag.first;
+    final km = formatKm(l.kmBehind);
+    final still = _session.stoppedFor(l.userId);
+    final stopped = still >= notMovingAfter ? still.inMinutes : null;
+    if (l.userId == _myId) {
+      return LiveLaggingBanner(
+        key: ValueKey('lagging-${l.userId}'),
+        title: "You've fallen $km behind the group",
+        detail: stopped == null ? null : 'Not moving for $stopped min',
+        onDismiss: () => _session.dismissLagging(l.userId),
+      );
+    }
+    return LiveLaggingBanner(
+      key: ValueKey('lagging-${l.userId}'),
+      title: '${_firstName(l.userId)} has fallen behind',
+      detail: [
+        '$km back',
+        if (stopped != null) 'not moving for $stopped min',
+      ].join(' · '),
+      onMessage: _openChat,
+      onDismiss: () => _session.dismissLagging(l.userId),
+    );
+  }
+
+  Widget _fuelBanner() {
+    final c = context.c;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: c.brand,
+        borderRadius: AppRadius.cardR,
+      ),
+      child: Row(children: [
+        const Text('⛽', style: TextStyle(fontSize: 18)),
+        const SizedBox(width: AppSpacing.xs),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              'Next fuel: ${_nextOnRoute!.distanceKm != null ? _formatDist(_nextOnRoute!.distanceKm!) : "ahead"}',
+              style: AppTypography.footnote
+                  .copyWith(fontWeight: FontWeight.w800, color: c.onBrand),
+            ),
+            Text(
+              _nextOnRoute!.name,
+              style: AppTypography.caption
+                  .copyWith(color: c.onBrand.withValues(alpha: 0.8)),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+            ),
+          ]),
+        ),
+        Semantics(
+          button: true,
+          label: 'Go to the next fuel stop',
+          excludeSemantics: true,
+          child: Pressable(
+            onTap: () => _mapController?.animateCamera(
+                CameraUpdate.newLatLngZoom(LatLng(_nextOnRoute!.lat, _nextOnRoute!.lng), 15)),
+            child: SizedBox(
+              height: AppTouch.min,
+              width: AppTouch.min,
+              child: Center(
+                child: Text('Go',
+                    style: AppTypography.footnote
+                        .copyWith(fontWeight: FontWeight.w800, color: c.onBrand)),
               ),
             ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Who is sharing, what is next, and the rider's own switch with an honest
+  /// line about where it stands.
+  Widget _buildShareRows() {
+    final c = context.c;
+    final readOnly = _readOnlyReason;
+    if (readOnly != null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.sm, AppSpacing.md, 0),
+        child: Row(
+          children: [
+            Icon(Icons.location_off_outlined, size: 18, color: c.ink2),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(readOnly,
+                  key: const Key('live-read-only'),
+                  style: AppTypography.callout.copyWith(color: c.ink2)),
+            ),
+          ],
+        ),
+      );
+    }
+    final sharing = _mine ? _session.sharing : LiveSharing.checking;
+    final on = sharing == LiveSharing.on || sharing == LiveSharing.checking;
+    final others = _riderCount - 1 < 0 ? 0 : _riderCount - 1;
+    final state = switch (sharing) {
+      LiveSharing.on => others == 0
+          ? 'Sharing your location'
+          : 'Sharing with $others ${others == 1 ? 'rider' : 'riders'}',
+      LiveSharing.checking => 'Checking your location',
+      LiveSharing.off ||
+      LiveSharing.noPermission ||
+      LiveSharing.servicesOff =>
+        'Your location is off',
+      LiveSharing.offline => 'Not connected',
+    };
+    final why = switch (sharing) {
+      LiveSharing.offline => "Your location goes out once you're back online.",
+      LiveSharing.off => "Riders can't see you until you turn it back on.",
+      LiveSharing.noPermission => "Flettra isn't allowed to use your location.",
+      LiveSharing.servicesOff => 'Location is turned off on this phone.',
+      _ => null,
+    };
+    final next = _mine ? _session.upNext : null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.sm, AppSpacing.xs, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                    color: _members.isNotEmpty ? c.ok : c.ink3,
+                    shape: BoxShape.circle),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Text(sharingLabel(_members.length, _riderCount),
+                  style: AppTypography.callout
+                      .copyWith(color: c.ink, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              if (next != null)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: AppSpacing.xs),
+                  child: Text(
+                    next.isStop
+                        ? 'Next stop ${formatKm(next.km)}'
+                        : '${formatKm(next.km)} to go',
+                    style: AppTypography.footnote.copyWith(color: c.ink2),
+                  ),
+                ),
+            ],
+          ),
+          MergeSemantics(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Share my location',
+                          style: AppTypography.callout
+                              .copyWith(color: c.ink, fontWeight: FontWeight.w600)),
+                      Text(why == null ? state : '$state. $why',
+                          key: const Key('live-sharing-state'),
+                          style: AppTypography.footnote.copyWith(
+                              color: on ? c.ink2 : c.warn)),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(
+                  value: on,
+                  onChanged: _mine ? (v) => _session.setSharing(v) : null,
+                ),
               ],
             ),
           ),
@@ -845,7 +1265,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                   color: isActive ? catColor : context.c.surfaceSunken,
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: isActive
-                      ? [BoxShadow(color: catColor.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 3))]
+                      ? [BoxShadow(color: catColor.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 3))]
                       : null,
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -867,7 +1287,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                     const SizedBox(width: 5),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.3), borderRadius: BorderRadius.circular(8)),
+                      decoration: BoxDecoration(color: context.c.surfaceRaised.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(8)),
                       child: Text(
                         '${_pois.length}',
                         style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: context.c.onBrand),
@@ -905,27 +1325,51 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
         child: GestureDetector(
-          onTap: () => _selectCategory(_activeCategoryKey!),
+          key: const Key('poi-retry'),
+          // Search again: the chip stays on.
+          onTap: () {
+            final key = _activeCategoryKey!;
+            _activeCategoryKey = null;
+            _selectCategory(key);
+          },
           child: Row(children: [
             Icon(Icons.refresh_rounded, color: Color(cat.colorValue), size: 18),
             const SizedBox(width: 8),
-            Text(_poisError!, style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+            Flexible(
+              child: Text(_poisError!,
+                  style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+            ),
           ]),
         ),
       );
     }
 
+    final note = _poisOriginNote;
+    final noteLine = note == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Text(note,
+                key: const Key('poi-origin-note'),
+                style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+          );
+
     if (_pois.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Center(child: Text(
-          'No ${cat.label.toLowerCase()} found nearby',
-          style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3),
-        )),
-      );
+      final km = (_poisRadiusM / 1000).round();
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        if (noteLine != null) noteLine,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Center(child: Text(
+            'No ${cat.plural} within $km km',
+            key: const Key('poi-empty'),
+            style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3),
+          )),
+        ),
+      ]);
     }
 
-    return ConstrainedBox(
+    final list = ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 200),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
@@ -933,6 +1377,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
         itemCount: _pois.length,
         itemBuilder: (_, i) => _buildPoiTile(_pois[i], cat),
       ),
+    );
+    if (noteLine == null) return list;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [noteLine, list],
     );
   }
 
@@ -947,14 +1397,14 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: isNext ? catColor.withOpacity(0.07) : context.c.surfaceSunken,
+          color: isNext ? catColor.withValues(alpha: 0.07) : context.c.surfaceSunken,
           borderRadius: BorderRadius.circular(14),
-          border: isNext ? Border.all(color: catColor.withOpacity(0.25)) : null,
+          border: isNext ? Border.all(color: catColor.withValues(alpha: 0.25)) : null,
         ),
         child: Row(children: [
           Container(
             width: 36, height: 36,
-            decoration: BoxDecoration(color: catColor.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: catColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
             child: Center(child: Text(cat.emoji, style: const TextStyle(fontSize: 16))),
           ),
           const SizedBox(width: 10),
@@ -989,106 +1439,161 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     );
   }
 
-  // ── Member strip (original) ───────────────────────────────────────────────
+  // ── Member strip ──────────────────────────────────────────────────────────
 
-  Widget _buildMemberStrip(Map<String, dynamic>? myLoc) {
+  Widget _buildMemberStrip() {
+    final c = context.c;
+    final me = _mine ? _session.myPosition : null;
     return Column(
+      key: const ValueKey('members'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-          child: Row(children: [
-            Icon(Icons.people_rounded, size: 14, color: context.c.route),
-            const SizedBox(width: 6),
-            Text('GROUP MEMBERS',
-                style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.ink2, letterSpacing: 1.2)),
-          ]),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.xs),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm, 0, AppSpacing.sm, AppSpacing.md),
           child: Row(
-            children: widget.participants.map((p) {
-              final uid = p['id'] as String;
+            children: _participants.map((p) {
+              final uid = '${p['id']}';
               final name = _participantName(p);
-              final loc = _members.where((m) => m['userId'] == uid).firstOrNull;
+              final loc = _members[uid];
               final hasLoc = loc != null;
-              final isMe = uid == widget.currentUserId;
+              final isMe = uid == _myId;
               final color = _colorFor(uid);
               final isSelected = _selectedMemberId == uid;
 
               double? dist;
-              if (hasLoc && myLoc != null && !isMe) {
-                dist = _haversineKm(
-                  (myLoc['lat'] as num).toDouble(), (myLoc['lng'] as num).toDouble(),
-                  (loc['lat'] as num).toDouble(), (loc['lng'] as num).toDouble(),
-                );
+              if (hasLoc && me != null && !isMe) {
+                dist = kmBetweenPoints(me.lat, me.lng, loc.lat, loc.lng);
               }
 
-              return GestureDetector(
-                onTap: () {
-                  if (!hasLoc) return;
-                  _mapController?.animateCamera(CameraUpdate.newLatLngZoom(
-                    LatLng((loc['lat'] as num).toDouble(), (loc['lng'] as num).toDouble()), 15));
-                  setState(() => _selectedMemberId = _selectedMemberId == uid ? null : uid);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isSelected ? color.withOpacity(0.10) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(18),
-                    border: isSelected ? Border.all(color: color.withOpacity(0.30)) : null,
-                  ),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Stack(clipBehavior: Clip.none, children: [
-                      Container(
-                        width: 46, height: 46,
-                        decoration: BoxDecoration(
-                          color: hasLoc ? color : context.c.ink3,
-                          borderRadius: BorderRadius.circular(14),
-                          boxShadow: hasLoc
-                              ? [BoxShadow(color: color.withOpacity(0.30), blurRadius: 8, offset: const Offset(0, 3))]
-                              : null,
+              return Semantics(
+                button: hasLoc,
+                label: [
+                  isMe ? 'You' : name,
+                  if (dist != null) '${_formatDist(dist)} away',
+                  if (!hasLoc) 'not sharing',
+                ].join(', '),
+                excludeSemantics: true,
+                child: Pressable(
+                  onTap: !hasLoc
+                      ? null
+                      : () {
+                          _mapController?.animateCamera(
+                              CameraUpdate.newLatLngZoom(LatLng(loc.lat, loc.lng), 15));
+                          setState(() => _selectedMemberId =
+                              _selectedMemberId == uid ? null : uid);
+                        },
+                  child: AnimatedContainer(
+                    duration: AppDuration.fast,
+                    margin: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                    decoration: BoxDecoration(
+                      color: isSelected ? color.withValues(alpha: 0.10) : Colors.transparent,
+                      borderRadius: AppRadius.cardR,
+                      border: Border.all(
+                          color: isSelected ? color.withValues(alpha: 0.30) : Colors.transparent),
+                    ),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Stack(clipBehavior: Clip.none, children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: hasLoc ? color : c.surfaceSunken,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Center(
+                            child: Text(
+                              Avatar.initialsOf(name) ?? '•',
+                              style: AppTypography.heading.copyWith(
+                                  color: hasLoc
+                                      ? (isMe ? c.onBrand : c.onInk)
+                                      : c.ink3,
+                                  fontWeight: FontWeight.w700),
+                            ),
+                          ),
                         ),
-                        child: Center(child: Text(
-                          name[0].toUpperCase(),
-                          style: TextStyle(color: hasLoc ? context.c.onBrand : context.c.ink3, fontSize: 20, fontWeight: FontWeight.w700),
-                        )),
-                      ),
-                      if (hasLoc)
-                        Positioned(top: -3, right: -3,
-                          child: Container(width: 13, height: 13,
-                            decoration: BoxDecoration(
-                              color: context.c.ok,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: context.c.surfaceRaised, width: 2),
-                            )),
-                        ),
+                        if (hasLoc)
+                          Positioned(
+                            top: -2,
+                            right: -2,
+                            child: Container(
+                              width: 13,
+                              height: 13,
+                              decoration: BoxDecoration(
+                                color: c.ok,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: c.surfaceRaised, width: 2),
+                              ),
+                            ),
+                          ),
+                      ]),
+                      const SizedBox(height: AppSpacing.xxs + 2),
+                      Text(isMe ? 'You' : name.split(' ')[0],
+                          style: AppTypography.caption.copyWith(
+                              color: c.ink, fontWeight: FontWeight.w700)),
+                      if (dist != null)
+                        Text(_formatDist(dist),
+                            style: AppTypography.caption.copyWith(
+                                color: c.route, fontWeight: FontWeight.w700))
+                      else if (isMe && hasLoc)
+                        Text('Here',
+                            style: AppTypography.caption.copyWith(
+                                color: c.ok, fontWeight: FontWeight.w700))
+                      else
+                        Text(hasLoc ? '–' : 'Not sharing',
+                            style: AppTypography.caption.copyWith(color: c.ink3)),
                     ]),
-                    const SizedBox(height: 6),
-                    Text(isMe ? 'You' : name.split(' ')[0],
-                        style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: context.c.ink)),
-                    const SizedBox(height: 2),
-                    if (dist != null)
-                      Text(_formatDist(dist),
-                          style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.route))
-                    else if (isMe && hasLoc)
-                      Text('Here', style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: context.c.ok))
-                    else
-                      Text(hasLoc ? '–' : 'offline',
-                          style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w600, color: context.c.ink3)),
-                  ]),
+                  ),
                 ),
               );
             }).toList(),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The red SOS button over the map.
+class _SosButton extends StatelessWidget {
+  const _SosButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Send an SOS',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const Key('live-sos-button'),
+        onTap: onTap,
+        scale: 0.92,
+        child: Container(
+          width: 60,
+          height: 60,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: c.bad,
+            shape: BoxShape.circle,
+            border: Border.all(color: c.surfaceRaised, width: 3),
+            boxShadow: [
+              BoxShadow(color: c.scrim.withValues(alpha: 0.22), blurRadius: 12),
+            ],
+          ),
+          child: Text('SOS',
+              style: AppTypography.callout
+                  .copyWith(color: c.onInk, fontWeight: FontWeight.w800)),
+        ),
+      ),
     );
   }
 }
@@ -1119,11 +1624,12 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) {
+    final ok = context.c.ok;
     return AnimatedBuilder(
       animation: _anim,
       builder: (_, __) => Container(
         width: 9, height: 9,
-        decoration: BoxDecoration(color: Color.fromRGBO(16, 185, 129, _anim.value), shape: BoxShape.circle),
+        decoration: BoxDecoration(color: ok.withValues(alpha: _anim.value), shape: BoxShape.circle),
       ),
     );
   }

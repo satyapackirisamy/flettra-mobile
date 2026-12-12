@@ -11,11 +11,14 @@ import '../services/auth_service.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/mentions.dart';
 import '../utils/post_format.dart';
 import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/chat_composer.dart';
+import '../widgets/mention_text.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
@@ -63,7 +66,9 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   static const int _maxComment = 500;
 
   final ApiService _api = ApiService();
-  final TextEditingController _input = TextEditingController();
+  final MentionTextController _input = MentionTextController();
+  late final MentionTypeahead _typeahead =
+      MentionTypeahead(controller: _input, load: _loadPeople, maxLength: _maxComment);
   final FocusNode _inputFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
 
@@ -82,6 +87,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   void initState() {
     super.initState();
     _post = widget.post;
+    _typeahead.addListener(_onSuggestions);
     AuthService().getCurrentUserId().then((id) {
       if (mounted) setState(() => _myId = id);
     });
@@ -100,6 +106,9 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     _debounce?.cancel();
     _live?.socket.emit('leavePost', _postId);
     _live?.close();
+    _typeahead
+      ..removeListener(_onSuggestions)
+      ..dispose();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -174,6 +183,44 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     _live = live;
   }
 
+  // ─── Mentions ──────────────────────────────────────────────────────────────
+
+  void _onSuggestions() {
+    if (mounted) setState(() {});
+  }
+
+  /// Who a comment can mention: the post's author, whoever has commented,
+  /// and the rider's buddies, once each and never the rider themself.
+  Future<List<MentionCandidate>> _loadPeople() async {
+    // Without knowing who is signed in, they could be offered themself; ask
+    // again, and if still unknown, offer nobody this time.
+    final myId = _myId ?? await AuthService().getCurrentUserId();
+    if (myId == null || myId.isEmpty) throw StateError('signed-in rider unknown');
+    _myId ??= myId;
+    final people = <MentionCandidate>[];
+    void add(dynamic user) {
+      if (user is! Map) return;
+      final id = user['id']?.toString() ?? '';
+      if (id.isEmpty || id == myId || people.any((p) => p.id == id)) return;
+      final name = userName(user, fallback: '');
+      if (name.isEmpty) return;
+      people.add(MentionCandidate(id: id, name: name, picture: userPicture(user)));
+    }
+
+    add(_post?['author']);
+    for (final comment in _comments) {
+      if (comment is Map) add(comment['author']);
+    }
+    try {
+      final res = await _api.getBuddies();
+      final buddies = res.data;
+      if (buddies is List) buddies.forEach(add);
+    } catch (_) {
+      // The people already on the page are still worth offering.
+    }
+    return people;
+  }
+
   // ─── Changes ───────────────────────────────────────────────────────────────
 
   void _setPost(Map<String, dynamic> post) {
@@ -207,10 +254,11 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
     try {
-      final res = await _api.addPostComment(_postId, text);
+      final mentions = [for (final m in _input.mentions) m.toJson()];
+      final res = await _api.addPostCommentWithMentions(_postId, text, mentions);
       if (!mounted) return;
       final comment = res.data;
-      _input.clear();
+      _input.reset();
       setState(() {
         _sending = false;
         // The live update may already have brought it in.
@@ -487,8 +535,10 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                   ],
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  (comment['content'] ?? '').toString(),
+                MentionText(
+                  text: (comment['content'] ?? '').toString(),
+                  mentions: mentionsFrom(comment['mentions']),
+                  myId: _myId,
                   style: AppTypography.body.copyWith(color: c.ink, height: 1.4),
                 ),
               ],
@@ -508,7 +558,17 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
 
   Widget _buildComposer(FlettraColors c) {
     final canSend = _input.text.trim().isNotEmpty && !_sending;
-    return Container(
+    final suggestions = _typeahead.suggestions;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (suggestions.isNotEmpty)
+          MentionSuggestions(
+            candidates: suggestions,
+            onPick: _typeahead.pick,
+            maxHeight: MentionSuggestions.maxHeightFor(MediaQuery.of(context)),
+          ),
+        Container(
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(top: BorderSide(color: c.rule)),
@@ -571,6 +631,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
           ),
         ),
       ),
+        ),
+      ],
     );
   }
 

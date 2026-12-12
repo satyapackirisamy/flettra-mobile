@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_service.dart';
+import 'live_ride_session.dart';
 import 'push_service.dart';
 import 'session.dart';
 
@@ -65,7 +66,10 @@ class AuthService {
   }
 
   Future<void> logout() async {
-    // First, while the session can still authorise it: stop this phone
+    // Before anything that waits on the network: the live ride stops sharing
+    // this rider's position now, not after the server has answered.
+    LiveRideSession.instance.stop();
+    // Then, while the session can still authorise it: stop this phone
     // receiving the account's notifications.
     await PushService.instance.stop();
     try {

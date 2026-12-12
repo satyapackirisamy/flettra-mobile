@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
-import 'dart:ui';
 import '../screens/create_post_screen.dart';
 import '../screens/create_ride_screen.dart';
 import '../screens/buddies_screen.dart';
@@ -9,196 +9,204 @@ import '../services/api_service.dart';
 import '../utils/snackbar_helper.dart';
 import 'motion.dart';
 
+/// The create button: a round lime button in the middle of the menu bar,
+/// opening the "Create" sheet (a post, a ride, a buddy, a group).
 class CommonFab extends StatelessWidget {
   final VoidCallback? onPostCreated;
   final VoidCallback? onRideCreated;
 
   const CommonFab({
-    super.key, 
+    super.key,
     this.onPostCreated,
     this.onRideCreated,
   });
 
+  /// Outer size, ring included. Well over the 48-pt touch minimum.
+  static const double size = 64;
+
+  /// Width of the ring around the lime circle, border included.
+  static const double _ring = 4;
+
   void _showCreateOptions(BuildContext context) {
     showModalBottomSheet(
-      showDragHandle: false,
       context: context,
-      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: context.c.surfaceRaised,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40, 
-                height: 4, 
-                decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2))
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text("Create New", style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800, color: context.c.ink)),
-            const SizedBox(height: 24),
-            _buildOptionTile(
-              context, 
-              "Post", 
-              "Share an update", 
-              Icons.edit_note_rounded, 
-              context.c.brand,
-              context.c.routeWash,
-              () {
-                Navigator.pop(context);
-                Navigator.push(context, slideUpRoute(const CreatePostScreen()))
-                    .then((_) => onPostCreated?.call());
-              }
-            ),
-            const SizedBox(height: 16),
-            _buildOptionTile(
-              context, 
-              "Ride",
-              "Create a new ride", 
-              Icons.directions_car_rounded, 
-              context.c.brand,
-              const Color(0xFFFFF1EB),
-               () {
-                Navigator.pop(context);
-                Navigator.push(context, slideUpRoute(const CreateRideScreen()))
-                    .then((_) => onRideCreated?.call());
-              }
-            ),
-            const SizedBox(height: 16),
-            _buildOptionTile(
-              context, 
-              "Buddy", 
-              "Find travel buddies", 
-              Icons.person_add_rounded, 
-              Colors.teal,
-              context.c.okWash,
-               () {
-                Navigator.pop(context);
-                Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
-              }
-            ),
-            const SizedBox(height: 16),
-            _buildOptionTile(
-              context,
-              "Group",
-              "Start a new group",
-              Icons.groups_rounded,
-              Colors.pink,
-              const Color(0xFFFFF1F5),
-               () {
-                Navigator.pop(context);
-                showDialog(
-                  context: context,
-                  builder: (ctx) {
-                    final nameController = TextEditingController();
-                    final descController = TextEditingController();
-                    bool isPrivate = false;
-                    return StatefulBuilder(
-                      builder: (ctx, setDialogState) => AlertDialog(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                        title: const Text('Create Group', style: TextStyle(fontWeight: FontWeight.w700)),
-                        content: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TextField(
-                              controller: nameController,
-                              decoration: const InputDecoration(hintText: 'Group name', border: OutlineInputBorder()),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: descController,
-                              decoration: const InputDecoration(hintText: 'Description (optional)', border: OutlineInputBorder()),
-                              maxLines: 2,
-                            ),
-                            const SizedBox(height: 12),
-                            SwitchListTile(
-                              title: const Text('Private Group', style: TextStyle(fontWeight: FontWeight.w700)),
-                              value: isPrivate,
-                              onChanged: (v) => setDialogState(() => isPrivate = v),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ],
-                        ),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                          ElevatedButton(
-                            onPressed: () async {
-                              if (nameController.text.trim().isEmpty) return;
-                              try {
-                                await ApiService().createGroup({
-                                  'name': nameController.text.trim(),
-                                  'description': descController.text.trim(),
-                                  'isPrivate': isPrivate,
-                                });
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                if (context.mounted) {
-                                  showSuccess(context, 'Group created!');
-                                }
-                              } catch (e) {
-                                if (ctx.mounted) {
-                                  showError(ctx, 'Failed to create group');
-                                }
-                              }
-                            },
-                            child: const Text('Create'),
-                          ),
-                        ],
-                      ),
-                    );
+      builder: (context) {
+        final c = context.c;
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Create', style: AppTypography.title.copyWith(color: c.ink)),
+                const SizedBox(height: AppSpacing.md),
+                _buildOptionTile(
+                  context,
+                  'Post',
+                  'Share an update',
+                  Icons.edit_note_rounded,
+                  c.brand,
+                  c.brandWash,
+                  () {
+                    Navigator.pop(context);
+                    Navigator.push(context, slideUpRoute(const CreatePostScreen()))
+                        .then((_) => onPostCreated?.call());
                   },
-                );
-              }
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _buildOptionTile(
+                  context,
+                  'Ride',
+                  'Create a new ride',
+                  Icons.two_wheeler_rounded,
+                  c.route,
+                  c.routeWash,
+                  () {
+                    Navigator.pop(context);
+                    Navigator.push(context, slideUpRoute(const CreateRideScreen()))
+                        .then((_) => onRideCreated?.call());
+                  },
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _buildOptionTile(
+                  context,
+                  'Buddy',
+                  'Find travel buddies',
+                  Icons.person_add_rounded,
+                  c.ok,
+                  c.okWash,
+                  () {
+                    Navigator.pop(context);
+                    Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
+                  },
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _buildOptionTile(
+                  context,
+                  'Group',
+                  'Start a new group',
+                  Icons.groups_rounded,
+                  c.warn,
+                  c.warnWash,
+                  () {
+                    Navigator.pop(context);
+                    _showCreateGroup(context);
+                  },
+                ),
+              ],
             ),
-            const SizedBox(height: 32),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showCreateGroup(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final nameController = TextEditingController();
+        final descController = TextEditingController();
+        bool isPrivate = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Create group'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  style: AppTypography.body.copyWith(color: ctx.c.ink),
+                  decoration: const InputDecoration(hintText: 'Group name', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  controller: descController,
+                  style: AppTypography.body.copyWith(color: ctx.c.ink),
+                  decoration: const InputDecoration(hintText: 'Description (optional)', border: OutlineInputBorder()),
+                  maxLines: 2,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                SwitchListTile(
+                  title: Text('Private group', style: AppTypography.bodyStrong.copyWith(color: ctx.c.ink)),
+                  value: isPrivate,
+                  onChanged: (v) => setDialogState(() => isPrivate = v),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () async {
+                  if (nameController.text.trim().isEmpty) return;
+                  try {
+                    await ApiService().createGroup({
+                      'name': nameController.text.trim(),
+                      'description': descController.text.trim(),
+                      'isPrivate': isPrivate,
+                    });
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (context.mounted) {
+                      showSuccess(context, 'Group created');
+                    }
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      showError(ctx, 'Could not create the group');
+                    }
+                  }
+                },
+                child: const Text('Create'),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
   Widget _buildOptionTile(BuildContext context, String title, String subtitle, IconData icon, Color color, Color bgColor, VoidCallback onTap) {
-    return Pressable(
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: '$title, $subtitle',
+      excludeSemantics: true,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: context.c.surfaceRaised,
-          borderRadius: BorderRadius.circular(20),
-          // Was Colors.grey[100] — an all-but-white hairline, invisible on the
-          // dark sheet this now sits on.
-          border: Border.all(color: context.c.rule),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: bgColor,
-                shape: BoxShape.circle,
+      child: Pressable(
+        onTap: onTap,
+        child: Container(
+          padding: AppSpacing.card,
+          decoration: BoxDecoration(
+            color: c.surfaceRaised,
+            borderRadius: AppRadius.cardR,
+            border: Border.all(color: c.rule),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: bgColor, shape: BoxShape.circle),
+                child: Icon(icon, color: color, size: 22),
               ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 16, color: context.c.ink)),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: AppTypography.dmSans(color: context.c.ink3, fontSize: 12, fontWeight: FontWeight.w600)),
-                ],
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
               ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: context.c.ink3),
-          ],
+              Icon(Icons.chevron_right_rounded, color: c.ink3),
+            ],
+          ),
         ),
       ),
     );
@@ -210,25 +218,31 @@ class CommonFab extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Create',
+      onTap: () => _showCreateOptions(context),
+      excludeSemantics: true,
       child: Pressable(
         onTap: () => _showCreateOptions(context),
         scale: 0.92,
+        // The ring, in the page's own colour, is what makes the button read
+        // as sitting on the menu bar rather than floating over it.
         child: Container(
-          width: 62,
-          height: 62,
+          width: size,
+          height: size,
+          padding: const EdgeInsets.all(_ring),
           decoration: BoxDecoration(
-            // The lime as a fill, with near-black on it — the same pairing as
-            // the logo, and legible on both the light and the dark canvas.
-            color: c.highlight,
+            color: c.surface,
             shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                  color: c.scrim.withValues(alpha: 0.18),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8)),
-            ],
+            border: Border.all(color: c.rule),
           ),
-          child: Icon(Icons.add_rounded, color: c.onHighlight, size: 30),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              // The lime as a fill, with near-black on it: the same pairing as
+              // the logo, legible on both the light and the dark canvas.
+              color: c.highlight,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.add_rounded, color: c.onHighlight, size: 28),
+          ),
         ),
       ),
     );

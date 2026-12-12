@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import '../utils/ride_price.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../utils/money.dart';
 import '../theme/app_typography.dart';
 import 'package:flutter/services.dart';
@@ -7,50 +10,128 @@ import 'package:share_plus/share_plus.dart';
 import '../utils/share_sheet.dart';
 import 'package:dio/dio.dart' show Options;
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+import '../services/api_live.dart';
 import '../services/api_service.dart';
+import '../services/live_ride_session.dart';
+import '../services/live_socket.dart';
+import '../services/session.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../services/auth_service.dart';
-import '../widgets/chat_widget.dart';
 import '../widgets/rating_dialog.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
-import 'package:intl/intl.dart';
 import '../utils/snackbar_helper.dart';
+import '../utils/api_errors.dart';
 import 'edit_ride_screen.dart';
 import 'rider_profile_screen.dart';
 import 'group_live_map_screen.dart';
+import 'ride_route_screen.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/avatar.dart';
+import '../widgets/garage/vehicle_card.dart' show RiderVehicleLine;
 import '../widgets/motion.dart';
 import '../widgets/ride_rules.dart';
-import '../widgets/on_road_pill.dart';
+import '../widgets/ride/ride_bar_kind.dart';
+import '../widgets/ride/rate_riders_sheet.dart';
+import '../widgets/ride/ride_complete_sheet.dart';
+import '../widgets/ride/ride_page_parts.dart';
+import '../widgets/live/live_ride_panel.dart';
+import '../widgets/live/ride_chat_page.dart';
+import '../utils/itinerary_titles.dart';
+import '../utils/ride_schedule.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
 import 'chat_screen.dart';
 import 'expenses_screen.dart';
+import 'ride_recap_screen.dart';
 
 class RideDetailsScreen extends StatefulWidget {
   final String rideId;
 
-  const RideDetailsScreen({super.key, required this.rideId});
+  /// Opens the ride's chat on top once the ride has loaded, for a host or a
+  /// member. Used when a chat notification or push is tapped.
+  final bool openChat;
+
+  const RideDetailsScreen({super.key, required this.rideId, this.openChat = false});
 
   @override
   State<RideDetailsScreen> createState() => _RideDetailsScreenState();
 }
 
-class _RideDetailsScreenState extends State<RideDetailsScreen> {
+/// Height of the cover before the ride, under the status bar.
+const double _heroHeight = 196;
+
+/// Height of the cover once the ride is on the road: the live card matters
+/// more than the photo then.
+const double _liveHeroHeight = 112;
+
+/// How far the white card rides up over the cover.
+const double _cardOverlap = 24;
+
+/// The pinned row of round buttons, below the status bar.
+const double _barRow = AppTouch.min + AppSpacing.xs;
+
+/// A cover chip's height, rounded up, for working out when it would reach the
+/// pinned buttons.
+const double _chipHeight = 28;
+
+/// Scroll offsets, independent of the status bar (it adds to both the cover
+/// and the pinned bar): where the bar turns solid, and where the cover chips
+/// have finished fading, just before they would pass under the buttons.
+const double _beforeSolidAt = _heroHeight - _cardOverlap - _barRow;
+const double _liveSolidAt = _liveHeroHeight - _barRow;
+const double _beforeChipsGoneAt =
+    _heroHeight - _cardOverlap - AppSpacing.sm - _chipHeight - _barRow;
+const double _liveChipGoneAt =
+    _liveHeroHeight - AppSpacing.sm - _chipHeight - _barRow;
+
+class _RideDetailsScreenState extends State<RideDetailsScreen>
+    with WidgetsBindingObserver {
   final ApiService _apiService = ApiService();
   final AuthService _authService = AuthService();
-  
+
   Map<String, dynamic>? _ride;
   List<dynamic> _requests = [];
   Map<String, dynamic>? _userRequest;
   bool _isLoading = true;
   bool _isGenerating = false;
-  bool _isFavorite = false;
   String? _userId;
+
+  /// Who the viewer has rated on this ride (ratee id to stars, 0 when the
+  /// stars are not known), once the ride is completed. Null until loaded, or
+  /// when the ratings could not be read: the rate buttons then stay offered.
+  Map<String, int>? _myRatings;
+
+  final ScrollController _scroll = ScrollController();
+
+  /// The page's scroll offset, for the pinned bar and the cover chips.
+  final ValueNotifier<double> _offset = ValueNotifier<double>(0);
+
+  // ─── Live ride ties ───────────────────────────────────────────────────────
+
+  final LiveRideSession _live = LiveRideSession.instance;
+
+  /// Ride-chat messages by others the viewer has not read, from the server
+  /// and then counted up from the socket while this page is open.
+  int _unreadChat = 0;
+
+  /// The ride chat is open on top: its messages are being read.
+  bool _chatOpen = false;
+
+  /// The full live map is open on top: the card's small map steps aside, so
+  /// only one Google map is alive.
+  bool _fullMapOpen = false;
+
+  /// Counts chat messages while the page is open. Members only.
+  LiveSocket? _chatSocket;
+  bool _chatSocketAsked = false;
+
+  /// Whether this page can be seen: false under another full page.
+  bool _visible = true;
+  bool _restoredFloat = false;
 
   String _displayName(Map<String, dynamic>? user, [String fallback = 'User']) =>
       userName(user, fallback: fallback);
@@ -58,35 +139,212 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      if (_scroll.hasClients) _offset.value = _scroll.offset;
+    });
+    _live.addListener(_tieToLive);
+    WidgetsBinding.instance.addObserver(this);
     _loadInitialData();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Turns false once another page covers this one, true when it is back.
+    _visible = TickerMode.of(context);
+    _tieToLive();
+  }
+
+  @override
+  void dispose() {
+    _live.removeListener(_tieToLive);
+    WidgetsBinding.instance.removeObserver(this);
+    _live.unblockFloat(this);
+    _chatSocket?.socket.emit('leaveRideLive', widget.rideId);
+    _chatSocket?.close();
+    _scroll.dispose();
+    _offset.dispose();
+    super.dispose();
+  }
+
+  /// While this page is in front: no floating map window over it when it is
+  /// the live ride's page or shows its own small map.
+  void _tieToLive() {
+    final ride = _ride;
+    // The session heard a newer status than this page shows (the host
+    // paused or resumed): read the ride again.
+    final heard = _live.statusOf(widget.rideId);
+    if (ride != null &&
+        heard != null &&
+        heard != _reloadedFor &&
+        heard != '${ride['status'] ?? ''}'.toLowerCase()) {
+      // Once per status heard, so a server that still says otherwise
+      // cannot set off a loop of reloads.
+      _reloadedFor = heard;
+      _reloadRide();
+    }
+    final inRide = _isHost || _isMember;
+    final ownMap = ride != null && inRide && _isMoving(ride);
+    if (_visible && (ownMap || _live.rideId == widget.rideId)) {
+      _live.blockFloat(this);
+    } else {
+      _live.unblockFloat(this);
+    }
+  }
+
+  static bool _isMoving(Map ride) => const {'ongoing', 'in_progress', 'started'}
+      .contains('${ride['status'] ?? ''}'.toLowerCase());
+
+  /// Listens for new ride-chat messages, to count them on the Chat tile.
+  Future<void> _watchChat() async {
+    if (_chatSocketAsked) return;
+    _chatSocketAsked = true;
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    _chatSocket = live;
+    // The live room, not the chat's: joining the chat room would count this
+    // phone as reading the chat, and the server would send no chat pushes.
+    live.socket.on('connect', (_) => live.socket.emit('joinRideLive', widget.rideId));
+    live.socket.on('rideMessage', _onChatMessage);
+    live.socket.on('rideStatus', _onRideStatus);
+    // Back from the background: the ride may have been paused or resumed,
+    // and what came meanwhile is in the server's count.
+    live.leaveWhileAway();
+    live.start();
+  }
+
+  /// Back from the background: the ride may have been paused or resumed
+  /// meanwhile, and messages counted on the server.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _ride != null) _reloadRide();
+  }
+
+  /// The host paused, resumed, finished or called off the ride: the pill,
+  /// the live card, the bottom bar and the host's actions all follow.
+  void _onRideStatus(dynamic data) {
+    if (!mounted || data is! Map) return;
+    if ('${data['rideId'] ?? ''}' != widget.rideId) return;
+    final status = '${data['status'] ?? ''}';
+    if (status.isNotEmpty) _live.noteStatus(widget.rideId, status);
+    _reloadRide();
+  }
+
+  bool _reloading = false;
+  bool _reloadAgain = false;
+  String? _reloadedFor;
+
+  /// Reads the ride again, one load at a time.
+  Future<void> _reloadRide() async {
+    if (_reloading) {
+      _reloadAgain = true;
+      return;
+    }
+    _reloading = true;
+    try {
+      do {
+        _reloadAgain = false;
+        await _fetchRideDetails();
+      } while (_reloadAgain && mounted);
+    } finally {
+      _reloading = false;
+    }
+  }
+
+  void _onChatMessage(dynamic data) {
+    if (!mounted || data is! Map || _chatOpen) return;
+    // Reading this ride's chat, wherever it was opened from (the full map
+    // too): nothing is unread.
+    if (_live.isReadingChat(widget.rideId)) return;
+    final rideId = data['rideId']?.toString();
+    if (rideId != null && rideId != widget.rideId) return;
+    final sender = data['sender'];
+    final senderId = (sender is Map ? sender['id'] : data['senderId'])?.toString();
+    if (senderId == null || senderId == _userId) return;
+    setState(() => _unreadChat++);
+  }
+
+  Future<void> _refreshUnread() async {
+    try {
+      final res = await _apiService.getRideDetails(widget.rideId);
+      if (mounted && !_chatOpen) {
+        setState(() => _unreadChat = unreadChatCountOf(res.data));
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadInitialData() async {
     // The ride must still load if the profile request fails.
     try {
       final user = await _authService.getUser();
-      _userId = user['id'];
-    } catch (_) {}
+      _userId = user['id']?.toString();
+    } catch (_) {
+      // Offline or the profile call failed: who is signed in is still known.
+      _userId = _live.myId;
+      if (_userId == null) {
+        try {
+          _userId = await const FlutterSecureStorage().read(key: Session.userIdKey);
+        } catch (_) {}
+      }
+    }
     await _fetchRideDetails();
+    _openChatIfAsked();
+  }
+
+  /// Runs once, after the first load. Only someone in the ride gets its chat,
+  /// the same people the Chat tile is shown to.
+  void _openChatIfAsked() {
+    if (!widget.openChat || !mounted) return;
+    if (_ride == null) return;
+    if (!_isHost && !_isMember) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openRideChat();
+    });
   }
 
   Future<void> _fetchRideDetails() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
       final response = await _apiService.getRideDetails(widget.rideId);
       final ride = response.data;
-      
+      if (!mounted) return;
+
       setState(() {
         _ride = ride;
+        if (!_chatOpen) _unreadChat = unreadChatCountOf(ride);
       });
+
+      final inRide = _isHost || _isMember;
+      // Without knowing who I am, "not a member" means nothing: say nothing
+      // rather than drop a ride the session is running.
+      if (ride is Map<String, dynamic> && _userId != null) {
+        _live.considerRide(ride, member: inRide);
+      }
+      if (!_restoredFloat) {
+        _restoredFloat = true;
+        // Opening the ride's page brings back a floating window closed earlier.
+        _live.restoreFloat(widget.rideId);
+      }
+      _tieToLive();
+      if (inRide) _watchChat();
+
+      if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') {
+        await _fetchMyRatings();
+      }
 
       if (ride['driver']['id'] == _userId) {
         final reqResponse = await _apiService.getRideRequests(widget.rideId);
-        setState(() => _requests = reqResponse.data);
+        if (mounted) setState(() => _requests = reqResponse.data);
       } else {
         try {
           final myReqResponse = await _apiService.getMyRequestForRide(widget.rideId);
           final myReqData = myReqResponse.data;
+          if (!mounted) return;
           setState(() {
             if (myReqData != null && myReqData is Map<String, dynamic> && myReqData.containsKey('id')) {
               _userRequest = myReqData;
@@ -102,41 +360,76 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// Reads who the viewer already rated on this ride, so the page never asks
+  /// to rate someone twice. A failure leaves what is known as it was.
+  Future<void> _fetchMyRatings() async {
+    try {
+      final response = await _apiService.getRideRatings(widget.rideId);
+      final mine = myRatingsByRatee(response.data, _userId);
+      if (!mounted) return;
+      setState(() {
+        // Keep ratings given in this session that the read may not show yet.
+        _myRatings = {...?_myRatings, ...mine};
+      });
+    } catch (_) {}
+  }
+
+  /// A rating landed, or the server said it was already there.
+  void _markRated(String rateeId, int stars) {
+    if (!mounted) return;
+    setState(() {
+      final known = _myRatings?[rateeId];
+      _myRatings = {
+        ...?_myRatings,
+        rateeId: stars > 0 ? stars : (known ?? 0),
+      };
+    });
+  }
+
+  /// Whether the viewer has nobody left to rate on this completed ride.
+  bool get _ratedEveryone {
+    final mine = _myRatings;
+    if (_isHost) {
+      final ids = [
+        for (final p in _passengers)
+          if ('${p['id'] ?? ''}'.isNotEmpty) '${p['id']}',
+      ];
+      if (ids.isEmpty) return true;
+      return mine != null && ids.every(mine.containsKey);
+    }
+    final host = '${_driver['id'] ?? ''}';
+    return mine != null && host.isNotEmpty && mine.containsKey(host);
   }
 
   Future<void> _showRegenerateDialog() async {
     final TextEditingController instructionsController = TextEditingController();
-    
+
     await showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Row(
-          children: [
-            Text('✨ ', style: TextStyle(fontSize: 24)),
-            Flexible(child: Text('Regenerate Itinerary', style: TextStyle(fontWeight: FontWeight.w700))),
-          ],
-        ),
+        title: const Text('Regenerate itinerary'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Add custom instructions to personalize your AI-generated itinerary',
-              style: TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.bold),
+            Text(
+              'Add instructions to shape the new plan.',
+              style: AppTypography.callout.copyWith(color: context.c.ink2),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: AppSpacing.md),
             TextField(
               controller: instructionsController,
               maxLines: 4,
+              style: AppTypography.body.copyWith(color: context.c.ink),
               decoration: InputDecoration(
-                labelText: 'Custom Instructions',
-                hintText: 'e.g., Prioritize vegetarian cuisine, include rest periods...',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                labelText: 'Instructions',
+                hintText: 'For example: vegetarian food, a rest stop every 2 hours',
                 filled: true,
-                fillColor: Colors.grey[50],
+                fillColor: context.c.surfaceSunken,
               ),
             ),
           ],
@@ -144,18 +437,14 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 1.0)),
+            child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () {
               Navigator.pop(context);
               _generateItinerary(instructionsController.text);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: context.c.brand,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            child: const Text('GENERATE', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 1.0)),
+            child: const Text('Generate'),
           ),
         ],
       ),
@@ -172,29 +461,34 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
       );
       await _fetchRideDetails();
       if (mounted) {
-        showSuccess(context, 'AI Itinerary generated!');
+        showSuccess(context, 'Itinerary ready');
       }
     } catch (e) {
       if (mounted) {
-        showError(context, 'AI Generation failed: $e');
+        showError(context, 'Could not plan the itinerary: $e');
       }
     } finally {
-      setState(() => _isGenerating = false);
+      if (mounted) setState(() => _isGenerating = false);
     }
   }
 
-  Future<void> _sendJoinRequest() async {
+  /// Sends the request and says whether it went. On failure the bar stays on
+  /// "Request to join" and only the error is shown. A signed-out viewer's 401
+  /// ends the session, which already takes the app back to sign-in.
+  Future<bool> _sendJoinRequest() async {
     try {
       final res = await _apiService.requestJoinRide(widget.rideId);
+      if (!mounted) return true;
       // Optimistically mark as sent so button updates immediately
-      setState(() => _userRequest = (res.data is Map) ? res.data : {'status': 'pending'});
+      setState(() => _userRequest = (res.data is Map) ? (res.data as Map).cast<String, dynamic>() : {'status': 'pending'});
       _fetchRideDetails();
+      return true;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to send request: $e')),
-        );
+        showError(context,
+            serverMessage(e, fallback: "Couldn't send the request. Try again."));
       }
+      return false;
     }
   }
 
@@ -203,6 +497,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
       await _apiService.handleRideRequest(requestId, status);
       _fetchRideDetails();
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Action failed: $e')),
       );
@@ -235,13 +530,15 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     try {
       if (action == 'start') await _apiService.startRide(widget.rideId);
       if (action == 'complete') {
-        await _apiService.completeRide(widget.rideId);
+        final done = await _apiService.completeRide(widget.rideId);
         if (mounted) {
            await showDialog(
              context: context,
-             builder: (_) => const _RideCompleteSheet(points: 100),
+             builder: (_) =>
+                 RideCompleteSheet(points: ridePointsAwarded(done.data)),
            );
         }
+        if (mounted) await _openRecap();
         // Show rating dialog for driver (if user is passenger) or passengers (if user is driver)
         _fetchRideDetails(); // refresh ride data
       }
@@ -250,18 +547,18 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
       if (action == 'resume') await _apiService.resumeRide(widget.rideId);
       if (action == 'reset') await _apiService.resetRide(widget.rideId);
       if (action == 'delete') {
+        if (!mounted) return;
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-            title: const Text('Delete Ride? 🛑', style: TextStyle(fontWeight: FontWeight.w700)),
-            content: const Text('This will permanently delete the ride and notify all passengers.', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: const Text('Delete this ride?'),
+            content: const Text('This permanently deletes the ride and tells everyone on it.'),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCEL', style: TextStyle(fontWeight: FontWeight.w700))),
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep ride')),
               TextButton(
-                onPressed: () => Navigator.pop(context, true), 
-                style: TextButton.styleFrom(foregroundColor: Colors.red),
-                child: const Text('DELETE', style: TextStyle(fontWeight: FontWeight.w700)),
+                onPressed: () => Navigator.pop(context, true),
+                style: TextButton.styleFrom(foregroundColor: context.c.bad),
+                child: const Text('Delete'),
               ),
             ],
           ),
@@ -279,986 +576,1351 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
       }
       _fetchRideDetails();
     } catch (e) {
-       showError(context, 'Failed to $action ride');
+      if (mounted) showError(context, 'Failed to $action ride');
     }
   }
 
-  // ─── Status helpers ───────────────────────────────────────────────────────
+  // ─── Who is looking ───────────────────────────────────────────────────────
 
-  Color get _statusColor {
-    switch (_ride!['status']) {
-      case 'ongoing': return context.c.ok;
-      case 'completed': return const Color(0xFF6366F1);
-      case 'cancelled': return Colors.red;
-      case 'paused': return const Color(0xFFF59E0B);
-      default: return context.c.brand;
-    }
+  Map<String, dynamic> get _driver {
+    final d = _ride?['driver'];
+    return d is Map ? d.cast<String, dynamic>() : const <String, dynamic>{};
   }
 
-  String get _statusLabel {
-    final s = (_ride!['status'] ?? 'scheduled').toString();
-    return s[0].toUpperCase() + s.substring(1);
+  List<Map<String, dynamic>> get _passengers {
+    final list = _ride?['passengers'];
+    if (list is! List) return const [];
+    return [for (final p in list) if (p is Map) p.cast<String, dynamic>()];
   }
 
-  String _fmtDate(String? raw) {
-    if (raw == null || raw.isEmpty) return '';
-    try {
-      final dt = DateTime.parse(raw).toLocal();
-      return DateFormat('d MMM yyyy').format(dt);
-    } catch (_) { return raw; }
+  bool get _isHost {
+    final me = _userId;
+    if (me == null || me.isEmpty) return false;
+    return _driver['id'] != null && '${_driver['id']}' == me;
   }
+
+  bool get _isMember {
+    final me = _userId;
+    if (me == null || me.isEmpty) return false;
+    return _passengers.any((p) => p['id'] != null && '${p['id']}' == me);
+  }
+
+  String _firstName(Map<String, dynamic> user) {
+    final name = _displayName(user, 'Rider');
+    return name.split(RegExp(r'\s+')).first;
+  }
+
+  // ─── Build ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return Scaffold(body: Center(child: CircularProgressIndicator(color: context.c.brand)));
-    if (_ride == null) return const Scaffold(body: Center(child: Text('Ride not found')));
+    final c = context.c;
+    if (_ride == null) {
+      return Scaffold(
+        backgroundColor: c.surface,
+        appBar: AppBar(backgroundColor: c.surface, elevation: 0),
+        body: Center(
+          child: _isLoading
+              ? CircularProgressIndicator(color: c.brand)
+              : Text('Ride not found',
+                  style: AppTypography.body.copyWith(color: c.ink2)),
+        ),
+      );
+    }
 
-    final isDriver   = _ride!['driver']['id'] == _userId;
-    final passengers = (_ride!['passengers'] as List);
-    final isPassenger = passengers.any((p) => p['id'] == _userId);
-    final driverName = _displayName(_ride!['driver']);
-    final itinerary  = _ride!['itinerary'];
-    final dailyPlan  = (itinerary is Map ? itinerary['dailyPlan'] as List? : null) ?? [];
-    final description = _ride!['description'] ?? '';
-    final hasDescription = description.toString().isNotEmpty;
-    final rules = rideRules(_ride!['rules']);
-
-    final inRide = isDriver || isPassenger;
-    final isOngoing = _ride!['status'] == 'ongoing';
-    final isRejected = (_ride!['adminStatus']?.toString() ?? 'active') == 'rejected';
-    final rejectionReason = _ride!['adminRejectionReason']?.toString() ?? '';
+    final ride = _ride!;
+    final isHost = _isHost;
+    final isMember = _isMember;
+    final inRide = isHost || isMember;
+    final isRejected = (ride['adminStatus']?.toString() ?? 'active') == 'rejected';
+    final live = inRide && rideIsOnRoad(ride);
+    final top = MediaQuery.paddingOf(context).top;
 
     return Scaffold(
-      backgroundColor: context.c.surface,
-      floatingActionButton: (inRide && isOngoing)
-          ? _LiveMapFab(
-              onTap: () {
-                final allParticipants = [
-                  _ride!['driver'] as Map<String, dynamic>,
-                  ...(passengers.cast<Map<String, dynamic>>()),
-                ];
-                Navigator.push(
-                  context,
-                  PageRouteBuilder(
-                    pageBuilder: (_, __, ___) => GroupLiveMapScreen(
-                      rideId: widget.rideId,
-                      participants: allParticipants,
-                      currentUserId: _userId,
-                      destinationName: _ride?['destination'] as String?,
-                      originName: _ride?['origin'] as String?,
-                    ),
-                    transitionsBuilder: (_, anim, __, child) => SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 1),
-                        end: Offset.zero,
-                      ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
-                      child: child,
-                    ),
-                    transitionDuration: const Duration(milliseconds: 380),
-                  ),
-                );
-              },
-            )
-          : null,
+      backgroundColor: c.surface,
       body: Opacity(
         opacity: isRejected ? 0.75 : 1.0,
         child: Column(
-        children: [
-          Expanded(
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                // ── AppBar ──────────────────────────────────────────────────
-                SliverAppBar(
-                  pinned: true,
-                  backgroundColor: context.c.surface,
-                  elevation: 0,
-                  leading: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle),
-                        child: Icon(Icons.arrow_back_ios_new_rounded, size: 16, color: context.c.onBrand),
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  RefreshIndicator(
+                    color: c.brand,
+                    onRefresh: _fetchRideDetails,
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      physics: const AlwaysScrollableScrollPhysics(
+                          parent: BouncingScrollPhysics()),
+                      child: live
+                          ? _buildLive(context, ride, isHost: isHost, isRejected: isRejected)
+                          : _buildBefore(context, ride,
+                              isHost: isHost, isMember: isMember, isRejected: isRejected),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _topBar(ride, isHost: isHost, live: live, top: top),
+                  ),
+                ],
+              ),
+            ),
+            _buildBottomBar(isHost, isMember),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The bar pinned over the top of the page.
+  ///
+  /// Clear while the cover is behind it, so the buttons sit on the photo.
+  /// Once the white card reaches it, it fades to a solid surface with a
+  /// hairline, shows the ride's name, and the buttons take the quiet style:
+  /// nothing scrolls visibly under the status bar or the buttons after that.
+  Widget _topBar(Map<String, dynamic> ride,
+      {required bool isHost, required bool live, required double top}) {
+    final c = context.c;
+    final reduced = prefersReducedMotion(context);
+    final darkTheme = Theme.of(context).brightness == Brightness.dark;
+    // A real photo gets a scrim at its top (see [_hero]), so light icons read
+    // on it. The drawn placeholder follows the theme, as does the solid bar.
+    final overPhoto = rideCoverUrl(ride).isNotEmpty;
+    return ValueListenableBuilder<double>(
+      valueListenable: _offset,
+      builder: (context, offset, _) {
+        final solid = offset >= (live ? _liveSolidAt : _beforeSolidAt);
+        final lightIcons = solid ? darkTheme : (overPhoto || darkTheme);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: lightIcons
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark,
+          child: SizedBox(
+            height: top + _barRow,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !solid,
+                    child: AnimatedOpacity(
+                      key: const Key('ride-top-bar-fill'),
+                      opacity: solid ? 1 : 0,
+                      duration: reduced ? Duration.zero : AppDuration.fast,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          border: Border(bottom: BorderSide(color: c.rule)),
+                        ),
                       ),
                     ),
                   ),
-                  title: Text(
-                    'Trip Journal',
-                    style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 17, color: context.c.ink),
-                  ),
-                  centerTitle: true,
-                  actions: [
-                    if (_ride?['shareToken'] != null)
-                      Builder(
-                        // Its own context: iOS anchors the share sheet to this button.
-                        builder: (button) => IconButton(
-                          icon: Icon(Icons.share_rounded, color: context.c.brand, size: 22),
-                          tooltip: 'Share ride',
-                          onPressed: () => _shareRide(shareOriginOf(button)),
-                        ),
-                      ),
-                    if (isDriver)
-                      PopupMenuButton<String>(
-                        icon: Icon(Icons.more_vert_rounded, color: context.c.ink, size: 22),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        onSelected: (value) async {
-                          if (value == 'edit') {
-                            final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
-                            if (result == true) _fetchRideDetails();
-                          } else if (value == 'complete') {
-                            if (await _confirmComplete() && mounted) {
-                              _updateRideStatus('complete');
-                            }
-                          } else {
-                            _updateRideStatus(value);
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          // Ending the ride lives here, not on a button under
-                          // the thumb all day: it is used once, at the end.
-                          if (_ride!['status'] == 'ongoing')
-                            const PopupMenuItem(value: 'complete', child: Row(children: [Icon(Icons.check_circle_outline_rounded, size: 18), SizedBox(width: 10), Text('Complete Ride')])),
-                          const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_rounded, size: 18), SizedBox(width: 10), Text('Edit Ride')])),
-                          if (_ride!['status'] == 'ongoing' || _ride!['status'] == 'paused')
-                            const PopupMenuItem(value: 'reset', child: Row(children: [Icon(Icons.restart_alt_rounded, size: 18), SizedBox(width: 10), Text('Reset Ride')])),
-                          if (_ride!['status'] != 'cancelled' && _ride!['status'] != 'completed')
-                            const PopupMenuItem(value: 'cancel', child: Row(children: [Icon(Icons.cancel_outlined, size: 18, color: Colors.orange), SizedBox(width: 10), Text('Cancel Ride')])),
-                          const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline_rounded, size: 18, color: Colors.red), SizedBox(width: 10), Text('Delete Ride', style: TextStyle(color: Colors.red))])),
-                        ],
-                      ),
-                    const SizedBox(width: 4),
-                  ],
                 ),
-
-                // ── Rejection Banner ────────────────────────────────────────
-                if (isRejected)
-                  SliverToBoxAdapter(
-                    child: Container(
-                      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: context.c.badWash,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE53935).withOpacity(0.35)),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.block_rounded, color: Color(0xFFE53935), size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Removed by Admin',
-                                  style: TextStyle(
-                                    color: Color(0xFFE53935),
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                if (rejectionReason.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    rejectionReason,
-                                    style: const TextStyle(
-                                      color: Color(0xFFB71C1C),
-                                      fontSize: 12,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                // ── Content ─────────────────────────────────────────────────
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // ── Action chips ─────────────────────────────────────
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-                        child: Row(
-                          children: [
-                            // Chat and Expenses belong to the ride, so they only
-                            // appear once you are in it. The Chat chip used to
-                            // render disabled — grey on grey, still looking
-                            // tappable — and Expenses was always enabled, which
-                            // let a non-member open the ride's money.
-                            if (inRide) ...[
-                              _actionChip(
-                                icon: Icons.chat_bubble_rounded,
-                                label: 'Chat',
-                                onTap: _openRideChat,
-                              ),
-                              const SizedBox(width: AppSpacing.xs + 2),
-                              _actionChip(
-                                icon: Icons.receipt_long_rounded,
-                                label: 'Expenses',
-                                onTap: () => Navigator.push(
-                                  context,
-                                  fadeThroughRoute(ExpensesScreen(
-                                    ride: _ride!,
-                                    rideId: widget.rideId,
-                                    myId: '$_userId',
-                                    canEdit: inRide,
-                                  )),
-                                ),
-                              ),
-                            ],
-                            const Spacer(),
-                            // Status badge. A ride on the road says so once,
-                            // under the photo.
-                            if (!isOngoing)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.sm, vertical: 6),
-                              decoration: BoxDecoration(
-                                  color: _statusColor.withValues(alpha: 0.12),
-                                  borderRadius: AppRadius.pillR),
-                              child: Text(_statusLabel,
-                                  style: AppTypography.dmSans(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: _statusColor)),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // ── Hero ─────────────────────────────────────────────
-                      // Full-bleed and 200pt, down from a 240pt inset card with
-                      // a 24pt radius. Bleeding it to the edges reads larger
-                      // while occupying less, and it stops the screen opening
-                      // with a band of white on three sides.
-                      Hero(
-                        tag: 'ride-image-${widget.rideId}',
-                        child: SizedBox(
-                          height: 200,
-                          width: double.infinity,
-                          // The ride's own photo, or the drawn placeholder.
-                          // It used to borrow a stock photograph by matching
-                          // the destination's name, which showed riders a
-                          // picture of somewhere the ride might not go.
-                          child: RideCover(
-                            ride: _ride,
-                            height: 200,
-                            width: double.infinity,
-                          ),
-                        ),
-                      ),
-
-                      // ── Headline block ───────────────────────────────────
-                      // Was a shadowed card floating over the image, then a
-                      // second labelled card for the host, then a third for the
-                      // description. Three containers, three shadows, ~600pt to
-                      // carry five facts. Flat on the surface, hairline
-                      // separated, the host and the journey now sit above the
-                      // fold instead of below it.
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                            AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                // Seats stop mattering once the ride has set
-                                // off: joining is closed.
-                                if (isOngoing)
-                                  const OnRoadPill()
-                                else ...[
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: AppSpacing.xs, vertical: 3),
-                                  decoration: BoxDecoration(
-                                      color: context.c.brandWash,
-                                      borderRadius: AppRadius.chipR),
-                                  child: Text(
-                                    '${_ride!['seatsAvailable'] ?? 0} seats left',
-                                    style: AppTypography.caption
-                                        .copyWith(color: context.c.brand),
-                                  ),
-                                ),
-                                const SizedBox(width: AppSpacing.xs - 2),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: AppSpacing.xs, vertical: 3),
-                                  decoration: BoxDecoration(
-                                      color: _statusColor.withValues(alpha: 0.12),
-                                      borderRadius: AppRadius.chipR),
-                                  child: Text(_statusLabel,
-                                      style: AppTypography.caption
-                                          .copyWith(color: _statusColor)),
-                                ),
-                                ],
-                                const Spacer(),
-                                Text(
-                                  '₹${formatRupees(_ride!["pricePerSeat"])}',
-                                  style: AppTypography.title
-                                      .copyWith(color: context.c.ink),
-                                ),
-                                const SizedBox(width: 3),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  child: Text(ridePriceType(_ride).tag,
-                                      style: AppTypography.footnote
-                                          .copyWith(color: context.c.ink3)),
-                                ),
-                                // What "budget" or "cost" commits a rider to.
-                                // Behind an icon: it matters once, not on
-                                // every look at the ride.
-                                IconButton(
-                                  onPressed: _showPriceInfo,
-                                  tooltip: 'What this amount means',
-                                  iconSize: 18,
-                                  color: context.c.ink3,
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                      minWidth: AppTouch.iosMin,
-                                      minHeight: AppTouch.iosMin),
-                                  icon: const Icon(Icons.info_outline_rounded),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              _ride!['name'] ?? _ride!['destination'] ?? 'Trip',
-                              style: AppTypography.display
-                                  .copyWith(color: context.c.ink),
-                            ),
-                            const SizedBox(height: AppSpacing.xxs),
-                            Text(
-                              '${_ride!['origin'] ?? ''}  →  ${_ride!['destination'] ?? ''}',
-                              style: AppTypography.body
-                                  .copyWith(color: context.c.ink2),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${_fmtDate(_ride!['departureDate'])}  ·  ${(_ride!['transportMode'] ?? 'Car').toString().capitalize()}',
-                              style: AppTypography.footnote
-                                  .copyWith(color: context.c.ink3),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      Divider(height: 1, thickness: 1, color: context.c.ruleSoft),
-
-                      // ── Host ─────────────────────────────────────────────
-                      // The "HOSTED BY" overline cost a row plus 12pt of gap to
-                      // label a row whose avatar already says what it is.
-                      InkWell(
-                        onTap: () => Navigator.push(
-                            context,
-                            fadeThroughRoute(RiderProfileScreen(
-                                    userId: _ride!['driver']['id'],
-                                    knownName: driverName))),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.md,
-                              vertical: AppSpacing.xs),
-                          child: Row(
-                            children: [
-                              Avatar(
-                                size: 38,
-                                imageUrl: _ride!['driver']['profilePicture']
-                                    ?.toString(),
-                                name: driverName,
-                              ),
-                              const SizedBox(width: AppSpacing.sm),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(driverName,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppTypography.bodyStrong
-                                                  .copyWith(color: context.c.ink)),
-                                        ),
-                                        const SizedBox(width: AppSpacing.xxs),
-                                        Icon(Icons.verified_rounded,
-                                            size: 14, color: context.c.ok),
-                                      ],
-                                    ),
-                                    Text(
-                                      'Host  ·  ★ 4.8  ·  ${passengers.length} trips',
-                                      style: AppTypography.footnote
-                                          .copyWith(color: context.c.ink3),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              // Message the host directly. Only for someone
-                              // actually on the ride — a stranger who has not
-                              // been accepted has no business DMing the
-                              // organiser, and the gateway would reject it.
-                              if (isPassenger)
-                                Pressable(
-                                  onTap: _openHostChat,
-                                  scale: 0.9,
-                                  child: Container(
-                                    width: AppTouch.iosMin,
-                                    height: AppTouch.iosMin,
-                                    alignment: Alignment.center,
-                                    child: Container(
-                                      padding: const EdgeInsets.all(7),
-                                      decoration: BoxDecoration(
-                                        color: context.c.brandWash,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                            color: context.c.brand
-                                                .withValues(alpha: 0.4)),
-                                      ),
-                                      child: Icon(
-                                          Icons.chat_bubble_outline_rounded,
-                                          size: 16,
-                                          color: context.c.brand),
-                                    ),
-                                  ),
-                                ),
-                              if (!isDriver)
-                                IconButton(
-                                  onPressed: () => showModerationSheet(
-                                    context,
-                                    targetUserId: _ride!['driver']['id'],
-                                    targetName: driverName,
-                                    onActionDone: _fetchRideDetails,
-                                  ),
-                                  tooltip: 'More',
-                                  iconSize: 18,
-                                  color: context.c.ink3,
-                                  constraints: const BoxConstraints(
-                                      minWidth: AppTouch.iosMin,
-                                      minHeight: AppTouch.iosMin),
-                                  icon: const Icon(Icons.more_horiz_rounded),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      Divider(height: 1, thickness: 1, color: context.c.ruleSoft),
-
-                      // ── The Journey (description) ─────────────────────────
-                      if (hasDescription) ...[
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                              AppSpacing.sm, AppSpacing.md, AppSpacing.xxs),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('About this trip',
-                                  style: AppTypography.heading
-                                      .copyWith(color: context.c.ink)),
-                              const SizedBox(height: AppSpacing.xxs),
-                              Text(
-                                description.toString(),
-                                style: AppTypography.body
-                                    .copyWith(color: context.c.ink2),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      // ── Rules ────────────────────────────────────────────
-                      // What the host asks of everyone, read before booking.
-                      if (rules.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                              AppSpacing.md, AppSpacing.md, AppSpacing.xxs),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Rules',
-                                  style: AppTypography.heading
-                                      .copyWith(color: context.c.ink)),
-                              const SizedBox(height: AppSpacing.xs),
-                              RideRulesCard(rules: rules),
-                            ],
-                          ),
-                        ),
-
-                      // ── Joined Travelers ─────────────────────────────────
-                      const SizedBox(height: 20),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text('Who\'s coming',
-                                    style: AppTypography.heading
-                                        .copyWith(color: context.c.ink)),
-                                const SizedBox(width: AppSpacing.xxs + 2),
-                                Text('${passengers.length}',
-                                    style: AppTypography.heading
-                                        .copyWith(color: context.c.ink3)),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (passengers.isEmpty)
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
-                                decoration: BoxDecoration(
-                                  color: context.c.surfaceRaised,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: context.c.brandWash, width: 1.5),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(14),
-                                      decoration: BoxDecoration(color: context.c.brandWash, shape: BoxShape.circle),
-                                      child: Icon(
-                                        isDriver ? Icons.people_outline_rounded : Icons.emoji_people_rounded,
-                                        color: context.c.brand,
-                                        size: 28,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      isDriver ? 'Waiting for travelers' : 'No one yet!',
-                                      style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w800, color: context.c.ink),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      isDriver
-                                          ? 'Share this ride to attract fellow adventurers'
-                                          : 'Be the first to join this adventure!',
-                                      style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3, fontWeight: FontWeight.w500),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                ),
-                              )
-                            else
-                              Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: context.c.surfaceRaised,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        ...passengers.take(6).toList().asMap().entries.map((e) {
-                                          final p = e.value as Map<String, dynamic>;
-                                          final name = _displayName(p);
-                                          final colors = [
-                                            context.c.brand, const Color(0xFF6366F1), context.c.ok,
-                                            const Color(0xFFF59E0B), const Color(0xFFEC4899), const Color(0xFF3B82F6),
-                                          ];
-                                          return Align(
-                                            widthFactor: 0.7,
-                                            child: Container(
-                                              width: 44, height: 44,
-                                              decoration: BoxDecoration(
-                                                color: colors[e.key % colors.length],
-                                                shape: BoxShape.circle,
-                                                border: Border.all(color: context.c.surfaceRaised, width: 2.5),
-                                              ),
-                                              child: Center(
-                                                child: Text(
-                                                  name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                                  style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 15, color: context.c.onBrand),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }),
-                                        if (passengers.length > 6)
-                                          Padding(
-                                            padding: const EdgeInsets.only(left: 6),
-                                            child: Container(
-                                              width: 44, height: 44,
-                                              decoration: BoxDecoration(color: context.c.surfaceSunken, shape: BoxShape.circle, border: Border.all(color: context.c.surfaceRaised, width: 2.5)),
-                                              child: Center(child: Text('+${passengers.length - 6}', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink2))),
-                                            ),
-                                          ),
-                                        const Spacer(),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                          decoration: BoxDecoration(color: context.c.okWash, borderRadius: BorderRadius.circular(10)),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.check_circle_rounded, size: 12, color: context.c.ok),
-                                              const SizedBox(width: 4),
-                                              Text('${passengers.length} joined', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ok)),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (passengers.isNotEmpty) ...[
-                                      const SizedBox(height: 12),
-                                      const Divider(height: 1),
-                                      const SizedBox(height: 10),
-                                      ...passengers.take(3).map((p) {
-                                        final pMap = p as Map<String, dynamic>;
-                                        final name = _displayName(pMap);
-                                        final pid  = pMap['id']?.toString() ?? '';
-                                        final isMe = pid == _userId;
-                                        return Padding(
-                                          padding: const EdgeInsets.only(bottom: 8),
-                                          child: Row(
-                                            children: [
-                                              Icon(Icons.person_rounded, size: 13, color: context.c.brand),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: GestureDetector(
-                                                  onTap: pid.isNotEmpty
-                                                      ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: pid, knownName: name)))
-                                                      : null,
-                                                  child: Text(name, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: context.c.ink)),
-                                                ),
-                                              ),
-                                              if (!isMe && pid.isNotEmpty)
-                                                GestureDetector(
-                                                  onTap: () => showModerationSheet(
-                                                    context,
-                                                    targetUserId: pid,
-                                                    targetName: name,
-                                                    onActionDone: _fetchRideDetails,
-                                                  ),
-                                                  child: const Padding(
-                                                    padding: EdgeInsets.only(left: 8),
-                                                    child: Icon(Icons.more_vert_rounded, size: 16, color: Color(0xFF9CA3AF)),
-                                                  ),
-                                                )
-                                              else
-                                                Icon(Icons.chevron_right_rounded, size: 14, color: context.c.brand),
-                                            ],
-                                          ),
-                                        );
-                                      }),
-                                      if (passengers.length > 3)
-                                        Text('and ${passengers.length - 3} more...', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3, fontWeight: FontWeight.w500)),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-
-                      // ── Pending requests (driver only) ────────────────────
-                      if (isDriver && _requests.where((r) => r['status'] == 'pending').isNotEmpty) ...[
-                        const SizedBox(height: 20),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(padding: EdgeInsets.all(6), decoration: BoxDecoration(color: context.c.surface, borderRadius: BorderRadius.circular(8)), child: Icon(Icons.person_add_rounded, size: 16, color: context.c.brand)),
-                                  const SizedBox(width: 10),
-                                  Text('Join Requests', style: AppTypography.dmSans(fontSize: 15, fontWeight: FontWeight.w800)),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(6)),
-                                    child: Text('${_requests.where((r) => r['status'] == 'pending').length}', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.onBrand)),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              ..._requests.where((r) => r['status'] == 'pending').map((req) {
-                                final reqUser = req['user'] as Map<String, dynamic>?;
-                                final reqName = _displayName(reqUser);
-                                final reqUserId = reqUser?['id']?.toString() ?? '';
-                                return GestureDetector(
-                                  onTap: reqUserId.isNotEmpty
-                                      ? () => Navigator.push(context, fadeThroughRoute(RiderProfileScreen(userId: reqUserId, knownName: reqName)))
-                                      : null,
-                                  child: Container(
-                                    margin: const EdgeInsets.only(bottom: 10),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                    decoration: BoxDecoration(color: context.c.surface, borderRadius: BorderRadius.circular(14)),
-                                    child: Row(
-                                      children: [
-                                        Container(width: 36, height: 36, decoration: BoxDecoration(color: context.c.brandWash, shape: BoxShape.circle),
-                                          child: Center(child: Text(reqName.isNotEmpty ? reqName[0].toUpperCase() : '?', style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand))),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(reqName, style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
-                                          ],
-                                        )),
-                                        GestureDetector(onTap: () => _handleRequest(req['id'], 'accepted'), child: Container(padding: EdgeInsets.all(8), decoration: BoxDecoration(color: context.c.okWash, borderRadius: BorderRadius.circular(10)), child: Icon(Icons.check_rounded, color: context.c.ok, size: 18))),
-                                        const SizedBox(width: 8),
-                                        GestureDetector(onTap: () => _handleRequest(req['id'], 'rejected'), child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: context.c.badWash, borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.close_rounded, color: Colors.red, size: 18))),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      // ── Itinerary section ─────────────────────────────────
-                      const SizedBox(height: 20),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Itinerary', style: AppTypography.dmSans(fontSize: 18, fontWeight: FontWeight.w700, color: context.c.ink)),
-                                    Container(height: 3, width: 60, margin: const EdgeInsets.only(top: 4), decoration: BoxDecoration(color: context.c.brand, borderRadius: BorderRadius.circular(2))),
-                                  ],
-                                ),
-                                if (isDriver)
-                                  GestureDetector(
-                                    onTap: itinerary != null ? _showRegenerateDialog : () => _generateItinerary(),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: context.c.brandWash,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: context.c.brand.withOpacity(0.3)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.auto_awesome_rounded, size: 13, color: context.c.brand),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            _isGenerating ? 'Generating...' : itinerary != null ? 'Regenerate' : 'Generate AI',
-                                            style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.brand),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                if (!isDriver && itinerary != null)
-                                  GestureDetector(
-                                    onTap: () => Navigator.push(context, fadeThroughRoute(_ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: false, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
-                                    child: Text('View all', style: AppTypography.dmSans(fontSize: 12, fontWeight: FontWeight.w700, color: context.c.brand)),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            if (_isGenerating)
-                              Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator(color: context.c.brand)))
-                            else if (itinerary == null)
-                              Container(
-                                padding: const EdgeInsets.all(20),
-                                decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(16)),
-                                child: Row(
-                                  children: [
-                                    Container(padding: EdgeInsets.all(12), decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.map_outlined, color: context.c.brand, size: 24)),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text('No itinerary yet', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14)),
-                                          Text(isDriver ? 'Tap "Generate AI" to create one' : 'The organizer will add one soon', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            else
-                              ...dailyPlan.asMap().entries.map((entry) {
-                                final day = entry.value;
-                                final activities = (day['activities'] as List?) ?? [];
-                                final isOnlyDay = dailyPlan.length == 1;
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 10),
-                                  decoration: BoxDecoration(
-                                    color: context.c.surfaceRaised,
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: Theme(
-                                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                                    child: ExpansionTile(
-                                      initiallyExpanded: isOnlyDay,
-                                      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                                      childrenPadding: EdgeInsets.zero,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                                      collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                                      leading: Container(
-                                        width: 36, height: 36,
-                                        decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle),
-                                        child: Center(child: Text('${day['day']}', style: AppTypography.dmSans(fontWeight: FontWeight.w700, color: context.c.onBrand, fontSize: 13))),
-                                      ),
-                                      title: Text(
-                                        'Day ${day['day']}${day['title'] != null ? ' · ${day['title']}' : ''}',
-                                        style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14, color: context.c.ink),
-                                      ),
-                                      subtitle: Text(
-                                        '${activities.length} ${activities.length == 1 ? 'activity' : 'activities'}',
-                                        style: AppTypography.dmSans(fontSize: 11, color: context.c.ink3, fontWeight: FontWeight.w600),
-                                      ),
-                                      iconColor: context.c.brand,
-                                      collapsedIconColor: context.c.ink3,
-                                      children: [
-                                        if (activities.isEmpty)
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                                            child: Text('No activities listed', style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3)),
-                                          )
-                                        else
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                                            child: Column(
-                                              children: activities.asMap().entries.map((actEntry) {
-                                                final a = actEntry.value;
-                                                final isLast = actEntry.key == activities.length - 1;
-                                                final time = (a['time'] as String? ?? '').trim();
-                                                final desc = (a['description'] as String? ?? a['name'] as String? ?? a['activity'] as String? ?? '').trim();
-                                                return IntrinsicHeight(
-                                                  child: Row(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      // Time column
-                                                      SizedBox(
-                                                        width: 70,
-                                                        child: Padding(
-                                                          padding: const EdgeInsets.only(top: 2),
-                                                          child: Text(
-                                                            time,
-                                                            style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.brand),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      // Timeline dot + line
-                                                      Column(
-                                                        children: [
-                                                          Container(
-                                                            width: 8, height: 8,
-                                                            decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle),
-                                                          ),
-                                                          if (!isLast)
-                                                            Expanded(
-                                                              child: Container(width: 1.5, color: context.c.brandWash),
-                                                            ),
-                                                        ],
-                                                      ),
-                                                      const SizedBox(width: 12),
-                                                      // Description
-                                                      Expanded(
-                                                        child: Padding(
-                                                          padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
-                                                          child: Text(
-                                                            desc,
-                                                            style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, height: 1.4, fontWeight: FontWeight.w500),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                              }).toList(),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }),
-                            if (dailyPlan.isNotEmpty)
-                              GestureDetector(
-                                onTap: () => Navigator.push(context, fadeThroughRoute(_ItineraryPage(ride: _ride!, rideId: widget.rideId, isDriver: isDriver, onGenerate: _generateItinerary, onRegenerate: _showRegenerateDialog, isGenerating: _isGenerating))),
-                                child: Container(
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  decoration: BoxDecoration(
-                                    color: context.c.surfaceRaised,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: context.c.brand.withOpacity(0.3)),
-                                  ),
-                                  child: Center(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.calendar_month_rounded, size: 14, color: context.c.brand),
-                                        const SizedBox(width: 6),
-                                        Text('View full itinerary', style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: context.c.brand)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-
-                      // ── Estimated Cost ────────────────────────────────────
-                      const SizedBox(height: 20),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('ESTIMATED COST', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w800, color: context.c.ink3, letterSpacing: 1.2)),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(20), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 4))]),
-                              child: Column(
-                                children: [
-                                  _costRow(
-                                      ridePriceType(_ride) == RidePriceType.cost
-                                          ? 'Package cost per person'
-                                          : 'Est. budget per person',
-                                      '₹${formatRupees(_ride!["pricePerSeat"])}'),
-                                  const Divider(height: 20),
-                                  _costRow('Seats Available', '${_ride!['seatsAvailable']}'),
-                                  const Divider(height: 20),
-                                  _costRow('Transport', (_ride!['transportMode'] ?? 'Car').toString().capitalize()),
-                                  const Divider(height: 20),
-                                  _costRow('Status', _statusLabel, valueColor: _statusColor),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 120),
-                    ],
-                  ),
+                Positioned(
+                  top: top + AppSpacing.xxs,
+                  left: AppSpacing.xs,
+                  right: AppSpacing.xs,
+                  child: _heroButtons(isHost,
+                      quiet: solid, title: solid ? rideTitle(ride) : null),
                 ),
               ],
             ),
           ),
-          _buildBottomBar(isDriver, isPassenger),
-        ],
+        );
+      },
+    );
+  }
+
+  /// Fades [child] out as the page scrolls towards [goneAt], so a cover chip
+  /// is invisible before it could pass under the pinned buttons.
+  Widget _fadeOnScroll(double goneAt, Widget child) {
+    const span = 32.0;
+    final start = goneAt - span < 0 ? 0.0 : goneAt - span;
+    return ValueListenableBuilder<double>(
+      valueListenable: _offset,
+      builder: (context, offset, child) {
+        final double t = goneAt <= start
+            ? (offset >= goneAt ? 0.0 : 1.0)
+            : ((goneAt - offset) / (goneAt - start)).clamp(0.0, 1.0);
+        return Opacity(opacity: t, child: child);
+      },
+      child: child,
+    );
+  }
+
+  /// Back on the left; share and "…" on the right. "…" is the host's menu for
+  /// the host and the report sheet for everyone else. With [title], the
+  /// ride's name sits between them.
+  Widget _heroButtons(bool isHost, {bool quiet = false, String? title}) {
+    final c = context.c;
+    return Row(
+      children: [
+        RideRoundButton(
+          icon: Icons.arrow_back_rounded,
+          tooltip: 'Back',
+          quiet: quiet,
+          onTap: () => Navigator.of(context).maybePop(),
+        ),
+        if (title != null)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+              child: Text(title,
+                  key: const Key('ride-top-bar-title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.heading.copyWith(color: c.ink)),
+            ),
+          )
+        else
+          const Spacer(),
+        if (_ride?['shareToken'] != null)
+          Builder(
+            // Its own context: iOS anchors the share sheet to this button.
+            builder: (button) => RideRoundButton(
+              icon: Icons.share_rounded,
+              tooltip: 'Share ride',
+              quiet: quiet,
+              onTap: () => _shareRide(shareOriginOf(button)),
+            ),
+          ),
+        if (isHost)
+          _hostMenu(quiet: quiet)
+        else
+          RideRoundButton(
+            icon: Icons.more_horiz_rounded,
+            quiet: quiet,
+            tooltip: 'Report or block',
+            onTap: () => showModerationSheet(
+              context,
+              targetUserId: '${_driver['id']}',
+              targetName: _displayName(_driver),
+              onActionDone: _fetchRideDetails,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _hostMenu({bool quiet = false}) {
+    final c = context.c;
+    final status = _ride!['status'];
+    PopupMenuItem<String> item(String value, IconData icon, String label,
+            {Color? tone}) =>
+        PopupMenuItem(
+          value: value,
+          child: Row(children: [
+            Icon(icon, size: 18, color: tone ?? c.ink2),
+            const SizedBox(width: AppSpacing.sm - 2),
+            Text(label,
+                style: AppTypography.body.copyWith(color: tone ?? c.ink)),
+          ]),
+        );
+    return PopupMenuButton<String>(
+      tooltip: 'Ride options',
+      padding: EdgeInsets.zero,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+      color: c.surfaceRaised,
+      onSelected: (value) async {
+        if (value == 'edit') {
+          final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
+          if (result == true) _fetchRideDetails();
+        } else if (value == 'complete') {
+          if (await _confirmComplete() && mounted) {
+            _updateRideStatus('complete');
+          }
+        } else {
+          _updateRideStatus(value);
+        }
+      },
+      itemBuilder: (_) => [
+        // Ending the ride lives here, not on a button under the thumb all
+        // day: it is used once, at the end.
+        if (status == 'ongoing')
+          item('complete', Icons.check_circle_outline_rounded, 'Complete ride'),
+        item('edit', Icons.edit_outlined, 'Edit ride'),
+        if (status == 'ongoing' || status == 'paused')
+          item('reset', Icons.restart_alt_rounded, 'Reset ride'),
+        if (status != 'cancelled' && status != 'completed')
+          item('cancel', Icons.cancel_outlined, 'Cancel ride', tone: c.warn),
+        item('delete', Icons.delete_outline_rounded, 'Delete ride', tone: c.bad),
+      ],
+      // The menu's own button handles the tap; this only draws it.
+      child: RideRoundButton(
+          icon: Icons.more_horiz_rounded, tooltip: 'Ride options', quiet: quiet),
+    );
+  }
+
+  // ─── Before the ride ──────────────────────────────────────────────────────
+
+  Widget _buildBefore(BuildContext context, Map<String, dynamic> ride,
+      {required bool isHost, required bool isMember, required bool isRejected}) {
+    final c = context.c;
+    final inRide = isHost || isMember;
+    final top = MediaQuery.paddingOf(context).top;
+    final heroH = top + _heroHeight;
+    final description = (ride['description'] ?? '').toString().trim();
+    final rules = rideRules(ride['rules']);
+    final pending = _requests.where((r) => r is Map && r['status'] == 'pending').toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: heroH,
+              child: _hero(ride, heroH, chips: _heroChips(ride)),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(AppSpacing.sm,
+                  heroH - _cardOverlap, AppSpacing.sm, 0),
+              child: _headlineCard(ride, isHost: isHost, isMember: isMember),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md, 0, AppSpacing.md, AppSpacing.xxl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (isRejected) ...[
+                const SizedBox(height: AppSpacing.sm),
+                _rejectedBanner(ride),
+              ],
+              const SizedBox(height: AppSpacing.xs),
+              _factChips(ride, inRide: inRide),
+              if (inRide) ...[
+                const SizedBox(height: AppSpacing.sm),
+                _tiles(),
+                if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  _recapRow(),
+                ],
+              ],
+              if (description.isNotEmpty) ...[
+                const RideSectionHeader(title: 'About this trip'),
+                Text(description,
+                    style: AppTypography.body.copyWith(color: c.ink2)),
+              ],
+              ..._itinerarySection(ride, isHost: isHost),
+              ..._whoIsComing(isHost: isHost),
+              if (isHost && pending.isNotEmpty) ..._joinRequests(pending),
+              if (rules.isNotEmpty) ...[
+                RideSectionHeader(
+                    title: inRide ? 'Ride rules' : 'Before you join'),
+                const SizedBox(height: AppSpacing.xxs),
+                Wrap(
+                  spacing: AppSpacing.xs - 2,
+                  runSpacing: AppSpacing.xs - 2,
+                  children: [for (final r in rules) RideRuleChip(label: r)],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _hero(Map<String, dynamic> ride, double height, {required Widget chips}) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Hero(
+          tag: 'ride-image-${widget.rideId}',
+          // The ride's own photo, or the drawn placeholder. It used to borrow
+          // a stock photograph by matching the destination's name, which
+          // showed riders a picture of somewhere the ride might not go.
+          child: RideCover(ride: ride, height: height, width: double.infinity),
+        ),
+        // A real photo can be any brightness: a soft scrim under the status
+        // bar keeps its light icons readable. The drawn cover needs none.
+        if (rideCoverUrl(ride).isNotEmpty)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.paddingOf(context).top + _barRow,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      context.c.scrim,
+                      context.c.scrim.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        chips,
+      ],
+    );
+  }
+
+  /// The dates on the left, the seats (or the status) on the right, on the
+  /// cover's lower edge just above the card.
+  Widget _heroChips(Map<String, dynamic> ride) {
+    final dates = rideDateRangeLabel(ride);
+    final status = (ride['status'] ?? '').toString().toLowerCase();
+    final seats = rideSeatsLeft(ride);
+    final Widget right;
+    if (status == 'completed') {
+      right = const RideHeroChip(label: 'Completed', tone: RideChipTone.quiet);
+    } else if (status == 'cancelled' || status == 'canceled') {
+      right = const RideHeroChip(label: 'Cancelled', tone: RideChipTone.bad);
+    } else if (rideIsOnRoad(ride)) {
+      right = RideLiveChip(paused: status == 'paused');
+    } else if (seats > 0) {
+      right = RideHeroChip(
+          label: '$seats ${seats == 1 ? 'seat' : 'seats'} left',
+          tone: RideChipTone.lime);
+    } else {
+      right = const RideHeroChip(label: 'Full', tone: RideChipTone.quiet);
+    }
+    return Positioned(
+      left: AppSpacing.md,
+      right: AppSpacing.md,
+      bottom: _cardOverlap + AppSpacing.sm,
+      child: _fadeOnScroll(
+        _beforeChipsGoneAt,
+        Row(
+          children: [
+            if (dates != null)
+              Flexible(child: RideHeroChip(label: dates, tone: RideChipTone.dark)),
+            const Spacer(),
+            right,
+          ],
         ),
       ),
     );
+  }
+
+  /// Name, host, and the route: the white card over the cover.
+  Widget _headlineCard(Map<String, dynamic> ride,
+      {required bool isHost, required bool isMember}) {
+    final c = context.c;
+    final origin = rideText(ride, 'origin') ?? '';
+    final destination = rideText(ride, 'destination') ?? '';
+    final via = rideText(ride, 'routeVia');
+    final hasLine = (ride['routePolyline']?.toString() ?? '').isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: c.surfaceRaised,
+        borderRadius: AppRadius.panelR,
+        border: Border.all(color: c.rule),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            rideTitle(ride),
+            style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          _hostRow(isMember: isMember && !isHost),
+          const SizedBox(height: AppSpacing.xs),
+          RideRouteBox(
+            origin: origin,
+            destination: destination,
+            distance: rideDistanceLabel(ride),
+            via: via,
+            onSeeRoute: hasLine ? _openRoute : null,
+            meetingPoint: rideText(ride, 'meetingPoint'),
+            leaveTime: rideLeaveTime(ride),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Hosted by Vikram S", the verified tick, and how many rides they led.
+  Widget _hostRow({required bool isMember}) {
+    final c = context.c;
+    final driver = _driver;
+    final name = _displayName(driver);
+    final verified = driver['isVerified'] == true;
+    final ledRaw = driver['ridesLed'];
+    final led = ledRaw is num ? ledRaw.toInt() : int.tryParse('${ledRaw ?? ''}') ?? 0;
+
+    return Row(
+      children: [
+        Expanded(
+          child: Pressable(
+            onTap: driver['id'] == null
+                ? null
+                : () => Navigator.push(
+                    context,
+                    fadeThroughRoute(RiderProfileScreen(
+                        userId: '${driver['id']}', knownName: name))),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: AppTouch.min),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.xxs + 2,
+                  runSpacing: AppSpacing.xxs,
+                  children: [
+                    Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                            text: 'Hosted by ',
+                            style: AppTypography.footnote.copyWith(color: c.ink2)),
+                        TextSpan(
+                            text: name,
+                            style: AppTypography.footnote.copyWith(
+                                color: c.ink, fontWeight: FontWeight.w700)),
+                      ]),
+                    ),
+                    if (verified)
+                      Semantics(
+                        label: 'Verified host',
+                        child: Icon(Icons.verified_rounded, size: 15, color: c.brand),
+                      ),
+                    if (led > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: c.brandWash, borderRadius: AppRadius.pillR),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.star_outline_rounded, size: 12, color: c.brand),
+                            const SizedBox(width: 2),
+                            Text('$led ${led == 1 ? 'ride' : 'rides'} led',
+                                style: AppTypography.caption.copyWith(color: c.brand)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        // Message the host directly. Only for someone actually on the ride:
+        // a stranger who has not been accepted has no business messaging the
+        // organiser, and the gateway would reject it.
+        if (isMember)
+          Semantics(
+            button: true,
+            label: 'Message the host',
+            excludeSemantics: true,
+            child: Pressable(
+              onTap: _openHostChat,
+              scale: 0.9,
+              child: SizedBox(
+                width: AppTouch.min,
+                height: AppTouch.min,
+                child: Center(
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration:
+                        BoxDecoration(color: c.brandWash, shape: BoxShape.circle),
+                    child: Icon(Icons.chat_bubble_outline_rounded,
+                        size: 16, color: c.brand),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Transport, who can join, gender, and for people on the ride the price.
+  Widget _factChips(Map<String, dynamic> ride, {required bool inRide}) {
+    final mode = (ride['transportMode'] ?? '').toString().toLowerCase();
+    final gender = (ride['genderPreference'] ?? '').toString().toLowerCase();
+    final circle = ride['visibility'] == 'circle';
+    return Wrap(
+      spacing: AppSpacing.xs - 2,
+      runSpacing: 0,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (mode.isNotEmpty)
+          RideQuietChip(
+            icon: mode == 'bike' ? Icons.two_wheeler_rounded : Icons.directions_car_outlined,
+            label: mode == 'bike' ? 'Bike' : mode == 'car' ? 'Car' : mode.capitalize(),
+          ),
+        RideQuietChip(
+          icon: circle ? Icons.lock_outline_rounded : Icons.public_rounded,
+          label: circle ? 'Buddies and groups only' : 'Anyone can ask to join',
+        ),
+        if (gender == 'male_only')
+          const RideQuietChip(label: 'Men only'),
+        if (gender == 'female_only')
+          const RideQuietChip(label: 'Women only'),
+        if (inRide)
+          RideQuietChip(
+            label: '${_priceText(ride)}${_priceTag(ride).isEmpty ? '' : ' ${_priceTag(ride)}'}',
+            onTap: _showPriceInfo,
+          ),
+      ],
+    );
+  }
+
+  String _priceText(Map ride) {
+    final amount = double.tryParse('${ride['pricePerSeat'] ?? ''}') ?? 0;
+    return amount == 0 ? 'Free' : '₹${formatRupees(ride['pricePerSeat'])}';
+  }
+
+  /// "est. budget" or "package", beside the amount.
+  String _priceTag(Map ride) {
+    final amount = double.tryParse('${ride['pricePerSeat'] ?? ''}') ?? 0;
+    if (amount == 0) return '';
+    return ridePriceType(ride) == RidePriceType.cost ? 'package' : 'est. budget';
+  }
+
+  /// Chat, Expenses, Riders: for the host and members only. Chat and Expenses
+  /// belong to the ride, and a non-member must not open the ride's money.
+  Widget _tiles() {
+    return Row(
+      children: [
+        Expanded(
+          child: RideTile(
+              icon: Icons.chat_bubble_outline_rounded,
+              label: 'Chat',
+              badge: _unreadChat,
+              badgeLabel: unreadChatLabel(_unreadChat),
+              onTap: _openRideChat),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        Expanded(
+          child: RideTile(
+            icon: Icons.receipt_long_outlined,
+            label: 'Expenses',
+            onTap: () => Navigator.push(
+              context,
+              fadeThroughRoute(ExpensesScreen(
+                ride: _ride!,
+                rideId: widget.rideId,
+                myId: '$_userId',
+                canEdit: _isHost || _isMember,
+              )),
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        Expanded(
+          child: RideTile(
+              icon: Icons.group_outlined, label: 'Riders', onTap: _showRiders),
+        ),
+      ],
+    );
+  }
+
+  /// The way into the recap, on a finished ride, for the people who rode it.
+  Widget _recapRow() {
+    final c = context.c;
+    return Pressable(
+      onTap: _openRecap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: AppTouch.min),
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: c.surfaceSunken,
+          borderRadius: AppRadius.cardR,
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.auto_awesome_outlined, color: c.ink, size: 22),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Ride recap',
+                      style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                  Text('The route, the photos and the numbers',
+                      style: AppTypography.footnote.copyWith(color: c.ink2)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: c.ink3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Opens the recap. A rider who has not rated the host yet can do it from
+  /// there; the host has nobody to rate on that screen.
+  Future<void> _openRecap() {
+    final hostId = '${_driver['id'] ?? ''}';
+    final canRateHost = !_isHost &&
+        hostId.isNotEmpty &&
+        !(_myRatings?.containsKey(hostId) ?? false);
+    return openRideRecap(
+      context,
+      rideId: widget.rideId,
+      shareToken: _ride?['shareToken']?.toString(),
+      onRateHost: canRateHost ? _rateHost : null,
+    );
+  }
+
+  void _rateHost() {
+    final hostId = '${_driver['id'] ?? ''}';
+    if (hostId.isEmpty) return;
+    showDialog(
+      context: context,
+      builder: (_) => RatingDialog(
+        rideId: widget.rideId,
+        rateeId: hostId,
+        rateeName: _displayName(_driver),
+        rateeRole: 'driver',
+        onSubmitted: () {},
+        onRated: (stars) => _markRated(hostId, stars),
+        onAlreadyRated: () => _markRated(hostId, 0),
+      ),
+    );
+  }
+
+  Widget _rejectedBanner(Map<String, dynamic> ride) {
+    final c = context.c;
+    final reason = ride['adminRejectionReason']?.toString() ?? '';
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: c.badWash,
+        borderRadius: AppRadius.cardR,
+        border: Border.all(color: c.bad.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.block_rounded, color: c.bad, size: 20),
+          const SizedBox(width: AppSpacing.sm - 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Removed by admin',
+                    style: AppTypography.callout
+                        .copyWith(color: c.bad, fontWeight: FontWeight.w700)),
+                if (reason.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(reason,
+                      style: AppTypography.footnote.copyWith(color: c.bad)),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Itinerary ────────────────────────────────────────────────────────────
+
+  String _dayTitle(Map<String, dynamic> ride, List<Map<String, dynamic>> days, int i) =>
+      itineraryDayTitle(days[i],
+          index: i,
+          dayCount: days.length,
+          origin: rideText(ride, 'origin'),
+          destination: rideText(ride, 'destination'));
+
+  void _openItinerary() {
+    Navigator.push(
+      context,
+      fadeThroughRoute(_ItineraryPage(
+        ride: _ride!,
+        rideId: widget.rideId,
+        isDriver: _isHost,
+        onGenerate: _generateItinerary,
+        onRegenerate: _showRegenerateDialog,
+        isGenerating: _isGenerating,
+      )),
+    );
+  }
+
+  List<Widget> _itinerarySection(Map<String, dynamic> ride, {required bool isHost}) {
+    final c = context.c;
+    final hasItinerary = ride['itinerary'] is Map;
+    final days = itineraryDays(ride);
+    const shownDays = 3;
+
+    final Widget? control = isHost
+        ? Semantics(
+            button: true,
+            child: Pressable(
+              onTap: _isGenerating
+                  ? null
+                  : hasItinerary
+                      ? _showRegenerateDialog
+                      : () => _generateItinerary(),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: AppTouch.min),
+                child: Align(
+                  widthFactor: 1,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm, vertical: AppSpacing.xxs + 2),
+                    decoration: BoxDecoration(
+                        color: c.brandWash, borderRadius: AppRadius.pillR),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.auto_awesome_outlined, size: 14, color: c.brand),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Text(
+                          _isGenerating
+                              ? 'Generating…'
+                              : hasItinerary
+                                  ? 'Regenerate'
+                                  : 'Generate',
+                          style: AppTypography.footnote.copyWith(
+                              color: c.brand, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null;
+
+    return [
+      RideSectionHeader(
+        title: 'Itinerary',
+        action: !isHost && hasItinerary ? 'View all' : null,
+        onAction: _openItinerary,
+        trailing: control,
+      ),
+      if (_isGenerating)
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Center(child: CircularProgressIndicator(color: c.brand)),
+        )
+      else if (!hasItinerary)
+        Container(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration:
+              BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+          child: Row(
+            children: [
+              Icon(Icons.map_outlined, color: c.ink2, size: 22),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('No itinerary yet',
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    Text(
+                        isHost
+                            ? 'Tap Generate to plan each day with AI.'
+                            : 'The host has not added one yet.',
+                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        )
+      else ...[
+        for (var i = 0; i < days.length && i < shownDays; i++)
+          ItineraryDayRow(
+            key: ValueKey('day-$i'),
+            number: itineraryDayNumber(days[i], i),
+            title: _dayTitle(ride, days, i),
+            subtitle:
+                'Day ${itineraryDayNumber(days[i], i)} · ${activityCountLabel(dayActivities(days[i]).length)}',
+            activities: dayActivities(days[i]),
+            initiallyOpen: days.length == 1,
+            first: i == 0,
+          ),
+        if (days.length > shownDays)
+          Padding(
+            padding: const EdgeInsets.only(left: 30 + AppSpacing.sm),
+            child: RideLink(
+              label: days.length - shownDays == 1
+                  ? '1 more day'
+                  : '${days.length - shownDays} more days',
+              onTap: _openItinerary,
+            ),
+          )
+        else if (isHost)
+          Padding(
+            padding: const EdgeInsets.only(left: 30 + AppSpacing.sm),
+            child: RideLink(label: 'Open itinerary', onTap: _openItinerary),
+          ),
+      ],
+    ];
+  }
+
+  // ─── Riders ───────────────────────────────────────────────────────────────
+
+  /// "Priya", "Priya and Rahul", "Priya, Rahul and 2 more".
+  String _namesLine(List<Map<String, dynamic>> people) {
+    final names = [for (final p in people) _firstName(p)];
+    if (names.isEmpty) return '';
+    if (names.length == 1) return names.first;
+    if (names.length == 2) return '${names[0]} and ${names[1]}';
+    return '${names[0]}, ${names[1]} and ${names.length - 2} more';
+  }
+
+  List<Widget> _whoIsComing({required bool isHost}) {
+    final c = context.c;
+    final passengers = _passengers;
+    final n = passengers.length;
+    return [
+      RideSectionHeader(
+        title: "Who's coming",
+        note: '$n ${n == 1 ? 'rider' : 'riders'}',
+      ),
+      if (passengers.isEmpty)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration:
+              BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+          child: Row(
+            children: [
+              Icon(Icons.group_outlined, color: c.ink2, size: 22),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(isHost ? 'Waiting for riders' : 'No one has joined yet',
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    Text(
+                        isHost
+                            ? 'Share the ride so others can find it.'
+                            : 'Be the first to ask to join.',
+                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        )
+      else
+        _ridersRow(passengers, _namesLine(passengers)),
+    ];
+  }
+
+  Widget _ridersRow(List<Map<String, dynamic>> people, String line) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Riders: $line',
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: _showRiders,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppTouch.min),
+          child: Row(
+            children: [
+              RiderAvatarStack(people: people),
+              const SizedBox(width: AppSpacing.sm - 2),
+              Expanded(
+                child: Text(line,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.footnote.copyWith(color: c.ink2)),
+              ),
+              Icon(Icons.chevron_right_rounded, color: c.ink3, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Everyone on the ride, host first: open a profile, or report someone.
+  void _showRiders() {
+    final c = context.c;
+    final people = [
+      if (_driver.isNotEmpty) _driver,
+      ..._passengers,
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surfaceRaised,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.xs, AppSpacing.md),
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text('Riders',
+                    style: AppTypography.title.copyWith(color: c.ink)),
+              ),
+              for (final p in people) _riderSheetRow(sheet, p),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _riderSheetRow(BuildContext sheet, Map<String, dynamic> p) {
+    final c = context.c;
+    final id = p['id']?.toString() ?? '';
+    final name = _displayName(p);
+    final isMe = id.isNotEmpty && id == _userId;
+    final isHostRow = id.isNotEmpty && id == '${_driver['id']}';
+    final role = [if (isHostRow) 'Host', if (isMe) 'You'].join(' · ');
+    return Row(
+      children: [
+        Expanded(
+          child: Pressable(
+            onTap: id.isEmpty
+                ? null
+                : () {
+                    Navigator.pop(sheet);
+                    Navigator.push(context,
+                        fadeThroughRoute(RiderProfileScreen(userId: id, knownName: name)));
+                  },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: AppTouch.min + 8),
+              child: Row(
+                children: [
+                  Avatar(size: 36, imageUrl: p['profilePicture']?.toString(), name: name),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                        RiderVehicleLine.fromJson(p['mainVehicle']),
+                        if (role.isNotEmpty)
+                          Text(role,
+                              style: AppTypography.footnote.copyWith(color: c.ink3)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!isMe && id.isNotEmpty)
+          IconButton(
+            tooltip: 'Report or block $name',
+            constraints: const BoxConstraints(
+                minWidth: AppTouch.min, minHeight: AppTouch.min),
+            icon: Icon(Icons.more_horiz_rounded, color: c.ink3, size: 20),
+            onPressed: () => showModerationSheet(
+              context,
+              targetUserId: id,
+              targetName: name,
+              onActionDone: _fetchRideDetails,
+            ),
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _joinRequests(List<dynamic> pending) {
+    final c = context.c;
+    Widget answer(
+            {required IconData icon,
+            required String label,
+            required Color fill,
+            required Color tone,
+            required VoidCallback onTap}) =>
+        Semantics(
+          button: true,
+          label: label,
+          excludeSemantics: true,
+          child: Pressable(
+            onTap: onTap,
+            scale: 0.9,
+            child: SizedBox(
+              width: AppTouch.min,
+              height: AppTouch.min,
+              child: Center(
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
+                  child: Icon(icon, color: tone, size: 18),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    return [
+      RideSectionHeader(
+        title: 'Join requests',
+        note: '${pending.length} waiting',
+      ),
+      for (final req in pending)
+        Builder(builder: (_) {
+          final reqUser = (req['user'] is Map)
+              ? (req['user'] as Map).cast<String, dynamic>()
+              : null;
+          final reqName = _displayName(reqUser);
+          final reqUserId = reqUser?['id']?.toString() ?? '';
+          return Container(
+            margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+            padding: const EdgeInsets.only(left: AppSpacing.sm),
+            decoration:
+                BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Pressable(
+                    onTap: reqUserId.isEmpty
+                        ? null
+                        : () => Navigator.push(
+                            context,
+                            fadeThroughRoute(RiderProfileScreen(
+                                userId: reqUserId, knownName: reqName))),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: AppTouch.min + 8),
+                      child: Row(
+                        children: [
+                          Avatar(
+                              size: 36,
+                              imageUrl: reqUser?['profilePicture']?.toString(),
+                              name: reqName),
+                          const SizedBox(width: AppSpacing.sm - 2),
+                          Expanded(
+                            child: Text(reqName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                answer(
+                  icon: Icons.check_rounded,
+                  label: 'Accept $reqName',
+                  fill: c.okWash,
+                  tone: c.ok,
+                  onTap: () => _handleRequest('${req['id']}', 'accepted'),
+                ),
+                answer(
+                  icon: Icons.close_rounded,
+                  label: 'Decline $reqName',
+                  fill: c.badWash,
+                  tone: c.bad,
+                  onTap: () => _handleRequest('${req['id']}', 'rejected'),
+                ),
+              ],
+            ),
+          );
+        }),
+    ];
+  }
+
+  // ─── On the road ──────────────────────────────────────────────────────────
+
+  Widget _buildLive(BuildContext context, Map<String, dynamic> ride,
+      {required bool isHost, required bool isRejected}) {
+    final c = context.c;
+    final top = MediaQuery.paddingOf(context).top;
+    final heroH = top + _liveHeroHeight;
+    final paused = (ride['status'] ?? '').toString().toLowerCase() == 'paused';
+    final origin = rideText(ride, 'origin') ?? '';
+    final destination = rideText(ride, 'destination') ?? '';
+    final via = rideText(ride, 'routeVia');
+    final days = itineraryDays(ride);
+    final today = rideTodayOf(ride);
+
+    // Today's entry in the plan: by its own day number, else by position.
+    int? todayIndex;
+    if (today != null && days.isNotEmpty) {
+      for (var i = 0; i < days.length; i++) {
+        if (itineraryDayNumber(days[i], i) == today.day) {
+          todayIndex = i;
+          break;
+        }
+      }
+      todayIndex ??= today.day - 1 < days.length ? today.day - 1 : null;
+    }
+    final todayActivities =
+        todayIndex == null ? const <Map<String, dynamic>>[] : dayActivities(days[todayIndex]);
+    final upcoming = <int>[
+      for (var i = 0; i < days.length; i++)
+        if (today != null && itineraryDayNumber(days[i], i) > today.day) i,
+    ];
+
+    final everyone = [if (_driver.isNotEmpty) _driver, ..._passengers];
+    final hostName = _firstName(_driver);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: heroH,
+          child: _hero(
+            ride,
+            heroH,
+            chips: Positioned(
+              left: AppSpacing.md,
+              bottom: AppSpacing.sm,
+              child: _fadeOnScroll(_liveChipGoneAt, RideLiveChip(paused: paused)),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md, AppSpacing.sm + 2, AppSpacing.md, AppSpacing.xxl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (isRejected) ...[
+                _rejectedBanner(ride),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+              Text(
+                rideTitle(ride),
+                style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(
+                [
+                  if (origin.isNotEmpty && destination.isNotEmpty)
+                    '$origin to $destination',
+                  if (via != null) 'via $via',
+                ].join(' · '),
+                style: AppTypography.footnote.copyWith(color: c.ink2),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+              // Host and members can still read what the amount means.
+              Align(
+                alignment: Alignment.centerLeft,
+                child: RideQuietChip(
+                  label: '${_priceText(ride)}${_priceTag(ride).isEmpty ? '' : ' ${_priceTag(ride)}'}',
+                  onTap: _showPriceInfo,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              RideLiveCard(
+                dayLabel: today == null
+                    ? 'On the road'
+                    : 'Today · Day ${today.day} of ${today.total}',
+                headline: todayIndex == null ? null : _dayTitle(ride, days, todayIndex),
+                progress: today == null ? null : today.day / today.total,
+                origin: origin,
+                destination: destination,
+                onOpenMap: _openLiveMap,
+                // A paused ride keeps its route on the small map and says
+                // why nobody's position shows.
+                live: LiveRidePanel(
+                  rideId: widget.rideId,
+                  riders: everyone.length,
+                  showMap: !_fullMapOpen,
+                  ride: ride,
+                  paused: paused,
+                  onOpenMap: _openLiveMap,
+                  onShowRider: (id) => _openLiveMap(focusUserId: id),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              _tiles(),
+              if (todayActivities.isNotEmpty) ...[
+                const RideSectionHeader(title: "Today's plan"),
+                const SizedBox(height: AppSpacing.xxs),
+                ActivityTimeline(activities: todayActivities),
+              ],
+              if (days.isNotEmpty) ...[
+                RideSectionHeader(
+                  title: 'Coming up',
+                  action: 'Full itinerary',
+                  onAction: _openItinerary,
+                ),
+                if (upcoming.isEmpty)
+                  Text('This is the last day of the plan.',
+                      style: AppTypography.footnote.copyWith(color: c.ink2))
+                else
+                  for (var k = 0; k < upcoming.length && k < 3; k++)
+                    Builder(builder: (_) {
+                      final i = upcoming[k];
+                      final number = itineraryDayNumber(days[i], i);
+                      final date = rideDateOfDay(ride, number);
+                      final when = number == today!.day + 1
+                          ? 'Tomorrow'
+                          : date != null
+                              ? DateFormat('d MMM').format(date)
+                              : 'Day $number';
+                      return ItineraryDayRow(
+                        key: ValueKey('upcoming-$i'),
+                        number: number,
+                        title: _dayTitle(ride, days, i),
+                        subtitle:
+                            '$when · ${activityCountLabel(dayActivities(days[i]).length)}',
+                        activities: dayActivities(days[i]),
+                        quiet: true,
+                        first: k == 0,
+                      );
+                    }),
+              ],
+              RideSectionHeader(
+                title: 'Riding together',
+                note: '${everyone.length} ${everyone.length == 1 ? 'rider' : 'riders'}',
+              ),
+              _ridersRow(everyone,
+                  isHost ? 'You are the host' : '$hostName is the host'),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The group's live map. [focusUserId] centres it on one rider, as from
+  /// an SOS.
+  Future<void> _openLiveMap({String? focusUserId}) async {
+    final ride = _ride;
+    if (ride == null) return;
+    setState(() => _fullMapOpen = true);
+    await Navigator.push(
+      context,
+      slideUpRoute(GroupLiveMapScreen(
+        rideId: widget.rideId,
+        ride: ride,
+        participants: [if (_driver.isNotEmpty) _driver, ..._passengers],
+        currentUserId: _userId,
+        destinationName: ride['destination'] as String?,
+        originName: ride['origin'] as String?,
+        focusUserId: focusUserId,
+      )),
+    );
+    if (!mounted) return;
+    setState(() => _fullMapOpen = false);
+    // The chat may have been opened from the map; read the count again.
+    unawaited(_refreshUnread());
+  }
+
+  /// The ride's chosen route on a map.
+  void _openRoute() {
+    Navigator.push(context, fadeThroughRoute(RideRouteScreen(ride: _ride!)));
   }
 
   /// Shares a link that opens the ride *in the app*.
@@ -1282,7 +1944,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     }
 
     final url = rideShareUrl(token);
-    final name = (_ride!['name'] ?? _ride!['destination'] ?? 'a ride').toString();
+    final name = rideTitle(_ride!, fallback: 'a ride');
     final route = [_ride!['origin'], _ride!['destination']]
         .whereType<String>()
         .where((e) => e.isNotEmpty)
@@ -1304,38 +1966,31 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   }
 
   /// Opens the ride's group chat, titled with the ride rather than the feature.
-  void _openRideChat() {
-    final rideName =
-        (_ride!['name'] ?? _ride!['destination'] ?? 'Ride').toString();
-    final route = [_ride!['origin'], _ride!['destination']]
-        .whereType<String>()
-        .where((e) => e.isNotEmpty)
-        .join(' → ');
-
-    Navigator.push(
+  ///
+  /// The chat marks itself read as it opens and again as it closes, so the count starts again from nothing on the way back,
+  /// and what arrived while it was open does not come back as unread.
+  Future<void> _openRideChat() async {
+    final ride = _ride;
+    if (ride == null) return;
+    setState(() {
+      _chatOpen = true;
+      _unreadChat = 0;
+    });
+    await Navigator.push(
       context,
-      fadeThroughRoute(Scaffold(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(rideName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.heading.copyWith(color: context.c.ink)),
-              if (route.isNotEmpty)
-                Text(route,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        AppTypography.footnote.copyWith(color: context.c.ink3)),
-            ],
-          ),
-        ),
-        body: ChatWidget(rideId: widget.rideId, title: rideName),
-      )),
+      fadeThroughRoute(RideChatPage(rideId: widget.rideId, ride: ride)),
     );
+    if (!mounted) return;
+    setState(() {
+      _chatOpen = false;
+      _unreadChat = 0;
+    });
+    // The chat marks itself read as it closes, but that may land after a
+    // fresh count is read; mark it here first so the count comes back right.
+    try {
+      await _apiService.markRideChatRead(widget.rideId);
+    } catch (_) {}
+    await _refreshUnread();
   }
 
   /// Opens a one-to-one chat with the ride's host.
@@ -1344,7 +1999,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   /// the group chat is not the place to ask the organiser a private question,
   /// and before this there was no way to start one from the ride at all.
   void _openHostChat() {
-    final driver = _ride!['driver'] as Map<String, dynamic>;
+    final driver = _driver;
     Navigator.push(
       context,
       fadeThroughRoute(ChatScreen(buddy: {
@@ -1352,44 +2007,6 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
         'name': _displayName(driver),
         'profilePicture': driver['profilePicture'],
       })),
-    );
-  }
-
-  // ─── Section helpers ──────────────────────────────────────────────────────
-
-  /// A brand-filled pill in the actions row.
-  ///
-  /// The `enabled: false` variant is gone. It drew the chip in `ink3` on `ink3`
-  /// — an unreadable grey-on-grey pill that still looked tappable and did
-  /// nothing. A capability you do not have should not occupy a slot at all, so
-  /// the caller omits the chip instead. See the actions row in [build].
-  Widget _actionChip({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    final c = context.c;
-    return Pressable(
-      onTap: onTap,
-      scale: 0.94,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md, vertical: AppSpacing.xs + 2),
-        decoration: BoxDecoration(
-          color: c.brand,
-          borderRadius: AppRadius.pillR,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: c.onBrand),
-            const SizedBox(width: 6),
-            Text(label,
-                style: AppTypography.dmSans(
-                    fontSize: 12, fontWeight: FontWeight.w800, color: c.onBrand)),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1420,67 +2037,177 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     );
   }
 
-  Widget _costRow(String label, String value, {Color? valueColor}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label, style: AppTypography.dmSans(fontSize: 13, color: context.c.ink2, fontWeight: FontWeight.w600)),
-        Text(value, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w800, color: valueColor ?? context.c.ink)),
-      ],
+  // ─── Bottom bar ───────────────────────────────────────────────────────────
+
+  Widget _buildBottomBar(bool isDriver, bool isPassenger) {
+    final ride = _ride!;
+    final kind = rideBarKind(
+      ride,
+      isHost: isDriver,
+      isMember: isPassenger,
+      requestStatus: rideRequestStatus(ride, _userRequest),
+      ratedEveryone: _ratedEveryone,
+    );
+
+    switch (kind) {
+      case RideBarKind.start:
+        return _bottomBar('Start ride', Icons.play_arrow_rounded,
+            () => _updateRideStatus('start'));
+      case RideBarKind.resume:
+        return _bottomBar('Resume ride', Icons.play_arrow_rounded,
+            () => _updateRideStatus('resume'));
+      case RideBarKind.rateRiders:
+        return _bottomBar('Rate riders', Icons.star_outline_rounded, () {
+          showRateRiders(
+            context,
+            rideId: widget.rideId,
+            riders: _passengers,
+            rated: _myRatings ?? const {},
+            onRated: _markRated,
+          );
+        });
+      case RideBarKind.rateHost:
+        return _bottomBar(
+            'Rate the host', Icons.star_outline_rounded, _rateHost);
+      case RideBarKind.closed:
+        final closed = rideJoinClosed(ride)!;
+        return _closedBar(closed.title, closed.detail);
+      case RideBarKind.declined:
+        return _barShell(
+          SizedBox(
+            width: double.infinity,
+            child: Text('The host declined your request.',
+                textAlign: TextAlign.center,
+                style: AppTypography.callout.copyWith(color: context.c.ink2)),
+          ),
+        );
+      case RideBarKind.request:
+      case RideBarKind.requestSent:
+      case RideBarKind.full:
+        return _joinBar(ride, kind);
+      case RideBarKind.none:
+        return const SizedBox.shrink();
+    }
+  }
+
+  /// The bar's ground: raised, a hairline above, clear of the home indicator.
+  Widget _barShell(Widget child) {
+    final c = context.c;
+    return Container(
+      padding: EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md,
+          MediaQuery.paddingOf(context).bottom + AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: c.surfaceRaised,
+        border: Border(top: BorderSide(color: c.rule)),
+      ),
+      child: child,
     );
   }
 
-  Widget _buildBottomBar(bool isDriver, bool isPassenger) {
-    final status = _ride!['status'];
+  /// The price on the left, the request on the right.
+  Widget _joinBar(Map<String, dynamic> ride, RideBarKind kind) {
+    final c = context.c;
+    final seats = rideSeatsLeft(ride);
+    final tag = _priceTag(ride);
+    final second = kind == RideBarKind.full
+        ? 'No seats left'
+        : '$seats ${seats == 1 ? 'seat' : 'seats'} left · Free to join';
 
-    if (isDriver) {
-      String? label; IconData? icon; VoidCallback? onTap;
-      if (status == 'scheduled') { label = 'Start Ride'; icon = Icons.play_arrow_rounded; onTap = () => _updateRideStatus('start'); }
-      if (status == 'paused')    { label = 'Resume Ride'; icon = Icons.play_arrow_rounded; onTap = () => _updateRideStatus('resume'); }
-      if (status == 'completed') {
-        label = 'Rate Riders'; icon = Icons.star_rounded;
-        onTap = () {
-          final pax = (_ride!['passengers'] as List);
-          if (pax.isNotEmpty) {
-            final p = pax.first;
-            showDialog(context: context, builder: (_) => RatingDialog(rideId: widget.rideId, rateeId: p['id'], rateeName: _displayName(p as Map<String, dynamic>), rateeRole: 'passenger', onSubmitted: _fetchRideDetails));
-          }
-        };
-      }
-      if (label == null) return const SizedBox.shrink();
-      return _bottomBar(label, icon!, onTap!);
-    }
-
-    if (isPassenger && status == 'completed') {
-      return _bottomBar('Rate Driver', Icons.star_rounded, () {
-        showDialog(context: context, builder: (_) => RatingDialog(rideId: widget.rideId, rateeId: _ride!['driver']['id'], rateeName: _displayName(_ride!['driver']), rateeRole: 'driver', onSubmitted: _fetchRideDetails));
-      });
-    }
-
-    if (!isDriver && !isPassenger) {
-      final closed = rideJoinClosed(_ride);
-      if (closed != null) return _closedBar(closed.title, closed.detail);
-      return _bottomBar(
-        _userRequest == null ? 'Request to Join ⚡' : 'Request Sent ✓',
-        _userRequest == null ? Icons.flash_on_rounded : Icons.check_circle_rounded,
-        _userRequest == null ? () => _showJoinRequestSheet() : null,
-        enabled: _userRequest == null,
+    final Widget button;
+    if (kind == RideBarKind.request) {
+      // The one place ink carries lime text: the single action that matters
+      // to a stranger on this page.
+      button = Semantics(
+        button: true,
+        label: 'Request to join',
+        excludeSemantics: true,
+        child: Pressable(
+          onTap: _showJoinRequestSheet,
+          borderRadius: AppRadius.pillR,
+          child: Container(
+            height: AppTouch.min,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.pillR),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Request to join',
+                    style: AppTypography.bodyStrong
+                        .copyWith(color: c.highlight, fontSize: 14, fontWeight: FontWeight.w700)),
+                const SizedBox(width: AppSpacing.xxs + 2),
+                Icon(Icons.arrow_forward_rounded, size: 16, color: c.highlight),
+              ],
+            ),
+          ),
+        ),
+      );
+    } else {
+      button = Semantics(
+        button: true,
+        enabled: false,
+        child: Container(
+          height: AppTouch.min,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          alignment: Alignment.center,
+          decoration:
+              BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.pillR),
+          child: Text(
+            kind == RideBarKind.full ? 'Ride is full' : 'Request sent',
+            style: AppTypography.bodyStrong.copyWith(color: c.ink2, fontSize: 14),
+          ),
+        ),
       );
     }
 
-    return const SizedBox.shrink();
+    return _barShell(
+      Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              hint: 'What this amount means',
+              child: Pressable(
+                onTap: _showPriceInfo,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                            text: _priceText(ride),
+                            style: AppTypography.title.copyWith(color: c.ink)),
+                        if (tag.isNotEmpty)
+                          TextSpan(
+                              text: ' $tag',
+                              style: AppTypography.footnote.copyWith(color: c.ink2)),
+                      ]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(second,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.footnote.copyWith(
+                            color: kind == RideBarKind.full ? c.ink2 : c.brand,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm - 2),
+          button,
+        ],
+      ),
+    );
   }
 
   /// Where the request button was, once a ride no longer takes requests.
   Widget _closedBar(String title, String detail) {
     final c = context.c;
-    return Container(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
-      decoration: BoxDecoration(
-        color: c.surfaceRaised,
-        border: Border(top: BorderSide(color: c.rule, width: 0.5)),
-      ),
-      child: MergeSemantics(
+    return _barShell(
+      MergeSemantics(
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(
@@ -1503,26 +2230,29 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
     );
   }
 
-  Widget _bottomBar(String label, IconData icon, VoidCallback? onTap, {bool enabled = true}) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        border: Border(top: BorderSide(color: context.c.rule, width: 0.5)),
-      ),
-      child: SizedBox(
-        width: double.infinity,
-        child: ElevatedButton.icon(
-          onPressed: enabled ? onTap : null,
-          icon: Icon(icon, size: 20),
-          label: Text(label, style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 16)),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: context.c.brand,
-            disabledBackgroundColor: context.c.ink3,
-            foregroundColor: context.c.onBrand,
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            elevation: 0,
+  /// One full-width primary action: start, resume, rate.
+  Widget _bottomBar(String label, IconData icon, VoidCallback onTap) {
+    final c = context.c;
+    return _barShell(
+      Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Pressable(
+          onTap: onTap,
+          borderRadius: AppRadius.pillR,
+          child: Container(
+            height: AppTouch.min + 4,
+            decoration: BoxDecoration(color: c.brand, borderRadius: AppRadius.pillR),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 20, color: c.onBrand),
+                const SizedBox(width: AppSpacing.xs),
+                Text(label,
+                    style: AppTypography.bodyStrong.copyWith(color: c.onBrand, fontSize: 16)),
+              ],
+            ),
           ),
         ),
       ),
@@ -1530,58 +2260,56 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   }
 
   void _showJoinRequestSheet() async {
-    await _sendJoinRequest();
-    if (!mounted) return;
-    final driverName = _displayName(_ride!['driver']);
+    final sent = await _sendJoinRequest();
+    if (!sent || !mounted) return;
+    final c = context.c;
+    final driverName = _displayName(_driver);
     final dest = _ride!['destination'] ?? 'this ride';
     showModalBottomSheet(
-      showDragHandle: false,
       context: context,
+      backgroundColor: c.surfaceRaised,
+      showDragHandle: true,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
-        decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(width: 40, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2))),
-            const SizedBox(height: 32),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: context.c.brandWash, shape: BoxShape.circle),
-              child: Icon(Icons.check_rounded, size: 40, color: context.c.brand),
-            ),
-            const SizedBox(height: 24),
-            Text('Join Request Sent!', style: AppTypography.dmSans(fontSize: 22, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
-            RichText(
-              textAlign: TextAlign.center,
-              text: TextSpan(
-                style: AppTypography.dmSans(fontSize: 14, color: context.c.ink2, height: 1.5),
-                children: [
-                  TextSpan(text: 'Your request to join the $dest trip has been sent to '),
-                  TextSpan(text: driverName, style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.black87)),
-                  const TextSpan(text: '. You will be notified once they approve.'),
-                ],
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(color: c.brandWash, shape: BoxShape.circle),
+                child: Icon(Icons.check_rounded, size: 36, color: c.brand),
               ),
-            ),
-            const SizedBox(height: 28),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: context.c.brand,
-                  foregroundColor: context.c.onBrand,
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 0,
+              const SizedBox(height: AppSpacing.lg),
+              Text('Request sent',
+                  style: AppTypography.display.copyWith(color: c.ink)),
+              const SizedBox(height: AppSpacing.sm),
+              Text.rich(
+                TextSpan(
+                  style: AppTypography.body.copyWith(color: c.ink2),
+                  children: [
+                    TextSpan(text: 'Your request to join the $dest trip has gone to '),
+                    TextSpan(
+                        text: driverName,
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    const TextSpan(text: '. We will tell you when they answer.'),
+                  ],
                 ),
-                child: Text('Got it, thanks!', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 16)),
+                textAlign: TextAlign.center,
               ),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.xl),
+              SizedBox(
+                width: double.infinity,
+                height: AppTouch.min + 4,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Done'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1723,7 +2451,7 @@ class _ItineraryPageState extends State<_ItineraryPage> {
                       children: [
                         Icon(Icons.map_outlined, size: 64, color: context.c.ink3),
                         const SizedBox(height: 16),
-                        Text('No Itinerary Yet', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
+                        Text('No itinerary yet', style: AppTypography.title.copyWith(color: context.c.ink)),
                         const SizedBox(height: 8),
                         Text(
                           widget.isDriver ? 'Generate a travel plan using AI' : 'The organizer hasn\'t created an itinerary yet.',
@@ -1735,7 +2463,7 @@ class _ItineraryPageState extends State<_ItineraryPage> {
                           ElevatedButton.icon(
                             onPressed: () => widget.onGenerate(),
                             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                            label: Text('Generate Itinerary', style: AppTypography.dmSans(fontWeight: FontWeight.w800)),
+                            label: Text('Generate itinerary', style: AppTypography.dmSans(fontWeight: FontWeight.w800)),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: context.c.brand, foregroundColor: context.c.onBrand,
                               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -1764,7 +2492,7 @@ class _ItineraryPageState extends State<_ItineraryPage> {
             decoration: BoxDecoration(
               color: _isSuccess ? context.c.okWash : context.c.badWash,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _isSuccess ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5)),
+              border: Border.all(color: (_isSuccess ? context.c.ok : context.c.bad).withValues(alpha: 0.4)),
             ),
             child: Row(
               children: [
@@ -1782,11 +2510,11 @@ class _ItineraryPageState extends State<_ItineraryPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Full Itinerary', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
+                  Text('Full itinerary', style: AppTypography.title.copyWith(color: context.c.ink)),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(8), border: Border.all(color: context.c.ink3)),
-                    child: Text('AI GENERATED', style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
+                    child: Text('AI generated', style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: context.c.ink2, letterSpacing: 0.5)),
                   ),
                 ],
               ),
@@ -1816,6 +2544,13 @@ class _ItineraryPageState extends State<_ItineraryPage> {
                 final day = entry.value;
                 final dayImage = day['imageUrl'] as String?;
                 final activities = (day['activities'] as List?) ?? [];
+                final dayTitle = day is Map
+                    ? itineraryDayTitle(day,
+                        index: dayIndex,
+                        dayCount: dailyPlan.length,
+                        origin: rideText(widget.ride, 'origin'),
+                        destination: rideText(widget.ride, 'destination'))
+                    : 'Day ${dayIndex + 1}';
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1823,8 +2558,14 @@ class _ItineraryPageState extends State<_ItineraryPage> {
                       children: [
                         Container(width: 10, height: 10, decoration: BoxDecoration(color: context.c.brand, shape: BoxShape.circle)),
                         const SizedBox(width: 12),
-                        Text('DAY ${day['day']}', style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand, fontSize: 13, letterSpacing: 0.5)),
-                        const Spacer(),
+                        Text('DAY ${day is Map ? itineraryDayNumber(day, dayIndex) : dayIndex + 1}', style: AppTypography.dmSans(fontWeight: FontWeight.w800, color: context.c.brand, fontSize: 13, letterSpacing: 0.5)),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Text(dayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.bodyStrong.copyWith(color: context.c.ink)),
+                        ),
                         if (widget.isDriver && _isEditing)
                           GestureDetector(
                             onTap: () => _pickDayImage(dayIndex),
@@ -1969,165 +2710,6 @@ class _ItineraryPageState extends State<_ItineraryPage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ── Floating Live Map Button ──────────────────────────────────────────────────
-
-class _LiveMapFab extends StatefulWidget {
-  final VoidCallback onTap;
-  const _LiveMapFab({required this.onTap});
-
-  @override
-  State<_LiveMapFab> createState() => _LiveMapFabState();
-}
-
-class _LiveMapFabState extends State<_LiveMapFab>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
-  late final Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1400))
-      ..repeat(reverse: true);
-    _scale = Tween<double>(begin: 1.0, end: 1.06).animate(
-        CurvedAnimation(parent: _pulse, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _scale,
-      builder: (_, child) => Transform.scale(scale: _scale.value, child: child),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          decoration: BoxDecoration(
-            color: context.c.ink,
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: [
-              BoxShadow(
-                  color: context.c.ink.withOpacity(0.35),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6)),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Pulsing green dot
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                    color: context.c.ok, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 8),
-              const Icon(Icons.map_rounded, color: Colors.white, size: 16),
-              const SizedBox(width: 6),
-              Text(
-                'LIVE MAP',
-                style: AppTypography.dmSans(
-                  color: context.c.surfaceRaised,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.0,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Shown once, when a ride is marked complete.
-///
-/// Replaces an AlertDialog whose title was "Ride Complete! 🏁", whose body was
-/// bold 14pt, and whose only action shouted "GREAT". A moment worth marking
-/// deserves composition rather than punctuation: the number is the hero, the
-/// emoji are gone, and the button says what it does.
-class _RideCompleteSheet extends StatelessWidget {
-  const _RideCompleteSheet({required this.points});
-
-  final int points;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Dialog(
-      backgroundColor: c.surfaceRaised,
-      insetPadding: const EdgeInsets.all(AppSpacing.xl),
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sheet)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xl, AppSpacing.xl, AppSpacing.xl, AppSpacing.md),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration:
-                  BoxDecoration(color: c.okWash, borderRadius: AppRadius.cardR),
-              child: Icon(Icons.check_rounded, color: c.ok, size: 24),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text('Ride complete',
-                style: AppTypography.title.copyWith(color: c.ink)),
-            const SizedBox(height: AppSpacing.xxs),
-            Text('Nice one. Everyone who travelled with you earned points too.',
-                style: AppTypography.callout.copyWith(color: c.ink2)),
-            const SizedBox(height: AppSpacing.lg),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(
-                  vertical: AppSpacing.sm, horizontal: AppSpacing.md),
-              decoration: BoxDecoration(
-                  color: c.brandWash, borderRadius: AppRadius.cardR),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text('+$points',
-                      style: AppTypography.display
-                          .copyWith(color: c.brand, fontSize: 30)),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text('Compass Points',
-                      style: AppTypography.callout.copyWith(color: c.brand)),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => Navigator.pop(context),
-                style: TextButton.styleFrom(
-                  foregroundColor: c.brand,
-                  textStyle: AppTypography.bodyStrong,
-                  minimumSize: const Size(0, AppTouch.min),
-                ),
-                child: const Text('Done'),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

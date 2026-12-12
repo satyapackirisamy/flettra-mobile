@@ -7,12 +7,19 @@ import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
 import 'dart:async';
 
+import '../services/api_live.dart';
 import '../services/api_service.dart';
+import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
+import '../utils/chat_merge.dart';
+import '../utils/chat_outbox.dart';
 import '../utils/snackbar_helper.dart';
 import '../services/auth_service.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/chat_composer.dart';
+import '../widgets/chat_message_body.dart';
+import '../widgets/chat_photo.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
 import 'rider_profile_screen.dart';
@@ -33,10 +40,10 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
+class _ChatScreenState extends State<ChatScreen> {
   final ApiService           _apiService   = ApiService();
   final AuthService          _authService  = AuthService();
-  final TextEditingController _msgCtrl     = TextEditingController();
+  final MentionTextController _msgCtrl     = MentionTextController();
   final ScrollController       _scrollCtrl = ScrollController();
 
   List<dynamic> _messages  = [];
@@ -49,8 +56,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   LiveSocket?   _live;
 
   /// Messages written while the connection was down, sent as soon as it is
-  /// back. Each is also on screen as a pending bubble.
-  final List<String> _outbox = [];
+  /// back: the fields of each send. Each is also on screen as a pending
+  /// bubble.
+  final ChatOutbox _outbox = ChatOutbox();
   Timer? _outboxTimeout;
 
   /// How long a message waits for the connection before it is handed back.
@@ -59,22 +67,31 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
 
+  /// A ride's chat keeps a read marker on the server for the unread count on
+  /// the ride page. Buddy and circle chats have their own.
+  void _markRideChatRead() {
+    final rideId = widget.rideId;
+    if (rideId == null) return;
+    _apiService.markRideChatRead(rideId).catchError((_) {});
+  }
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    _markRideChatRead();
+    // The floating live map would cover the send button.
+    LiveRideSession.instance.blockFloat(this);
+    final rideId = widget.rideId;
+    if (rideId != null) LiveRideSession.instance.readingChat(this, rideId);
     _setupChat();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // The system closes the connection while the app is in the background.
-    if (state == AppLifecycleState.resumed) _live?.reconnectNow();
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    // What arrived while the ride chat was open has been read as well.
+    _markRideChatRead();
+    LiveRideSession.instance.readingChat(this, null);
+    LiveRideSession.instance.unblockFloat(this);
     _outboxTimeout?.cancel();
     _live?.close();
     _msgCtrl.dispose();
@@ -105,18 +122,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         response = await _apiService.getBuddyMessages(buddyId);
       }
       if (mounted) {
+        // Someone reading older messages stays where they are.
+        final stick = _messages.isEmpty || _atBottom;
         setState(() {
           final history = (response.data is List)
               ? List<dynamic>.from(response.data)
               : <dynamic>[];
           // A message still waiting for the connection is not on the server
           // yet, so the server's list must not wipe its bubble.
-          final waiting = _messages.where((m) =>
-              m is Map && m['_pending'] == true && _outbox.contains(m['content']));
-          _messages  = [...history, ...waiting];
+          // Nor a photo still uploading, or one that failed and can be
+          // tried again.
+          final waiting = pendingStillWaiting(_messages, history).where((m) =>
+              isImageMessage(m) || _isInOutbox(m));
+          _messages  = [...mergeChatHistory(history, _messages), ...waiting];
           _isLoading = false;
         });
-        _scrollToBottom();
+        if (stick) _scrollToBottom();
       }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
@@ -179,6 +200,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _socket!.onConnectError((_) {
       if (mounted) setState(() => _isConnected = false);
     });
+    // Out of the room while the app is in the background, so the server
+    // sends this rider a push; back in, with what was missed, on return.
+    // LiveSocket also reconnects on return, which this screen used to ask for.
+    live.leaveWhileAway(onBack: _fetchHistory);
     live.start();
   }
 
@@ -194,16 +219,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     }
 
+    final stick = _atBottom || _senderIdOf(data) == _userId;
     setState(() {
       final id = data['id']?.toString();
 
       // Replace the optimistic copy rather than showing the message twice. It
-      // matches on content + sender because the pending copy has no server id.
-      final pending = _messages.indexWhere((m) =>
-          m is Map &&
-          m['_pending'] == true &&
-          m['content'] == data['content'] &&
-          _senderIdOf(m) == _senderIdOf(data));
+      // matches on content, photo and sender because the pending copy has no
+      // server id.
+      final pending = indexOfPendingEcho(_messages, data);
       if (pending != -1) {
         _messages[pending] = data;
         return;
@@ -216,14 +239,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       _messages.add(data);
     });
-    _scrollToBottom();
+    if (stick) _scrollToBottom();
   }
 
-  static String? _senderIdOf(dynamic m) {
-    if (m is! Map) return null;
-    final sender = m['sender'];
-    if (sender is Map) return sender['id']?.toString();
-    return m['senderId']?.toString();
+  static String? _senderIdOf(dynamic m) => chatSenderId(m);
+
+  bool get _atBottom {
+    if (!_scrollCtrl.hasClients || _scrollCtrl.positions.length != 1) return true;
+    final p = _scrollCtrl.position;
+    return shouldStickToBottom(p.pixels, p.maxScrollExtent);
   }
 
   void _scrollToBottom() {
@@ -257,18 +281,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     _scrollToBottom();
 
-    _msgCtrl.clear();
+    _msgCtrl.reset();
 
     // Down for the moment (the phone just woke, the network blinked, the
     // server restarted): hold the message and bring the connection back,
     // instead of refusing it on the spot.
-    if (_socket == null || !_isConnected) {
-      _outbox.add(text);
-      _live?.reconnectNow();
-      _outboxTimeout ??= Timer(_outboxPatience, _giveUpOnOutbox);
-      return;
-    }
-    _emitMessage(text);
+    if (!_sendOrHold({'content': text})) return;
 
     // Safety net: if the echo never lands, reconcile with the server so the
     // list ends up correct instead of stuck on a pending bubble.
@@ -280,13 +298,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
-  void _emitMessage(String text) {
+  /// Sends [fields] now, or holds them until the connection is back. True
+  /// when it went straight out.
+  bool _sendOrHold(Map<String, dynamic> fields, {Map<String, dynamic>? photo}) {
+    final sent = _outbox.sendOrHold(
+      fields,
+      connected: _socket != null && _isConnected,
+      emit: _emitMessage,
+      photo: photo,
+    );
+    if (!sent) {
+      _live?.reconnectNow();
+      _outboxTimeout ??= Timer(_outboxPatience, _giveUpOnOutbox);
+    }
+    return sent;
+  }
+
+  bool _isInOutbox(dynamic m) =>
+      m is Map && (_outbox.holdsPhoto(m) || _outbox.holdsText(m['content']));
+
+  void _emitMessage(Map<String, dynamic> fields) {
     if (widget.rideId != null) {
-      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, 'content': text});
+      _socket!.emit('sendRideMessage', {'rideId': widget.rideId, 'userId': _userId, ...fields});
     } else if (widget.groupId != null) {
-      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, 'content': text});
+      _socket!.emit('sendGroupMessage', {'groupId': widget.groupId, 'userId': _userId, ...fields});
     } else {
-      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), 'content': text});
+      _socket!.emit('sendBuddyMessage', {'senderId': _userId, 'receiverId': widget.buddy['id']?.toString(), ...fields});
     }
   }
 
@@ -295,26 +332,112 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _outboxTimeout?.cancel();
     _outboxTimeout = null;
     if (_outbox.isEmpty || _socket == null) return;
-    final waiting = List<String>.from(_outbox);
-    _outbox.clear();
-    for (final text in waiting) {
-      _emitMessage(text);
+    for (final held in _outbox.takeAll()) {
+      _emitMessage(held.fields);
+      final photo = held.photo;
+      if (photo != null) _watchForEcho(photo);
     }
   }
 
-  /// The connection did not come back in time. Take the bubbles down and put
-  /// the words back in the box, so nothing looks sent that was not.
+  /// The connection did not come back in time. Take the text bubbles down and
+  /// put the words back in the box, so nothing looks sent that was not. A
+  /// photo stays, marked so it can be tried again.
   void _giveUpOnOutbox() {
     _outboxTimeout = null;
     if (!mounted || _outbox.isEmpty) return;
-    final unsent = List<String>.from(_outbox);
-    _outbox.clear();
+    final unsent = _outbox.takeAll();
+    final words = [
+      for (final h in unsent)
+        if (h.photo == null) '${h.fields['content']}',
+    ];
     setState(() {
+      for (final h in unsent) {
+        h.photo?['_failed'] = true;
+      }
       _messages.removeWhere((m) =>
-          m is Map && m['_pending'] == true && unsent.contains(m['content']));
+          m is Map &&
+          m['_pending'] == true &&
+          !isImageMessage(m) &&
+          words.contains(m['content']));
     });
-    if (_msgCtrl.text.trim().isEmpty) _msgCtrl.text = unsent.join('\n');
-    showError(context, 'Not connected — your message was not sent.');
+    if (words.isNotEmpty && _msgCtrl.text.trim().isEmpty) {
+      _msgCtrl.text = words.join('\n');
+    }
+    showError(context, 'Not connected. Your message was not sent.');
+  }
+
+  // ─── Photos ───────────────────────────────────────────────────────────────────
+
+  /// Picks a photo and sends it, with whatever is in the box as its caption.
+  /// It shows at once as a sending bubble, and stays there with a way to
+  /// retry if it cannot be sent.
+  Future<void> _addPhoto() async {
+    final picked = await pickChatPhoto(context);
+    if (picked == null || !mounted) return;
+    final caption = _msgCtrl.text.trim();
+    _msgCtrl.reset();
+    final message = <String, dynamic>{
+      '_pending': true,
+      '_uploading': false, // set by _sendPhoto
+      '_file': picked.file,
+      '_bytes': picked.bytes,
+      'messageType': 'image',
+      'content': caption,
+      'createdAt': DateTime.now().toIso8601String(),
+      'sender': {'id': _userId},
+      'senderId': _userId,
+    };
+    setState(() => _messages.add(message));
+    _scrollToBottom();
+    await _sendPhoto(message);
+  }
+
+  /// Uploads the photo, unless that already worked, then sends the message.
+  Future<void> _sendPhoto(Map<String, dynamic> message) async {
+    // Already on its way: a second tap must not send it twice.
+    if (message['_uploading'] == true || _outbox.holdsPhoto(message)) return;
+    setState(() {
+      message['_failed'] = false;
+      message['_uploading'] = chatMediaUrl(message).isEmpty;
+    });
+    try {
+      if (chatMediaUrl(message).isEmpty) {
+        final url = await _apiService.uploadImage(message['_file']);
+        if (!mounted) return;
+        setState(() {
+          message['mediaUrl'] = url;
+          message['_uploading'] = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          message['_uploading'] = false;
+          message['_failed'] = true;
+        });
+      }
+      return;
+    }
+    final sent = _sendOrHold({
+      'messageType': 'image',
+      'mediaUrl': message['mediaUrl'],
+      'content': message['content'] ?? '',
+    }, photo: message);
+    // Held: the check starts when it goes out, from the outbox.
+    if (sent) _watchForEcho(message);
+  }
+
+  /// The server's copy normally replaces the bubble within a moment. If it
+  /// has not, ask for the history; a photo still missing from it was not
+  /// sent, and can be tried again.
+  void _watchForEcho(Map<String, dynamic> message) {
+    Future.delayed(const Duration(seconds: 10), () async {
+      if (!mounted || !_messages.contains(message)) return;
+      await _fetchHistory();
+      if (mounted && _messages.contains(message) && message['_failed'] != true) {
+        setState(() => message['_failed'] = true);
+      }
+    });
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -567,7 +690,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 6),
             Text(
-              'Say hello to $_chatTitle!',
+              'Say hello to $_chatTitle.',
               style: AppTypography.dmSans(fontSize: 13, color: context.c.ink3),
             ),
           ],
@@ -632,7 +755,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final displayName = userName(sender, fallback: _buddyName);
 
     final isMe       = senderId == _userId;
-    final content    = msg['content']?.toString() ?? '';
+    final isPhoto    = isImageMessage(msg);
     String timeStr   = '';
     try {
       timeStr = DateFormat('h:mm a').format(
@@ -698,7 +821,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
                 // Message bubble
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: isPhoto
+                      ? ChatMessageBody.photoPadding
+                      : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   // Yours on the brand colour, theirs on grey: told apart
                   // by fill. Both used to be white with a hairline.
                   decoration: BoxDecoration(
@@ -710,13 +835,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       bottomRight: Radius.circular(isMe ? 5 : 16),
                     ),
                   ),
-                  child: Text(
-                    content,
-                    style: AppTypography.dmSans(
+                  child: ChatMessageBody(
+                    message: msg,
+                    isMe: isMe,
+                    myId: _userId,
+                    textStyle: AppTypography.dmSans(
                       fontSize: 14,
                       color: isMe ? context.c.onBrand : context.c.ink,
                       height: 1.45,
                     ),
+                    onRetry: msg is Map<String, dynamic> && msg['_failed'] == true
+                        ? () => _sendPhoto(msg)
+                        : null,
                   ),
                 ),
 
@@ -758,75 +888,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // ─── Input bar ────────────────────────────────────────────────────────────────
 
   Widget _buildInputBar() {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.c.surfaceRaised,
-        border: Border(top: BorderSide(color: Colors.grey[100]!, width: 1)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Row(
-            children: [
-              // Attach
-              Container(
-                width: 38, height: 38,
-                decoration: BoxDecoration(
-                  border: Border.all(color: context.c.ink3),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(Icons.add_rounded, color: context.c.ink2, size: 20),
-              ),
-              const SizedBox(width: 8),
-
-              // Text field
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: context.c.surfaceSunken,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: TextField(
-                    controller: _msgCtrl,
-                    minLines: 1,
-                    maxLines: 4,
-                    keyboardType: TextInputType.text,
-                    textInputAction: TextInputAction.send,
-                    textCapitalization: TextCapitalization.sentences,
-                    style: AppTypography.dmSans(fontSize: 14, color: context.c.ink),
-                    decoration: InputDecoration(
-                      hintText: 'Message...',
-                      hintStyle: AppTypography.dmSans(color: context.c.ink3, fontSize: 14),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    ),
-                    onSubmitted: (_) => _sendMessage(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-
-              // Emoji
-              Icon(Icons.sentiment_satisfied_alt_outlined, color: context.c.ink3, size: 22),
-              const SizedBox(width: 8),
-
-              // Send — orange circle with arrow
-              GestureDetector(
-                onTap: _sendMessage,
-                child: Container(
-                  width: 44, height: 44,
-                  decoration: BoxDecoration(
-                      color: context.c.brand,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.arrow_forward_ios_rounded, color: context.c.onBrand, size: 18),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    // Mentions are for ride and group chats; this one is between two riders.
+    return ChatComposer(
+      controller: _msgCtrl,
+      onSend: _sendMessage,
+      onAddPhoto: _addPhoto,
     );
   }
 }

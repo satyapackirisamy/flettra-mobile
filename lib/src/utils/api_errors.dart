@@ -27,6 +27,17 @@ bool isServerUnreachable(Object error) {
   }
 }
 
+/// The reason the server gave for turning a request down, or [fallback] when
+/// it gave none (or never answered).
+String serverMessage(Object error, {required String fallback}) {
+  if (error is! DioException || isServerUnreachable(error)) return fallback;
+  final data = error.response?.data;
+  if (data is! Map) return fallback;
+  final m = data['message'];
+  final text = m is List ? m.join(', ') : m?.toString();
+  return (text == null || text.trim().isEmpty) ? fallback : text.trim();
+}
+
 /// Whether an unreachable-server failure may be sent again without the risk of
 /// doing something twice.
 ///
