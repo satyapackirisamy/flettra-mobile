@@ -9,7 +9,7 @@ import 'package:flettra_mobile/src/services/live_ride_session.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/widgets/live/live_float_window.dart';
 import 'package:flettra_mobile/src/widgets/live/live_map_view.dart';
-import 'package:flettra_mobile/src/widgets/ride/ride_page_parts.dart';
+import 'package:flettra_mobile/src/widgets/ride/ride_action_buttons.dart';
 import 'package:flettra_mobile/src/widgets/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -56,12 +56,20 @@ class _Server implements HttpClientAdapter {
 
 void main() {
   setUp(() {
+    // Run as with the system's "reduce motion" on: the ride page's action
+    // buttons loop for as long as they show, and hold still with it on, so
+    // pumpAndSettle can settle.
+    TestWidgetsFlutterBinding.instance.platformDispatcher
+            .accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     ApiService.wakeRetryPause = Duration.zero;
   });
 
   tearDown(() {
+    TestWidgetsFlutterBinding.instance.platformDispatcher
+        .clearAccessibilityFeaturesTestValue();
     ApiService.debugAdapter = null;
     ApiService.wakeRetryPause = const Duration(seconds: 2);
     LiveRideSession.debugInstance = null;
@@ -80,13 +88,12 @@ void main() {
           home: Scaffold(
             body: Center(
               child: SizedBox(
-                width: 110,
-                child: RideTile(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  label: 'Chat',
-                  badge: n,
-                  badgeLabel: unreadChatLabel(n),
-                  onTap: () {},
+                width: 360,
+                child: RideActionButtons(
+                  unreadChat: n,
+                  onChat: () {},
+                  onExpenses: () {},
+                  onRiders: () {},
                 ),
               ),
             ),
@@ -98,16 +105,16 @@ void main() {
       final semantics = tester.ensureSemantics();
       await tile(tester, 3);
       expect(find.text('3'), findsOneWidget);
-      expect(find.bySemanticsLabel('Chat, 3 unread messages'), findsOneWidget);
+      expect(find.bySemanticsLabel('Chat, 3 new messages'), findsOneWidget);
 
       await tile(tester, 1);
-      expect(find.bySemanticsLabel('Chat, 1 unread message'), findsOneWidget);
+      expect(find.bySemanticsLabel('Chat, 1 new message'), findsOneWidget);
 
       await tile(tester, 140);
       expect(find.text('99+'), findsOneWidget);
 
       await tile(tester, 0);
-      expect(find.byKey(const Key('ride-tile-badge')), findsNothing);
+      expect(find.byKey(const Key('ride-action-badge')), findsNothing);
       expect(find.bySemanticsLabel('Chat'), findsOneWidget);
       semantics.dispose();
     });
@@ -123,7 +130,7 @@ void main() {
         home: const RideDetailsScreen(rideId: 'ride-1'),
       ));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ride-tile-badge')), findsOneWidget);
+      expect(find.byKey(const Key('ride-action-badge')), findsOneWidget);
       expect(find.text('3'), findsOneWidget);
 
       await tester.tap(find.text('Chat'));
@@ -135,7 +142,7 @@ void main() {
       // The page's read marker goes out as the chat closes; let it land.
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const Key('ride-tile-badge')), findsNothing);
+      expect(find.byKey(const Key('ride-action-badge')), findsNothing);
       // Marked read again on the way out, for what came while it was open.
       expect(server.posts.where((p) => p == '/rides/ride-1/chat/read').length,
           greaterThanOrEqualTo(2));

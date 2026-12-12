@@ -311,7 +311,11 @@ void main() {
     test('ride status', () {
       expect(youRideStatus({'status': 'scheduled'}), YouRideStatus.upcoming);
       expect(youRideStatus({'status': 'ongoing'}), YouRideStatus.onRoad);
-      expect(youRideStatus({'status': 'paused'}), YouRideStatus.onRoad);
+      expect(youRideStatus({'status': 'paused'}), YouRideStatus.paused);
+      expect(youRideStatus({'status': 'paused', 'pauseReason': 'host'}),
+          YouRideStatus.paused);
+      expect(youRideStatus({'status': 'paused', 'pauseReason': 'day_end'}),
+          YouRideStatus.resting);
       expect(youRideStatus({'status': 'completed'}), YouRideStatus.completed);
       expect(youRideStatus({'status': 'canceled'}), YouRideStatus.cancelled);
     });

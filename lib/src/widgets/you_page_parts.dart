@@ -85,9 +85,13 @@ String rideRouteLine(Map<String, dynamic> ride) {
 
 // ─── Status chip ─────────────────────────────────────────────────────────────
 
-enum YouRideStatus { upcoming, onRoad, completed, cancelled }
+enum YouRideStatus { upcoming, onRoad, resting, paused, completed, cancelled }
 
 YouRideStatus youRideStatus(Map<String, dynamic> ride) {
+  if (rideIsResting(ride)) return YouRideStatus.resting;
+  if ('${ride['status'] ?? ''}'.toLowerCase() == 'paused') {
+    return YouRideStatus.paused;
+  }
   if (rideIsOnRoad(ride)) return YouRideStatus.onRoad;
   return switch ('${ride['status'] ?? ''}'.toLowerCase()) {
     'completed' => YouRideStatus.completed,
@@ -107,6 +111,8 @@ class StatusChip extends StatelessWidget {
     final (label, fg, bg) = switch (status) {
       YouRideStatus.upcoming => ('Upcoming', c.route, c.routeWash),
       YouRideStatus.onRoad => ('On the road', c.ok, c.okWash),
+      YouRideStatus.resting => ('Resting', c.warn, c.warnWash),
+      YouRideStatus.paused => ('Paused', c.warn, c.warnWash),
       YouRideStatus.completed => ('Completed', c.ok, c.okWash),
       YouRideStatus.cancelled => ('Cancelled', c.bad, c.badWash),
     };

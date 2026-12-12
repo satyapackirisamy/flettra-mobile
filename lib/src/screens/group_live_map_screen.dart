@@ -1130,13 +1130,16 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       );
     }
     final sharing = _mine ? _session.sharing : LiveSharing.checking;
-    final on = sharing == LiveSharing.on || sharing == LiveSharing.checking;
+    final on = sharing == LiveSharing.on ||
+        sharing == LiveSharing.checking ||
+        sharing == LiveSharing.asleep;
     final others = _riderCount - 1 < 0 ? 0 : _riderCount - 1;
     final state = switch (sharing) {
       LiveSharing.on => others == 0
           ? 'Sharing your location'
           : 'Sharing with $others ${others == 1 ? 'rider' : 'riders'}',
       LiveSharing.checking => 'Checking your location',
+      LiveSharing.asleep => "You've stopped. Sharing resumes when you move",
       LiveSharing.off ||
       LiveSharing.noPermission ||
       LiveSharing.servicesOff =>
@@ -1462,6 +1465,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
               final loc = _members[uid];
               final hasLoc = loc != null;
               final isMe = uid == _myId;
+              // My sending sleeps after a while in one place.
+              final stopped = isMe &&
+                  _mine &&
+                  _session.sharing == LiveSharing.asleep;
               final color = _colorFor(uid);
               final isSelected = _selectedMemberId == uid;
 
@@ -1475,7 +1482,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                 label: [
                   isMe ? 'You' : name,
                   if (dist != null) '${_formatDist(dist)} away',
-                  if (!hasLoc) 'not sharing',
+                  if (stopped) 'stopped' else if (!hasLoc) 'not sharing',
                 ].join(', '),
                 excludeSemantics: true,
                 child: Pressable(
@@ -1537,7 +1544,11 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                       Text(isMe ? 'You' : name.split(' ')[0],
                           style: AppTypography.caption.copyWith(
                               color: c.ink, fontWeight: FontWeight.w700)),
-                      if (dist != null)
+                      if (stopped)
+                        Text('Stopped',
+                            key: const Key('live-me-stopped'),
+                            style: AppTypography.caption.copyWith(color: c.ink2))
+                      else if (dist != null)
                         Text(_formatDist(dist),
                             style: AppTypography.caption.copyWith(
                                 color: c.route, fontWeight: FontWeight.w700))

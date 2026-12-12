@@ -58,6 +58,14 @@ class PushTarget {
   String toString() => 'PushTarget($destination, $id)';
 }
 
+/// The pushes about a ride resting overnight and starting again.
+const Set<String> restPushTypes = {
+  'ride_rest',
+  'ride_day_start',
+  'ride_rest_reminder',
+  'ride_finish_prompt',
+};
+
 /// Maps the `data` block of a push to the screen it should open.
 ///
 /// Chat pushes carry exactly one of `buddyId`, `rideId` or `groupId`. Every
@@ -83,6 +91,16 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
     return PushTarget(
         kind == 'ride_sos' ? PushDestination.liveMap : PushDestination.settleUp,
         ride);
+  }
+
+  // Resting for the night, the day starting, "Riding today?" and "Finish the
+  // ride?" all open the ride's page, where the resting card and the host's
+  // actions are. A `rideId` in the data must not turn them into a chat.
+  if (restPushTypes.contains(kind)) {
+    final ride = read('relatedId') ?? read('rideId');
+    return ride == null
+        ? const PushTarget(PushDestination.none)
+        : PushTarget(PushDestination.ride, ride);
   }
 
   final buddyId = read('buddyId');

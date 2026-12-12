@@ -36,11 +36,14 @@ import '../widgets/ride_rules.dart';
 import '../widgets/ride/ride_bar_kind.dart';
 import '../widgets/ride/rate_riders_sheet.dart';
 import '../widgets/ride/ride_complete_sheet.dart';
+import '../widgets/ride/ride_action_buttons.dart';
 import '../widgets/ride/ride_page_parts.dart';
 import '../widgets/live/live_ride_panel.dart';
 import '../widgets/live/ride_chat_page.dart';
+import '../widgets/live/resting_card.dart';
 import '../utils/itinerary_titles.dart';
 import '../utils/ride_schedule.dart';
+import '../utils/ride_rest.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
@@ -173,11 +176,18 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final ride = _ride;
     // The session heard a newer status than this page shows (the host
     // paused or resumed): read the ride again.
-    final heard = _live.statusOf(widget.rideId);
+    final status = _live.statusOf(widget.rideId);
+    // A paused ride is either the host's pause or the night's rest.
+    String? key(String? status, Object? reason) => status == 'paused'
+        ? 'paused:${reason == 'day_end' ? 'day_end' : 'host'}'
+        : status;
+    final heard = key(status, _live.pauseReasonOf(widget.rideId));
     if (ride != null &&
         heard != null &&
         heard != _reloadedFor &&
-        heard != '${ride['status'] ?? ''}'.toLowerCase()) {
+        heard !=
+            key('${ride['status'] ?? ''}'.toLowerCase(),
+                '${ride['pauseReason'] ?? ''}'.toLowerCase())) {
       // Once per status heard, so a server that still says otherwise
       // cannot set off a loop of reloads.
       _reloadedFor = heard;
@@ -230,9 +240,22 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     if (!mounted || data is! Map) return;
     if ('${data['rideId'] ?? ''}' != widget.rideId) return;
     final status = '${data['status'] ?? ''}';
-    if (status.isNotEmpty) _live.noteStatus(widget.rideId, status);
+    if (status.isNotEmpty) {
+      _live.noteStatus(widget.rideId, status, pauseReason: data['pauseReason']);
+    }
     _reloadRide();
   }
+
+  /// The morning "moved" check (see [LiveRideSession.wakeIfMoved]): reads
+  /// the ride again when the server started the day.
+  Future<void> _wakeIfMoved() async {
+    final started = await _live.wakeIfMoved(rideId: widget.rideId);
+    if (started && mounted) await _reloadRide();
+  }
+
+  /// "Still riding" or "Start day N now" on the resting card.
+  Future<RestEndResult> _endRest(String reason) =>
+      _apiService.endRest(widget.rideId, reason: reason);
 
   bool _reloading = false;
   bool _reloadAgain = false;
@@ -324,6 +347,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       // rather than drop a ride the session is running.
       if (ride is Map<String, dynamic> && _userId != null) {
         _live.considerRide(ride, member: inRide);
+        // Resting overnight and I may have set off: ask the server once.
+        if (inRide && rideIsResting(ride)) unawaited(_wakeIfMoved());
       }
       if (!_restoredFloat) {
         _restoredFloat = true;
@@ -979,7 +1004,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     } else if (status == 'cancelled' || status == 'canceled') {
       right = const RideHeroChip(label: 'Cancelled', tone: RideChipTone.bad);
     } else if (rideIsOnRoad(ride)) {
-      right = RideLiveChip(paused: status == 'paused');
+      right = RideLiveChip(
+          paused: status == 'paused', resting: rideIsResting(ride));
     } else if (seats > 0) {
       right = RideHeroChip(
           label: '$seats ${seats == 1 ? 'seat' : 'seats'} left',
@@ -1188,38 +1214,23 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   /// Chat, Expenses, Riders: for the host and members only. Chat and Expenses
   /// belong to the ride, and a non-member must not open the ride's money.
   Widget _tiles() {
-    return Row(
-      children: [
-        Expanded(
-          child: RideTile(
-              icon: Icons.chat_bubble_outline_rounded,
-              label: 'Chat',
-              badge: _unreadChat,
-              badgeLabel: unreadChatLabel(_unreadChat),
-              onTap: _openRideChat),
+    // 8 below, plus the next section header's 20 on top: the spec's 28.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: RideActionButtons(
+        unreadChat: _unreadChat,
+        onChat: _openRideChat,
+        onExpenses: () => Navigator.push(
+          context,
+          fadeThroughRoute(ExpensesScreen(
+            ride: _ride!,
+            rideId: widget.rideId,
+            myId: '$_userId',
+            canEdit: _isHost || _isMember,
+          )),
         ),
-        const SizedBox(width: AppSpacing.xs),
-        Expanded(
-          child: RideTile(
-            icon: Icons.receipt_long_outlined,
-            label: 'Expenses',
-            onTap: () => Navigator.push(
-              context,
-              fadeThroughRoute(ExpensesScreen(
-                ride: _ride!,
-                rideId: widget.rideId,
-                myId: '$_userId',
-                canEdit: _isHost || _isMember,
-              )),
-            ),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.xs),
-        Expanded(
-          child: RideTile(
-              icon: Icons.group_outlined, label: 'Riders', onTap: _showRiders),
-        ),
-      ],
+        onRiders: _showRiders,
+      ),
     );
   }
 
@@ -1334,7 +1345,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           origin: rideText(ride, 'origin'),
           destination: rideText(ride, 'destination'));
 
-  void _openItinerary() {
+  void _openItinerary({int? day}) {
     Navigator.push(
       context,
       fadeThroughRoute(_ItineraryPage(
@@ -1344,6 +1355,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         onGenerate: _generateItinerary,
         onRegenerate: _showRegenerateDialog,
         isGenerating: _isGenerating,
+        initialDay: day,
       )),
     );
   }
@@ -1746,6 +1758,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final top = MediaQuery.paddingOf(context).top;
     final heroH = top + _liveHeroHeight;
     final paused = (ride['status'] ?? '').toString().toLowerCase() == 'paused';
+    final resting = rideIsResting(ride);
     final origin = rideText(ride, 'origin') ?? '';
     final destination = rideText(ride, 'destination') ?? '';
     final via = rideText(ride, 'routeVia');
@@ -1784,7 +1797,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             chips: Positioned(
               left: AppSpacing.md,
               bottom: AppSpacing.sm,
-              child: _fadeOnScroll(_liveChipGoneAt, RideLiveChip(paused: paused)),
+              child: _fadeOnScroll(_liveChipGoneAt, RideLiveChip(paused: paused, resting: resting)),
             ),
           ),
         ),
@@ -1821,6 +1834,15 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
+              if (RideRest.of(ride) case final rest?)
+                RestingCard(
+                  rest: rest,
+                  endRest: _endRest,
+                  onReload: _reloadRide,
+                  onOpenPlan: days.isEmpty ? null : (day) => _openItinerary(day: day),
+                  onMessage: _openRideChat,
+                )
+              else
               RideLiveCard(
                 dayLabel: today == null
                     ? 'On the road'
@@ -2333,7 +2355,10 @@ class _ItineraryPage extends StatefulWidget {
   final VoidCallback onRegenerate;
   final bool isGenerating;
 
-  const _ItineraryPage({required this.ride, required this.rideId, required this.isDriver, required this.onGenerate, required this.onRegenerate, required this.isGenerating});
+  /// The day to scroll to on open ("Tomorrow's plan"), by its day number.
+  final int? initialDay;
+
+  const _ItineraryPage({required this.ride, required this.rideId, required this.isDriver, required this.onGenerate, required this.onRegenerate, required this.isGenerating, this.initialDay});
 
   @override
   State<_ItineraryPage> createState() => _ItineraryPageState();
@@ -2345,11 +2370,20 @@ class _ItineraryPageState extends State<_ItineraryPage> {
   Map<String, dynamic>? _editableItinerary;
   String? _statusMessage;
   bool _isSuccess = true;
+  final GlobalKey _initialDayKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _initItinerary();
+    if (widget.initialDay != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _initialDayKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          Scrollable.ensureVisible(ctx, duration: AppDuration.fast);
+        }
+      });
+    }
   }
 
   void _initItinerary() {
@@ -2551,7 +2585,9 @@ class _ItineraryPageState extends State<_ItineraryPage> {
                         origin: rideText(widget.ride, 'origin'),
                         destination: rideText(widget.ride, 'destination'))
                     : 'Day ${dayIndex + 1}';
+                final dayNumber = day is Map ? itineraryDayNumber(day, dayIndex) : dayIndex + 1;
                 return Column(
+                  key: dayNumber == widget.initialDay ? _initialDayKey : null,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(

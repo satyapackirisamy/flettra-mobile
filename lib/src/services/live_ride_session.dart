@@ -9,6 +9,7 @@ import 'package:socket_io_client/socket_io_client.dart';
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
 import '../utils/user_display.dart';
+import 'api_live.dart';
 import 'api_service.dart';
 import 'auth_service.dart';
 import 'live_socket.dart';
@@ -251,6 +252,23 @@ enum LiveSharing {
 
   /// Location is on but the app cannot reach the server, so nothing is sent.
   offline,
+
+  /// The rider has stayed within [LiveRideSession.wakeMeters] for
+  /// [LiveRideSession.stillAfter]: nothing is sent until they move or tap
+  /// "Share now". The position stream stays open to notice the move.
+  asleep,
+}
+
+/// What `POST /rides/:id/rest/end` came to.
+enum RestEndResult {
+  /// The ride is moving again.
+  started,
+
+  /// The server kept it resting (a "moved" check too early or too close).
+  unchanged,
+
+  /// The ride was not resting any more: someone else started it (409).
+  notResting,
 }
 
 /// Statuses of a ride that is moving: the session runs for these. A paused
@@ -282,8 +300,15 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     Future<Map<String, dynamic>?> Function(String rideId)? loadRide,
     DateTime Function()? clock,
     LiveSharingStore? sharingStore,
+    double Function(LivePoint a, LivePoint b)? metersBetween,
+    Future<LivePoint?> Function()? readPosition,
+    Future<RestEndResult> Function(String rideId, String reason, LivePoint? at)?
+        endRest,
     this.observeLifecycle = true,
-  })  : _store = sharingStore ?? const PrefsSharingStore(),
+  })  : _meters = metersBetween ?? _defaultMeters,
+        _readPosition = readPosition ?? _defaultReadPosition,
+        _endRest = endRest ?? _defaultEndRest,
+        _store = sharingStore ?? const PrefsSharingStore(),
         _location = location ?? const GeolocatorLocationSource(),
         _openChannel = openChannel ?? SocketLiveChannel.open,
         _loadMyRides = loadMyRides ?? _defaultMyRides,
@@ -306,6 +331,10 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   final Future<String?> Function() _loadMyId;
   final Future<Map<String, dynamic>?> Function(String rideId) _loadRide;
   final DateTime Function() _clock;
+  final double Function(LivePoint a, LivePoint b) _meters;
+  final Future<LivePoint?> Function() _readPosition;
+  final Future<RestEndResult> Function(String rideId, String reason, LivePoint? at)
+      _endRest;
 
   /// Follows the app's lifecycle. Off in tests that drive it by hand.
   final bool observeLifecycle;
@@ -325,6 +354,37 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Screens hear about position traffic at most this often.
   static const Duration notifyEvery = Duration(seconds: 1);
+
+  /// A rider who stays within [wakeMeters] of one spot this long stops
+  /// sending. It is distance from a spot, not speed, so a crawl in traffic
+  /// never counts as stopped.
+  static const Duration stillAfter = Duration(minutes: 20);
+  static const double wakeMeters = 200;
+
+  /// The morning "moved" check for a resting ride reads a position at most
+  /// this often.
+  static const Duration restCheckEvery = Duration(minutes: 10);
+
+  static double _defaultMeters(LivePoint a, LivePoint b) =>
+      kmBetweenPoints(a.lat, a.lng, b.lat, b.lng) * 1000;
+
+  /// One position, only when permission is already granted. Never asks:
+  /// Geolocator throws instead of prompting when it is not.
+  static Future<LivePoint?> _defaultReadPosition() async {
+    try {
+      final p = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 15)),
+      );
+      return (lat: p.latitude, lng: p.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<RestEndResult> _defaultEndRest(
+          String rideId, String reason, LivePoint? at) =>
+      ApiService().endRest(rideId, reason: reason, lat: at?.lat, lng: at?.lng);
 
   static Future<List<Map<String, dynamic>>> _defaultMyRides() async {
     final res = await ApiService().getMyRides();
@@ -364,6 +424,37 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The newest status heard for [rideId], or null.
   String? statusOf(String rideId) => _statuses[rideId];
+
+  /// Why each paused ride is paused, as last heard: `host` or `day_end`.
+  final Map<String, String?> _pauseReasons = {};
+
+  /// The newest pause reason heard for [rideId], or null.
+  String? pauseReasonOf(String rideId) => _pauseReasons[rideId];
+
+  /// Rides I am on that are resting for the night: paused by the server
+  /// with `day_end`.
+  final Set<String> _resting = {};
+
+  /// Rides known to be mine: from my rides list and the ride page.
+  final Set<String> _mine = {};
+
+  /// When the "moved" check last read a position, by ride.
+  final Map<String, DateTime> _restChecked = {};
+  final Set<String> _restChecking = {};
+
+  void _notePause(String id, String status, Object? reason) {
+    final r = reason == null ? null : '$reason'.toLowerCase();
+    _pauseReasons[id] = status == 'paused' ? r : null;
+  }
+
+  void _noteResting(String id, {required bool mine}) {
+    if (mine && _statuses[id] == 'paused' && _pauseReasons[id] == 'day_end') {
+      _resting.add(id);
+      _mine.add(id);
+    } else {
+      _resting.remove(id);
+    }
+  }
 
   /// Moving rides I am on, by id.
   final Map<String, Map<String, dynamic>> _candidates = {};
@@ -646,6 +737,10 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _candidates.clear();
     _heldStack.clear();
     _statuses.clear();
+    _pauseReasons.clear();
+    _resting.clear();
+    _mine.clear();
+    _restChecked.clear();
     _laggingQuietUntil.clear();
     _floatDismissedFor = null;
     _myId = null;
@@ -667,9 +762,16 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
       return; // Offline: keep what is known.
     }
     if (!_started || account != _account) return;
+    _resting.clear();
     for (final r in rides) {
       final status = '${r['status'] ?? ''}'.toLowerCase();
-      if (r['id'] != null && status.isNotEmpty) _statuses['${r['id']}'] = status;
+      if (r['id'] != null && status.isNotEmpty) {
+        final id = '${r['id']}';
+        _statuses[id] = status;
+        _notePause(id, status, r['pauseReason']);
+        _mine.add(id);
+        _noteResting(id, mine: true);
+      }
     }
     _candidates
       ..clear()
@@ -691,22 +793,28 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _sharingOff.removeWhere((id) => !live.contains(id));
     if (_sharingOff.length != before) _saveOff();
     _sync();
+    if (_foreground && _resting.isNotEmpty) unawaited(wakeIfMoved());
   }
 
   /// The server says [rideId] is now [status]. Sharing stops at once when
   /// the ride stops moving, without waiting for a push.
   void _onStatus(dynamic data) {
     if (data is! Map) return;
-    noteStatus('${data['rideId'] ?? ''}', '${data['status'] ?? ''}');
+    noteStatus('${data['rideId'] ?? ''}', '${data['status'] ?? ''}',
+        pauseReason: data['pauseReason']);
   }
 
   /// [rideId] is now [status], as the server said: on the session's own
   /// socket, or on a screen's.
-  void noteStatus(String id, String status) {
+  /// [pauseReason] is `host` or `day_end` for a paused ride.
+  void noteStatus(String id, String status, {Object? pauseReason}) {
     status = status.toLowerCase();
     if (id.isEmpty || status.isEmpty) return;
-    final changed = _statuses[id] != status;
+    final wasReason = _pauseReasons[id];
+    _notePause(id, status, pauseReason);
+    final changed = _statuses[id] != status || wasReason != _pauseReasons[id];
     _statuses[id] = status;
+    _noteResting(id, mine: _mine.contains(id));
     if (!_moving.contains(status)) {
       _candidates.remove(id);
       _heldStack.removeWhere((h) => '${h['id']}' == id);
@@ -726,7 +834,12 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     final id = ride['id']?.toString();
     if (id == null || id.isEmpty) return;
     final status = '${ride['status'] ?? ''}'.toLowerCase();
-    if (status.isNotEmpty) _statuses[id] = status;
+    if (status.isNotEmpty) {
+      _statuses[id] = status;
+      _notePause(id, status, ride['pauseReason']);
+    }
+    if (member) _mine.add(id);
+    _noteResting(id, mine: member);
     final moving = member && _isMoving(ride);
     if (moving) {
       _candidates[id] = ride;
@@ -845,7 +958,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     final status = '${full['status'] ?? ''}'.toLowerCase();
     if (status.isNotEmpty && status != _statuses[id]) {
-      noteStatus(id, status);
+      noteStatus(id, status, pauseReason: full['pauseReason']);
     } else {
       _sync();
     }
@@ -864,6 +977,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _notifyPending = false;
     _myFix = null;
     _lastSentFix = null;
+    _anchor = null;
+    _anchorAt = null;
     _members.clear();
     _history.clear();
     _sos.clear();
@@ -957,7 +1072,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
       );
       _beat = Timer.periodic(heartbeat, (_) => _onBeat());
     }
-    _setSharing(LiveSharing.on);
+    // Back on screen or the map opened: a rider who is still stays asleep.
+    _setSharing(_still(_clock()) ? LiveSharing.asleep : LiveSharing.on);
   }
 
   void _stopLocation() {
@@ -977,9 +1093,39 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Where the rider has stayed within [wakeMeters] of, and since when.
+  LivePoint? _anchor;
+  DateTime? _anchorAt;
+
+  bool _still(DateTime now) {
+    final at = _anchorAt;
+    return at != null && now.difference(at) >= stillAfter;
+  }
+
   void _onFix(LivePoint p) {
     final fix = (lat: p.lat, lng: p.lng, at: _clock());
     _myFix = fix;
+    final anchor = _anchor;
+    if (anchor == null || _meters(anchor, p) > wakeMeters) {
+      _anchor = p;
+      _anchorAt = fix.at;
+      if (_sharing == LiveSharing.asleep) {
+        // Moved: awake again, and the group hears at once.
+        _sharing = LiveSharing.on;
+        _send(fix);
+        _notifyPositions();
+        notifyListeners();
+        return;
+      }
+    }
+    if (_sharing == LiveSharing.asleep) {
+      _notifyPositions();
+      return;
+    }
+    if (_sharing == LiveSharing.on && _still(fix.at)) {
+      _setSharing(LiveSharing.asleep);
+      return;
+    }
     // The first fix goes at once; then every [sendEvery] or [sendAfterMeters],
     // whichever comes first.
     final last = _lastSentFix;
@@ -994,8 +1140,14 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void _onBeat() {
     final f = _myFix;
     final last = _lastSentFix;
-    if (f == null || _sharing != LiveSharing.on) return;
+    if (_sharing != LiveSharing.on) return;
     final now = _clock();
+    // A still phone sends no fixes: the heartbeat is what notices.
+    if (_still(now)) {
+      _setSharing(LiveSharing.asleep);
+      return;
+    }
+    if (f == null) return;
     if (last != null &&
         now.difference(last.at) < heartbeat - const Duration(seconds: 10)) {
       return;
@@ -1046,7 +1198,80 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (id != null && _rideId == id) await _startLocation(_gen);
     notifyListeners();
-    return _sharing == LiveSharing.on;
+    return _sharing == LiveSharing.on || _sharing == LiveSharing.asleep;
+  }
+
+  /// "Share now" while asleep: sending starts again from here, and the
+  /// still clock starts over.
+  void shareNow() {
+    if (_sharing != LiveSharing.asleep) return;
+    final now = _clock();
+    final f = _myFix;
+    _anchor = f == null ? null : (lat: f.lat, lng: f.lng);
+    _anchorAt = f == null ? null : now;
+    _sharing = LiveSharing.on;
+    if (f != null) _send((lat: f.lat, lng: f.lng, at: now));
+    notifyListeners();
+  }
+
+  // ── Resting rides ────────────────────────────────────────────────────────
+
+  /// India time, worked out from UTC rather than the phone's own zone.
+  static DateTime indiaTime(DateTime t) =>
+      t.toUtc().add(const Duration(hours: 5, minutes: 30));
+
+  /// The morning "moved" check: for each resting ride I am on (or only
+  /// [rideId]), from 03:00 India time, with location already allowed, read
+  /// one position and ask the server to start the day. Never asks for
+  /// permission; reads at most once per [restCheckEvery] per ride. True when
+  /// the server started a ride.
+  Future<bool> wakeIfMoved({String? rideId}) async {
+    final ids = rideId == null
+        ? _resting.toList()
+        : [if (_resting.contains(rideId)) rideId];
+    var started = false;
+    for (final id in ids) {
+      if (await _wakeOne(id)) started = true;
+    }
+    return started;
+  }
+
+  Future<bool> _wakeOne(String id) async {
+    final account = _account;
+    final now = _clock();
+    if (indiaTime(now).hour < 3) return false;
+    final last = _restChecked[id];
+    if (last != null && now.difference(last) < restCheckEvery) return false;
+    if (!_restChecking.add(id)) return false;
+    try {
+      if (await _safe(_location.access) != LiveLocationAccess.granted) {
+        return false;
+      }
+      if (account != _account || !_resting.contains(id)) return false;
+      _restChecked[id] = now;
+      LivePoint? at;
+      try {
+        at = await _readPosition();
+      } catch (_) {
+        at = null;
+      }
+      if (at == null || account != _account) return false;
+      RestEndResult result;
+      try {
+        result = await _endRest(id, 'moved', at);
+      } catch (_) {
+        return false;
+      }
+      if (account != _account) return false;
+      if (result == RestEndResult.started) {
+        noteStatus(id, 'ongoing');
+        return true;
+      }
+      if (result == RestEndResult.notResting) unawaited(refresh());
+      return false;
+    } finally {
+      _restChecking.remove(id);
+    }
   }
 
   /// The full live map asks for location once when it opens, as it always
@@ -1083,6 +1308,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _stopLocation();
     _myFix = null;
     _lastSentFix = null;
+    _anchor = null;
+    _anchorAt = null;
     if (_myId != null) _members.remove(_myId);
     // Leaving and coming back makes the server drop my last position.
     _channel?.rejoin();

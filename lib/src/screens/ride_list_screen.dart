@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api_service.dart';
+import '../services/live_ride_session.dart';
 import '../services/notification_service.dart';
 import '../services/ride_locator.dart';
 import '../theme/app_spacing.dart';
@@ -184,6 +185,16 @@ class RideListScreenState extends State<RideListScreen> {
     }));
 
     unawaited(_fetchUnreadCount());
+    unawaited(_wakeResting());
+  }
+
+  /// A ride I am on is resting for the night: if I have set off this
+  /// morning, the server starts the day and the list is read again. Reads
+  /// no location unless it is already allowed (see
+  /// [LiveRideSession.wakeIfMoved]).
+  Future<void> _wakeResting() async {
+    final started = await LiveRideSession.instance.wakeIfMoved();
+    if (started && mounted) await _fetchRides(showSkeleton: false);
   }
 
   String? _homeCity;
@@ -1354,7 +1365,7 @@ class _HeroRideCard extends StatelessWidget {
                         const SizedBox(width: AppSpacing.xs),
                         // A ride on the road has no seats to offer.
                         _isOngoing(ride)
-                            ? const OnRoadPill()
+                            ? OnRoadPill(text: rideOnRoadLabel(ride))
                             : _SeatsPill(seats: seats),
                       ],
                     ),
@@ -1723,7 +1734,10 @@ class _NextRideTicket extends StatelessWidget {
   static const double _notch = 16;
 
   String _when(DateTime date) {
-    if (_isOngoing(ride)) return 'On the road now';
+    if (_isOngoing(ride)) {
+      final label = rideOnRoadLabel(ride);
+      return label == OnRoadPill.label ? 'On the road now' : label;
+    }
     final days = DateUtils.dateOnly(date)
         .difference(DateUtils.dateOnly(DateTime.now()))
         .inDays;

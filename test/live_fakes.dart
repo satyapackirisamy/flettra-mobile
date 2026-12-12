@@ -127,6 +127,10 @@ LiveRideSession fakeSession({
   Future<List<Map<String, dynamic>>> Function()? loadMyRides,
   bool Function()? online,
   Future<Map<String, dynamic>?> Function(String rideId)? loadRide,
+  double Function(LivePoint a, LivePoint b)? metersBetween,
+  Future<LivePoint?> Function()? readPosition,
+  Future<RestEndResult> Function(String rideId, String reason, LivePoint? at)?
+      endRest,
 }) =>
     LiveRideSession(
       location: location,
@@ -141,5 +145,8 @@ LiveRideSession fakeSession({
       loadMyId: loadMyId ?? () async => myId,
       loadRide: loadRide ?? (_) async => null,
       clock: clock,
+      metersBetween: metersBetween,
+      readPosition: readPosition ?? () async => null,
+      endRest: endRest ?? (_, __, ___) async => RestEndResult.unchanged,
       observeLifecycle: false,
     );

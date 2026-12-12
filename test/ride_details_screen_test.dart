@@ -105,11 +105,19 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    // Run as with the system's "reduce motion" on: the ride page's action
+    // buttons loop for as long as they show, and hold still with it on, so
+    // pumpAndSettle can settle.
+    TestWidgetsFlutterBinding.instance.platformDispatcher
+            .accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
     FlutterSecureStorage.setMockInitialValues({});
     ApiService.wakeRetryPause = Duration.zero;
   });
 
   tearDown(() {
+    TestWidgetsFlutterBinding.instance.platformDispatcher
+        .clearAccessibilityFeaturesTestValue();
     ApiService.debugAdapter = null;
     ApiService.wakeRetryPause = const Duration(seconds: 2);
   });

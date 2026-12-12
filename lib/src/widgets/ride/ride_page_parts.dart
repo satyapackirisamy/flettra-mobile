@@ -95,14 +95,17 @@ class RideHeroChip extends StatelessWidget {
 
 /// "On the road" with a green dot, or "Paused" in amber, on a light chip.
 class RideLiveChip extends StatelessWidget {
-  const RideLiveChip({super.key, this.paused = false});
+  const RideLiveChip({super.key, this.paused = false, this.resting = false});
+
+  /// Stopped for the night: reads "Resting", in the paused amber.
+  final bool resting;
 
   final bool paused;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final tone = paused ? c.warn : c.ok;
+    final tone = paused || resting ? c.warn : c.ok;
     return Container(
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm - 2, vertical: AppSpacing.xxs + 1),
@@ -117,7 +120,7 @@ class RideLiveChip extends StatelessWidget {
             decoration: BoxDecoration(color: tone, shape: BoxShape.circle),
           ),
           const SizedBox(width: AppSpacing.xxs + 2),
-          Text(paused ? 'Paused' : 'On the road',
+          Text(resting ? 'Resting' : (paused ? 'Paused' : 'On the road'),
               style: AppTypography.footnote
                   .copyWith(color: tone, fontWeight: FontWeight.w600)),
         ],
@@ -425,88 +428,6 @@ class RideRuleChip extends StatelessWidget {
                     .copyWith(color: c.brand, fontWeight: FontWeight.w600)),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// What a screen reader says for the Chat tile's count: "3 unread messages".
-String unreadChatLabel(int n) =>
-    n == 1 ? '1 unread message' : '$n unread messages';
-
-/// One of the three equal tiles: Chat, Expenses, Riders.
-class RideTile extends StatelessWidget {
-  const RideTile({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.badge = 0,
-    this.badgeLabel,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  /// A count in a brand dot on the icon, e.g. unread messages. Hidden at 0.
-  final int badge;
-
-  /// What a screen reader says for the count, e.g. "3 unread messages".
-  final String? badgeLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    final count = badge > 0 ? (badge > 99 ? '99+' : '$badge') : null;
-    return Semantics(
-      button: true,
-      label: count == null || badgeLabel == null ? label : '$label, $badgeLabel',
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: onTap,
-        borderRadius: AppRadius.cardR,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-          decoration: BoxDecoration(
-              color: c.surfaceSunken, borderRadius: AppRadius.cardR),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(icon, size: 20, color: c.ink),
-                  if (count != null)
-                    PositionedDirectional(
-                      start: 12,
-                      top: -8,
-                      child: Container(
-                        key: const Key('ride-tile-badge'),
-                        constraints:
-                            const BoxConstraints(minWidth: 20, minHeight: 20),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: c.brand,
-                          borderRadius: AppRadius.pillR,
-                          border: Border.all(color: c.surfaceSunken, width: 2),
-                        ),
-                        child: Text(count,
-                            maxLines: 1,
-                            style: AppTypography.caption.copyWith(
-                                color: c.onBrand, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(label,
-                  style: AppTypography.footnote
-                      .copyWith(color: c.ink, fontWeight: FontWeight.w600)),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -182,7 +182,7 @@ class RideRow extends StatelessWidget {
                           ),
                           const SizedBox(width: AppSpacing.xs),
                           if (onRoad)
-                            const OnRoadPill()
+                            OnRoadPill(text: rideOnRoadLabel(ride))
                           else
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,

@@ -11,6 +11,22 @@ bool rideIsOnRoad(dynamic ride) => const {
       'paused',
     }.contains(_statusOf(ride));
 
+/// Stopped for the night by the server: `paused` with `pauseReason`
+/// `day_end`. A paused ride with any other reason, or none, was paused by
+/// its host.
+bool rideIsResting(dynamic ride) =>
+    _statusOf(ride) == 'paused' &&
+    ride is Map &&
+    '${ride['pauseReason'] ?? ''}'.toLowerCase() == 'day_end';
+
+/// What a list or pill calls a ride on the road: "Resting" for the night,
+/// "Paused" by the host, else "On the road".
+String rideOnRoadLabel(dynamic ride) {
+  if (rideIsResting(ride)) return 'Resting';
+  if (_statusOf(ride) == 'paused') return 'Paused';
+  return 'On the road';
+}
+
 /// The ride is finished or was called off. It has no place in a list of rides
 /// to go on.
 bool rideIsOver(dynamic ride) =>

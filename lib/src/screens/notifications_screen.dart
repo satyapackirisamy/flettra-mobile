@@ -10,6 +10,7 @@ import 'group_details_screen.dart';
 import 'post_detail_screen.dart';
 import '../utils/chat_merge.dart';
 import '../utils/html_entities.dart';
+import '../utils/push_routing.dart' show restPushTypes;
 import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
 
@@ -78,6 +79,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     // Settling up: that ride's settle-up screen, where Confirm lives.
     if (type == 'settlement') {
       Navigator.push(context, fadeThroughRoute(SettleUpScreen(rideId: '$relatedId')));
+      return;
+    }
+
+    // Resting for the night, the day starting, "Riding today?" and "Finish
+    // the ride?": the ride's page has the resting card and the host's
+    // actions.
+    if (restPushTypes.contains(type)) {
+      Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: '$relatedId')));
       return;
     }
 
@@ -255,7 +264,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case 'ride_completed':
         return _NotifIcon(Icons.flag_rounded, context.c.brand, context.c.warnWash);
       case 'ride_started':
+      case 'ride_day_start':
         return _NotifIcon(Icons.play_circle_rounded, context.c.ok, context.c.okWash);
+      case 'ride_rest':
+        return _NotifIcon(Icons.bedtime_rounded, context.c.warn, context.c.warnWash);
+      case 'ride_rest_reminder':
+        return _NotifIcon(Icons.notifications_rounded, context.c.brand, context.c.warnWash);
+      case 'ride_finish_prompt':
+        return _NotifIcon(Icons.flag_rounded, context.c.brand, context.c.warnWash);
       case 'rating_received':
         return _NotifIcon(Icons.star_rounded, const Color(0xFFFBBF24), context.c.warnWash);
       case 'payment':

@@ -595,7 +595,7 @@ class _BestMatch extends StatelessWidget {
                     ),
                     const Spacer(),
                     if (onRoad)
-                      const OnRoadPill()
+                      OnRoadPill(text: rideOnRoadLabel(ride))
                     else if (distance != null)
                       Row(
                         mainAxisSize: MainAxisSize.min,

@@ -109,6 +109,8 @@ class LiveRidePanel extends StatelessWidget {
     final needsLocation = mine &&
         (s.sharing == LiveSharing.noPermission ||
             s.sharing == LiveSharing.servicesOff);
+    // Still for a while: my own sending has stopped until I move.
+    final asleep = mine && s.sharing == LiveSharing.asleep;
     final muted = c.onInk.withValues(alpha: 0.72);
     final sharingCount = mine ? s.sharingCount : 0;
 
@@ -238,36 +240,76 @@ class LiveRidePanel extends StatelessWidget {
                   child: Text('Turn on location to share yours',
                       style: AppTypography.footnote.copyWith(color: c.onInk)),
                 ),
-                Semantics(
-                  button: true,
-                  label: 'Turn on location',
-                  excludeSemantics: true,
-                  child: Pressable(
-                    onTap: () => s.turnOnLocation(),
-                    child: SizedBox(
-                      height: AppTouch.min,
-                      child: Center(
-                        widthFactor: 1,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.sm,
-                              vertical: AppSpacing.xxs + 2),
-                          decoration: BoxDecoration(
-                              color: c.highlight, borderRadius: AppRadius.pillR),
-                          child: Text('Turn on',
-                              style: AppTypography.footnote.copyWith(
-                                  color: c.onHighlight,
-                                  fontWeight: FontWeight.w700)),
-                        ),
-                      ),
-                    ),
-                  ),
+                _PillButton(
+                  label: 'Turn on',
+                  semantics: 'Turn on location',
+                  onTap: () => s.turnOnLocation(),
+                ),
+              ],
+            ),
+          ),
+        if (asleep)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, AppSpacing.xs, AppSpacing.xs, 0),
+            child: Row(
+              children: [
+                Icon(Icons.pause_circle_outline_rounded, size: 16, color: muted),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                      "You've stopped. Sharing resumes when you move.",
+                      key: const Key('live-asleep-line'),
+                      style: AppTypography.footnote.copyWith(color: c.onInk)),
+                ),
+                _PillButton(
+                  label: 'Share now',
+                  semantics: 'Share my location now',
+                  onTap: s.shareNow,
                 ),
               ],
             ),
           ),
         const SizedBox(height: AppSpacing.sm),
       ],
+    );
+  }
+}
+
+/// A small lime pill button on the dark card, with a full-height touch area.
+class _PillButton extends StatelessWidget {
+  const _PillButton(
+      {required this.label, required this.semantics, required this.onTap});
+
+  final String label;
+  final String semantics;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: semantics,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        child: SizedBox(
+          height: AppTouch.min,
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm, vertical: AppSpacing.xxs + 2),
+              decoration:
+                  BoxDecoration(color: c.highlight, borderRadius: AppRadius.pillR),
+              child: Text(label,
+                  style: AppTypography.footnote.copyWith(
+                      color: c.onHighlight, fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
