@@ -3,7 +3,7 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'dart:ui' as ui;
 
-import 'package:dio/dio.dart' show CancelToken, DioException;
+import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -71,6 +71,22 @@ class GroupLiveMapScreen extends StatefulWidget {
   @visibleForTesting
   static bool showGoogleMap = true;
 
+  /// The phone's last known position for the place chips. Replaceable in
+  /// tests; never asks for permission.
+  @visibleForTesting
+  static Future<LivePoint?> Function() lastKnownPosition = _readLastKnown;
+
+  static Future<LivePoint?> _readLastKnown() async {
+    try {
+      final access = await const GeolocatorLocationSource().access();
+      if (access != LiveLocationAccess.granted) return null;
+      final p = await Geolocator.getLastKnownPosition();
+      return p == null ? null : (lat: p.latitude, lng: p.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   State<GroupLiveMapScreen> createState() => _GroupLiveMapScreenState();
 }
@@ -108,15 +124,21 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   String? _activeCategoryKey;
   List<PoiResult> _pois = [];
   bool _poisLoading = false;
+
+  /// The search could not be made, or there was nowhere to search from: the
+  /// line to show instead of results. Not the same as "nothing nearby".
   String? _poisError;
+
+  /// How far the last search looked, for "No fuel stations within 10 km".
+  int _poisRadiusM = NearbyPoiService.nearbyRadiusM;
+
+  /// "Near the start point, Bengaluru" when the search fell back to where
+  /// the ride starts.
+  String? _poisOriginNote;
   Set<Marker> _poiMarkers = {};
   PoiResult? _nextOnRoute;
   CancelToken? _poiCancelToken;
 
-  // Destination coordinates (geocoded lazily)
-  double? _destLat;
-  double? _destLng;
-  bool _geocodingDest = false;
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -151,8 +173,6 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     return fromRide.isNotEmpty ? fromRide : widget.participants;
   }
 
-  String? get _destinationName =>
-      widget.destinationName ?? _ride?['destination']?.toString();
 
   Color _colorFor(String userId) => liveColorFor(
       context.c,
@@ -477,17 +497,22 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
 
   // ── POI search ────────────────────────────────────────────────────────────
 
-  /// The phone's last known position, read only when location is already
-  /// allowed and on. Never asks.
-  Future<LivePoint?> _lastKnown() async {
-    try {
-      final access = await const GeolocatorLocationSource().access();
-      if (access != LiveLocationAccess.granted) return null;
-      final p = await Geolocator.getLastKnownPosition();
-      return p == null ? null : (lat: p.latitude, lng: p.longitude);
-    } catch (_) {
-      return null;
-    }
+  /// Where the ride starts, from the ride the map holds. Coordinates come as
+  /// numbers, or as strings from older data.
+  LivePoint? get _rideStart {
+    final lat = poiCoord(_ride?['originLat']);
+    final lng = poiCoord(_ride?['originLng']);
+    if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) return null;
+    return (lat: lat, lng: lng);
+  }
+
+  /// Where the ride ends: its saved position, else the end of its route. No
+  /// geocoding.
+  LivePoint? get _rideEnd {
+    final ride = _ride;
+    if (ride == null) return null;
+    final end = rideDestinationOf(ride, line: _route);
+    return end == null ? null : (lat: end.lat, lng: end.lng);
   }
 
   Future<void> _selectCategory(String key) async {
@@ -500,6 +525,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
         _poiMarkers = {};
         _nextOnRoute = null;
         _poisError = null;
+        _poisOriginNote = null;
+        _poisLoading = false;
       });
       return;
     }
@@ -514,19 +541,27 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       _nextOnRoute = null;
       _poisLoading = true;
       _poisError = null;
+      _poisOriginNote = null;
     });
 
-    // Where to search from: my own position, else the phone's last known
-    // one (only read, never asked for), else the group's first.
+    // Where to search from: my shared position, the phone's last known one
+    // (only read, never asked for), the first rider sharing, the ride's
+    // start. The read-only map has only the last two or three.
     final members = _members;
-    final here = (_mine ? _session.myPosition : null) ??
-        await _lastKnown() ??
-        (members.isNotEmpty ? members.values.first.point : null);
+    String? note;
+    var here = _mine ? _session.myPosition : null;
+    here ??= await GroupLiveMapScreen.lastKnownPosition();
     if (!mounted || _activeCategoryKey != key) return;
-    final double? lat = here?.lat;
-    final double? lng = here?.lng;
+    here ??= members.isNotEmpty ? members.values.first.point : null;
+    if (here == null) {
+      here = _rideStart;
+      if (here != null) {
+        final place = '${_ride?['origin'] ?? ''}'.trim();
+        note = place.isEmpty ? 'Near the start point' : 'Near the start point, $place';
+      }
+    }
 
-    if (lat == null || lng == null) {
+    if (here == null) {
       setState(() {
         _poisLoading = false;
         _poisError = 'Location unavailable. Enable location and try again.';
@@ -535,72 +570,66 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     }
 
     try {
-      List<PoiResult> results;
-
-      // For fuel: if we have a destination, do on-route search
-      if (key == 'fuel' && _destinationName != null) {
-        final destCoords = await _getDestinationCoords();
-        if (destCoords != null) {
-          results = await NearbyPoiService.searchOnRoute(
-            currentLat: lat,
-            currentLng: lng,
-            destLat: destCoords.$1,
-            destLng: destCoords.$2,
-            categoryKey: key,
-            cancelToken: _poiCancelToken,
-          );
-          // If on-route search returns results, first one is "next on route"
-          if (results.isNotEmpty) {
-            if (mounted) setState(() => _nextOnRoute = results.first);
-          }
-          // Fall back to nearby if corridor is empty
-          if (results.isEmpty) {
-            results = await NearbyPoiService.searchNearby(
-              lat: lat, lng: lng, categoryKey: key,
+      // Fuel with somewhere to go: the next one ahead, else the nearest.
+      final end = key == 'fuel' ? _rideEnd : null;
+      final search = end != null
+          ? await NearbyPoiService.searchOnRoute(
+              currentLat: here.lat,
+              currentLng: here.lng,
+              destLat: end.lat,
+              destLng: end.lng,
+              categoryKey: key,
+              cancelToken: _poiCancelToken,
+            )
+          : await NearbyPoiService.searchNearby(
+              lat: here.lat,
+              lng: here.lng,
+              categoryKey: key,
               cancelToken: _poiCancelToken,
             );
-          }
-        } else {
-          results = await NearbyPoiService.searchNearby(
-            lat: lat, lng: lng, categoryKey: key,
-            cancelToken: _poiCancelToken,
-          );
-        }
-      } else {
-        results = await NearbyPoiService.searchNearby(
-          lat: lat, lng: lng, categoryKey: key,
-          cancelToken: _poiCancelToken,
-        );
+      if (!mounted || _activeCategoryKey != key) return;
+
+      if (search.unavailable) {
+        setState(() {
+          _poisLoading = false;
+          _poisError = "Couldn't search right now. Tap to try again.";
+        });
+        return;
       }
+      final results = search.places;
+      _nextOnRoute = search.nextOnRoute;
 
-      if (!mounted) return;
-
-      // Build POI markers
+      // Pins: only where there is a map to put them on.
       final cat = NearbyPoiService.categories[key]!;
       final Set<Marker> markers = {};
-      for (final poi in results) {
-        final isNext = poi.id == _nextOnRoute?.id;
-        final icon = await _buildPoiMarker(cat, highlight: isNext);
-        markers.add(Marker(
-          markerId: MarkerId('poi_${poi.id}'),
-          position: LatLng(poi.lat, poi.lng),
-          icon: icon,
-          zIndexInt: isNext ? 50 : 10,
-          infoWindow: InfoWindow(
-            title: poi.name,
-            snippet: poi.distanceKm != null ? _formatDist(poi.distanceKm!) : null,
-          ),
-          onTap: () {
-            _mapController?.animateCamera(
-              CameraUpdate.newLatLngZoom(LatLng(poi.lat, poi.lng), 16));
-          },
-        ));
+      if (GroupLiveMapScreen.showGoogleMap) {
+        for (final poi in results) {
+          final isNext = poi.id == _nextOnRoute?.id;
+          final icon = await _buildPoiMarker(cat, highlight: isNext);
+          if (!mounted || _activeCategoryKey != key) return;
+          markers.add(Marker(
+            markerId: MarkerId('poi_${poi.id}'),
+            position: LatLng(poi.lat, poi.lng),
+            icon: icon,
+            zIndexInt: isNext ? 50 : 10,
+            infoWindow: InfoWindow(
+              title: poi.name,
+              snippet: poi.distanceKm != null ? _formatDist(poi.distanceKm!) : null,
+            ),
+            onTap: () {
+              _mapController?.animateCamera(
+                CameraUpdate.newLatLngZoom(LatLng(poi.lat, poi.lng), 16));
+            },
+          ));
+        }
       }
 
-      if (!mounted) return;
+      if (!mounted || _activeCategoryKey != key) return;
       setState(() {
         _pois = results;
         _poiMarkers = markers;
+        _poisRadiusM = search.radiusM;
+        _poisOriginNote = note;
         _poisLoading = false;
       });
 
@@ -611,26 +640,13 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
           CameraUpdate.newLatLngZoom(LatLng(focusPoi.lat, focusPoi.lng), 12));
       }
     } on DioException catch (e) {
-      if (e.type.name == 'cancel') return;
-      if (!mounted) return;
-      setState(() { _poisLoading = false; _poisError = 'Search failed. Tap to retry.'; });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() { _poisLoading = false; _poisError = 'Search failed. Tap to retry.'; });
+      if (e.type == DioExceptionType.cancel) return;
+      if (!mounted || _activeCategoryKey != key) return;
+      setState(() {
+        _poisLoading = false;
+        _poisError = "Couldn't search right now. Tap to try again.";
+      });
     }
-  }
-
-  Future<(double, double)?> _getDestinationCoords() async {
-    if (_destLat != null && _destLng != null) return (_destLat!, _destLng!);
-    if (_destinationName == null) return null;
-    if (_geocodingDest) return null;
-    setState(() => _geocodingDest = true);
-    final coords = await NearbyPoiService.geocode(_destinationName!);
-    setState(() {
-      _geocodingDest = false;
-      if (coords != null) { _destLat = coords.$1; _destLng = coords.$2; }
-    });
-    return coords;
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -1309,27 +1325,51 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
         child: GestureDetector(
-          onTap: () => _selectCategory(_activeCategoryKey!),
+          key: const Key('poi-retry'),
+          // Search again: the chip stays on.
+          onTap: () {
+            final key = _activeCategoryKey!;
+            _activeCategoryKey = null;
+            _selectCategory(key);
+          },
           child: Row(children: [
             Icon(Icons.refresh_rounded, color: Color(cat.colorValue), size: 18),
             const SizedBox(width: 8),
-            Text(_poisError!, style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+            Flexible(
+              child: Text(_poisError!,
+                  style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+            ),
           ]),
         ),
       );
     }
 
+    final note = _poisOriginNote;
+    final noteLine = note == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Text(note,
+                key: const Key('poi-origin-note'),
+                style: AppTypography.dmSans(fontSize: 12, color: context.c.ink2)),
+          );
+
     if (_pois.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Center(child: Text(
-          'No ${cat.label.toLowerCase()} found nearby',
-          style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3),
-        )),
-      );
+      final km = (_poisRadiusM / 1000).round();
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        if (noteLine != null) noteLine,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Center(child: Text(
+            'No ${cat.plural} within $km km',
+            key: const Key('poi-empty'),
+            style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3),
+          )),
+        ),
+      ]);
     }
 
-    return ConstrainedBox(
+    final list = ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 200),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
@@ -1337,6 +1377,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
         itemCount: _pois.length,
         itemBuilder: (_, i) => _buildPoiTile(_pois[i], cat),
       ),
+    );
+    if (noteLine == null) return list;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [noteLine, list],
     );
   }
 
