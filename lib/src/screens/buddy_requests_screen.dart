@@ -34,6 +34,7 @@ class _BuddyRequestsScreenState extends State<BuddyRequestsScreen> {
     try {
       if (accept) {
         await _api.acceptBuddyRequest(id);
+        Haptic.success();
       } else {
         await _api.rejectBuddyRequest(id);
       }
@@ -80,8 +81,10 @@ class _BuddyRequestsScreenState extends State<BuddyRequestsScreen> {
               itemBuilder: (context, i) {
                 final request = _requests[i];
                 final senderId = (request['sender'] ?? const {})['id']?.toString();
-                return BuddyRequestRow(
+                return FadeSlideIn(
                   key: ValueKey(request['id']),
+                  index: i.clamp(0, 8),
+                  child: BuddyRequestRow(
                   request: request,
                   onAccept: () => _respond(request, accept: true),
                   onDecline: () => _respond(request, accept: false),
@@ -89,6 +92,7 @@ class _BuddyRequestsScreenState extends State<BuddyRequestsScreen> {
                       ? null
                       : () => Navigator.push(context,
                           fadeThroughRoute(RiderProfileScreen(userId: senderId))),
+                  ),
                 );
               },
             ),

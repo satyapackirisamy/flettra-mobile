@@ -192,9 +192,10 @@ class _GroupsScreenState extends State<GroupsScreen>
     return Scaffold(
       backgroundColor: context.c.surface,
       body: SafeArea(
-        child: _isLoading
+        child: StateSwitcher(
+          child: _isLoading
             ? const ListSkeleton(count: 6)
-            : RefreshIndicator(
+            : RouteRefresh(
                 onRefresh: () => _loadGroups(showSkeleton: false),
                 color: context.c.brand,
                 backgroundColor: context.c.surfaceRaised,
@@ -217,6 +218,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                   ],
                 ),
               ),
+        ),
       ),
     );
   }
@@ -334,7 +336,7 @@ class _GroupsScreenState extends State<GroupsScreen>
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: GestureDetector(
+        child: Pressable(
           onTap: () => _openGroup(g),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
@@ -423,7 +425,9 @@ class _GroupsScreenState extends State<GroupsScreen>
 
           // A separated list row rather than a floating card. Six of these fit
           // where three did, and the row still carries more information.
-          return InkWell(
+          return FadeSlideIn(
+            index: i.clamp(0, 8),
+            child: InkWell(
             onTap: () => _openGroup(g),
             child: Container(
               padding: const EdgeInsets.symmetric(
@@ -494,6 +498,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                 ],
               ),
             ),
+            ),
           );
         },
         childCount: _filteredMyGroups.length - 1,
@@ -550,7 +555,9 @@ class _GroupsScreenState extends State<GroupsScreen>
               [const Color(0xFF4A235A), const Color(0xFF8E44AD)],
             ];
             final c = colors[i % colors.length];
-            return GestureDetector(
+            return FadeSlideIn(
+              index: i.clamp(0, 8),
+              child: Pressable(
               onTap: () => _openGroup(g),
               child: Container(
                 padding: const EdgeInsets.all(16),
@@ -595,6 +602,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },

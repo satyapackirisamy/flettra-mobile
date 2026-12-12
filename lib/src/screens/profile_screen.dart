@@ -21,6 +21,7 @@ import '../widgets/avatar.dart';
 import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
 import '../widgets/motion.dart';
+import '../widgets/skeleton.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../widgets/post_card.dart';
@@ -317,7 +318,12 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    if (_isLoading) return Center(child: CircularProgressIndicator(color: c.brand));
+    if (_isLoading) {
+      return ColoredBox(
+        color: c.surface,
+        child: const SafeArea(bottom: false, child: ProfileSkeleton()),
+      );
+    }
     if (_loadFailed) return _buildLoadFailed();
 
     return Scaffold(
@@ -328,7 +334,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           children: [
             _buildTopRow(),
             Expanded(
-              child: RefreshIndicator(
+              child: RouteRefresh(
                 onRefresh: () => _fetch(quiet: true),
                 color: c.brand,
                 backgroundColor: c.surfaceRaised,
@@ -677,14 +683,23 @@ class _ProfileScreenState extends State<ProfileScreen>
         if (raw is! Map) return const SizedBox.shrink();
         final ride = Map<String, dynamic>.from(raw);
         final id = '${ride['id'] ?? ''}';
+        final tag = rideCoverHeroTag(id, 'you-rides');
         return FadeSlideIn(
           index: i.clamp(0, 8),
-          child: YouRideRow(
-            ride: ride,
-            first: i == 0,
-            onTap: id.isEmpty
-                ? null
-                : () => Navigator.push(context, fadeThroughRoute(RideDetailsScreen(rideId: id))),
+          child: Builder(
+            builder: (card) => YouRideRow(
+              ride: ride,
+              first: i == 0,
+              heroTag: id.isEmpty ? null : tag,
+              onTap: id.isEmpty
+                  ? null
+                  : () => Navigator.push(
+                      context,
+                      openCardRoute(
+                        RideDetailsScreen(rideId: id, heroTag: tag, preview: ride),
+                        from: card,
+                      )),
+            ),
           ),
         );
       },

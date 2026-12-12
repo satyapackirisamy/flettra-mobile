@@ -42,8 +42,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     await _fetchDetails();
   }
 
-  Future<void> _fetchDetails() async {
-    setState(() => _isLoading = true);
+  /// [showLoader] is for the first load. A refresh after an action keeps
+  /// the page up, so the button that was tapped can finish its answer.
+  Future<void> _fetchDetails({bool showLoader = true}) async {
+    if (showLoader) setState(() => _isLoading = true);
     try {
       final res = await _api.getGroupDetails(widget.groupId);
       setState(() => _group = res.data);
@@ -54,25 +56,27 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     }
   }
 
-  Future<void> _joinGroup() async {
+  Future<bool> _joinGroup() async {
     try {
       await _api.joinGroup(widget.groupId);
       setState(() => _joinRequestSent = true);
-      _fetchDetails();
+      _fetchDetails(showLoader: false);
       if (mounted) {
         showSuccess(context, 'Join request sent!');
       }
+      return true;
     } catch (e) {
       if (mounted) {
         showError(context, 'Failed to join');
       }
+      return false;
     }
   }
 
   Future<void> _respondToRequest(String requestId, String status) async {
     try {
       await _api.respondToGroupRequest(widget.groupId, requestId, status);
-      _fetchDetails();
+      _fetchDetails(showLoader: false);
     } catch (_) {}
   }
 
@@ -94,7 +98,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     } else if (result.requested > 0) {
       showSuccess(context, '${riders(result.requested)} sent to the admin to approve');
     }
-    _fetchDetails();
+    _fetchDetails(showLoader: false);
   }
 
   Future<void> _leaveCircle() async {
@@ -121,6 +125,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     try {
       await _api.leaveGroup(widget.groupId, userId);
       if (!mounted) return;
+      Haptic.warning();
       showSuccess(context, 'You left the circle');
       Navigator.pop(context, true);
     } catch (_) {
@@ -153,7 +158,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return Scaffold(backgroundColor: context.c.surface, body: Center(child: CircularProgressIndicator(color: context.c.brand)));
+    if (_isLoading) return Scaffold(backgroundColor: context.c.surface, body: const Center(child: BikeLoader()));
     if (_group == null) return Scaffold(backgroundColor: context.c.surface, body: Center(child: Text('Group not found')));
 
     final members = (_group!['members'] as List?) ?? [];
@@ -230,21 +235,20 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
 
                   // Join button for non-members
                   if (!isMember) ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: _joinRequestSent ? null : _joinGroup,
-                        icon: Icon(_joinRequestSent ? Icons.check_rounded : Icons.group_add_rounded, size: 20),
-                        label: Text(_joinRequestSent ? 'Request Sent' : 'Request to Join', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: context.c.brand,
-                          disabledBackgroundColor: context.c.ink3,
-                          foregroundColor: context.c.onBrand,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          elevation: 0,
-                        ),
-                      ),
+                    // Stays in place when the request goes through, so its tick
+                    // shows before it settles on "Request Sent".
+                    AnswerButton(
+                      label: 'Request to Join',
+                      doneLabel: 'Request sent',
+                      disabledLabel: 'Request Sent',
+                      icon: _joinRequestSent ? Icons.check_rounded : Icons.group_add_rounded,
+                      background: context.c.brand,
+                      foreground: context.c.onBrand,
+                      disabledBackground: context.c.ink3,
+                      borderRadius: BorderRadius.circular(14),
+                      height: 52,
+                      textStyle: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15),
+                      onPressed: _joinRequestSent ? null : _joinGroup,
                     ),
                     const SizedBox(height: 24),
                   ],
@@ -316,11 +320,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     ),
                     const SizedBox(height: AppSpacing.xs),
                   ],
-                  ...members.map((m) {
+                  ...members.indexed.map((entry) {
+                    final (i, m) = entry;
                     final isGroupAdmin = m['id'] == admin?['id'];
                     // A member's row opens their page. The row is a full
                     // touch target tall; it used to be 36 and did nothing.
-                    return Pressable(
+                    return FadeSlideIn(
+                      index: i.clamp(0, 8),
+                      child: Pressable(
                       onTap: _riderOpener(m),
                       scale: 0.985,
                       child: Container(
@@ -338,6 +345,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           if (isGroupAdmin)
                             Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                         ],
+                      ),
                       ),
                       ),
                     );
@@ -407,7 +415,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   }
 
   Widget _actionCard(IconData icon, String title, String subtitle, VoidCallback onTap) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(16),

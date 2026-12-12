@@ -5,6 +5,7 @@ import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/rider_stats.dart';
 import 'motion.dart';
+import 'skeleton.dart';
 
 /// The Stats tab on the You page: points and rank, four ride numbers, badges
 /// and the routes hosted most.
@@ -30,10 +31,23 @@ class StatsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final data = stats;
-    if (data == null) {
-      return failed ? _Failed(onRetry: onRetry) : const _Loading();
-    }
+    // The numbers cross-fade in over their skeleton rather than cutting.
+    return StateSwitcher(
+      child: data == null
+          ? (failed ? _Failed(onRetry: onRetry) : const _Loading())
+          : _Loaded(data: data, onOpenLeaderboard: onOpenLeaderboard),
+    );
+  }
+}
 
+class _Loaded extends StatelessWidget {
+  const _Loaded({required this.data, required this.onOpenLeaderboard});
+
+  final RiderStats data;
+  final VoidCallback onOpenLeaderboard;
+
+  @override
+  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -437,23 +451,39 @@ class _RouteRow extends StatelessWidget {
   }
 }
 
+/// The panel's own shape while the numbers load: the points card and the
+/// four tiles.
 class _Loading extends StatelessWidget {
   const _Loading();
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxxl),
-      child: Center(
-        child: SizedBox(
-          width: 24,
-          height: 24,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: context.c.brand,
-          ),
-        ),
+    return const SkeletonGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SkeletonBox(height: 132, radius: AppRadius.card),
+          SizedBox(height: AppSpacing.xs),
+          _SkeletonTiles(),
+          SizedBox(height: AppSpacing.xs),
+          _SkeletonTiles(),
+        ],
       ),
+    );
+  }
+}
+
+class _SkeletonTiles extends StatelessWidget {
+  const _SkeletonTiles();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      children: [
+        Expanded(child: SkeletonBox(height: 84, radius: AppRadius.card)),
+        SizedBox(width: AppSpacing.xs),
+        Expanded(child: SkeletonBox(height: 84, radius: AppRadius.card)),
+      ],
     );
   }
 }

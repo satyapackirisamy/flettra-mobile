@@ -127,8 +127,16 @@ class LiveFloatWindow extends StatefulWidget {
   State<LiveFloatWindow> createState() => _LiveFloatWindowState();
 }
 
-class _LiveFloatWindowState extends State<LiveFloatWindow> {
+class _LiveFloatWindowState extends State<LiveFloatWindow>
+    with SingleTickerProviderStateMixin {
   bool _right = true;
+
+  /// Runs for about a page transition each time the window comes back (a
+  /// page that hid it is being popped): its map waits for it, so a Google
+  /// map is not created while that page is still sliding away.
+  late final AnimationController _settle = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 350), value: 1);
+  bool _wasVisible = false;
 
   /// Gap between the window's bottom edge and the screen's, when not pushed
   /// up by the dock or the keyboard. Null for the lowest it may go.
@@ -162,6 +170,7 @@ class _LiveFloatWindowState extends State<LiveFloatWindow> {
   @override
   void dispose() {
     widget.session.removeListener(_changed);
+    _settle.dispose();
     super.dispose();
   }
 
@@ -211,7 +220,15 @@ class _LiveFloatWindowState extends State<LiveFloatWindow> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_visible) return const SizedBox.shrink();
+    final visible = _visible;
+    if (visible && !_wasVisible) {
+      // Coming back: nothing listens yet (the body was not built), so the
+      // restart notifies no one mid-build.
+      _settle.value = 0;
+      _settle.forward();
+    }
+    _wasVisible = visible;
+    if (!visible) return const SizedBox.shrink();
     final mq = MediaQuery.of(context);
     // While typing the window would sit on the text field or the send
     // button: it steps aside until the keyboard goes.
@@ -250,6 +267,7 @@ class _LiveFloatWindowState extends State<LiveFloatWindow> {
         onPanEnd: (_) => _snap(size, h),
         onPanCancel: () => _snap(size, h),
         child: _WindowBody(
+          settle: _settle,
           session: widget.session,
           onOpen: _open,
           onClose: widget.session.dismissFloat,
@@ -272,6 +290,7 @@ class _LiveFloatWindowState extends State<LiveFloatWindow> {
 
 class _WindowBody extends StatelessWidget {
   const _WindowBody({
+    required this.settle,
     required this.session,
     required this.onOpen,
     required this.onClose,
@@ -280,6 +299,9 @@ class _WindowBody extends StatelessWidget {
   final LiveRideSession session;
   final VoidCallback onOpen;
   final VoidCallback onClose;
+
+  /// The map waits for this to complete (see `_settle`).
+  final Animation<double> settle;
 
   @override
   Widget build(BuildContext context) {
@@ -300,6 +322,13 @@ class _WindowBody extends StatelessWidget {
       ),
     );
     final next = s.upNext;
+    // Where the map goes when there is none, and while it waits.
+    final stand = ColoredBox(
+      color: c.surfaceSunken,
+      child: Center(
+        child: Icon(Icons.route_rounded, size: 28, color: c.route),
+      ),
+    );
 
     return Material(
       key: const Key('live-float-window'),
@@ -332,14 +361,13 @@ class _WindowBody extends StatelessWidget {
                   children: [
                     SizedBox(
                       height: LiveFloatWindow.mapHeight,
-                      child: map ??
-                          ColoredBox(
-                            color: c.surfaceSunken,
-                            child: Center(
-                              child: Icon(Icons.route_rounded,
-                                  size: 28, color: c.route),
+                      child: map == null
+                          ? stand
+                          : AfterRouteTransition(
+                              animation: settle,
+                              placeholder: stand,
+                              child: map,
                             ),
-                          ),
                     ),
                     Expanded(
                       child: Padding(

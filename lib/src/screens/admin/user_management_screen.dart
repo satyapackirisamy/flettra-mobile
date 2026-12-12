@@ -3,6 +3,7 @@ import '../../theme/flettra_colors.dart';
 import '../../theme/app_typography.dart';
 import '../../services/api_service.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/motion.dart';
 
 class AdminUserManagementScreen extends StatefulWidget {
   const AdminUserManagementScreen({super.key});
@@ -160,8 +161,8 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
         ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          ? const Center(child: BikeLoader())
+          : RouteRefresh(
               onRefresh: _loadUsers,
               child: ListView.separated(
                 padding: const EdgeInsets.all(16),

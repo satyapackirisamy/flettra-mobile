@@ -187,7 +187,8 @@ void main() {
       expect(find.text('Rate Ben Paul'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.star_border_rounded).at(2));
-      await tester.pump();
+      // Submit fades from its disabled look to its live one.
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Submit'));
       await tester.pumpAndSettle();
 
@@ -216,7 +217,8 @@ void main() {
       await tester.tap(find.byKey(const Key('rate-rider-u1')));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.star_border_rounded).first);
-      await tester.pump();
+      // Submit fades from its disabled look to its live one.
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Submit'));
       await tester.pumpAndSettle();
 

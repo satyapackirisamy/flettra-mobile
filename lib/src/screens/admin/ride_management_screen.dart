@@ -3,6 +3,7 @@ import '../../theme/flettra_colors.dart';
 import '../../theme/app_typography.dart';
 import '../../services/api_service.dart';
 import '../../utils/ride_status.dart';
+import '../../widgets/motion.dart';
 
 class AdminRideManagementScreen extends StatefulWidget {
   const AdminRideManagementScreen({super.key});
@@ -79,8 +80,8 @@ class _AdminRideManagementScreenState extends State<AdminRideManagementScreen> {
         title: const Text('Manage Rides'),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          ? const Center(child: BikeLoader())
+          : RouteRefresh(
               onRefresh: _loadRides,
               child: _rides.isEmpty
                   ? Center(

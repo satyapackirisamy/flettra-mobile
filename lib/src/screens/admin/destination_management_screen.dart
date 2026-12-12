@@ -4,6 +4,7 @@ import '../../theme/app_typography.dart';
 import '../../services/api_service.dart';
 import '../../widgets/network_image_widget.dart';
 import 'destination_form_screen.dart';
+import '../../widgets/motion.dart';
 
 class AdminDestinationManagementScreen extends StatefulWidget {
   const AdminDestinationManagementScreen({super.key});
@@ -84,7 +85,7 @@ class _AdminDestinationManagementScreenState extends State<AdminDestinationManag
             onPressed: () async {
               final result = await Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const AdminDestinationFormScreen()),
+                slideUpRoute(const AdminDestinationFormScreen()),
               );
               if (result == true) _loadDestinations();
             },
@@ -93,8 +94,8 @@ class _AdminDestinationManagementScreenState extends State<AdminDestinationManag
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          ? const Center(child: BikeLoader())
+          : RouteRefresh(
               onRefresh: _loadDestinations,
               child: _destinations.isEmpty
                   ? Center(
@@ -112,7 +113,7 @@ class _AdminDestinationManagementScreenState extends State<AdminDestinationManag
                             onPressed: () async {
                               final result = await Navigator.push(
                                 context,
-                                MaterialPageRoute(builder: (_) => const AdminDestinationFormScreen()),
+                                slideUpRoute(const AdminDestinationFormScreen()),
                               );
                               if (result == true) _loadDestinations();
                             },
@@ -204,7 +205,7 @@ class _AdminDestinationManagementScreenState extends State<AdminDestinationManag
                         onPressed: () async {
                           final result = await Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (_) => AdminDestinationFormScreen(destination: dest)),
+                            slideUpRoute(AdminDestinationFormScreen(destination: dest)),
                           );
                           if (result == true) _loadDestinations();
                         },

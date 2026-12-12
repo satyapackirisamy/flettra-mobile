@@ -34,6 +34,7 @@ class RideRow extends StatelessWidget {
     this.distance,
     this.query = '',
     this.mine = false,
+    this.heroTag,
   });
 
   final Map ride;
@@ -41,6 +42,10 @@ class RideRow extends StatelessWidget {
   final String? distance;
   final String query;
   final bool mine;
+
+  /// Wraps the cover in a `Hero` with this tag, so it travels to the ride
+  /// page opened from this row (see `openCardRoute`).
+  final String? heroTag;
 
   static const double _thumb = 58;
 
@@ -121,10 +126,7 @@ class RideRow extends StatelessWidget {
                           AppSpacing.xs + 1, AppSpacing.xs + 1, AppSpacing.md - 2, AppSpacing.xs + 1),
                       child: Row(
                         children: [
-                          ClipRRect(
-                            borderRadius: AppRadius.cardR,
-                            child: RideCover(ride: ride, width: _thumb, height: _thumb),
-                          ),
+                          _cover(),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: Column(
@@ -212,6 +214,15 @@ class RideRow extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _cover() {
+    final cover = ClipRRect(
+      borderRadius: AppRadius.cardR,
+      child: RideCover(ride: ride, width: _thumb, height: _thumb),
+    );
+    final tag = heroTag;
+    return tag == null ? cover : cardCoverHero(tag: tag, child: cover);
   }
 }
 

@@ -374,8 +374,16 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         .where((u) => u.isNotEmpty)
         .toList();
     if (urls.isEmpty) return;
-    Navigator.push(context,
-        fadeThroughRoute(PhotoViewerScreen(urls: urls, initialIndex: index)));
+    final id = _post?['id'];
+    Navigator.push(
+        context,
+        fadeThroughRoute(PhotoViewerScreen(
+          urls: urls,
+          initialIndex: index,
+          heroTags: id == null
+              ? null
+              : [for (var i = 0; i < urls.length; i++) postPhotoHeroTag(id, i)],
+        )));
   }
 
   // ─── Build ─────────────────────────────────────────────────────────────────
@@ -408,7 +416,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                 child: Column(
                   children: [
                     Expanded(
-                      child: RefreshIndicator(
+                      child: RouteRefresh(
                         onRefresh: _refresh,
                         color: c.brand,
                         backgroundColor: c.surfaceRaised,

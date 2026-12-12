@@ -141,7 +141,7 @@ class RideListScreenState extends State<RideListScreen> {
     // every refresh tore the whole list down and rebuilt it from a skeleton,
     // which is why a refresh of already-visible content "took time to load" —
     // the content was being thrown away and re-fetched from scratch. The
-    // RefreshIndicator's own spinner is the feedback a refresh needs.
+    // pull's own route loader is the feedback a refresh needs.
     if (showSkeleton) setState(() => _isLoading = true);
 
     // Kick all of these off together; await them separately.
@@ -350,8 +350,21 @@ class RideListScreenState extends State<RideListScreen> {
     return mine.isEmpty ? null : mine.first;
   }
 
-  void _openRide(dynamic r) => Navigator.push(
-      context, fadeThroughRoute(RideDetailsScreen(rideId: r['id'].toString())));
+  /// Opens a ride's page. From a card ([from] is its context) the page grows
+  /// out of the card and the cover travels along under [heroTag].
+  void _openRide(dynamic r,
+      {BuildContext? from, String? heroTag, double radius = AppRadius.card}) {
+    final page = RideDetailsScreen(
+      rideId: r['id'].toString(),
+      heroTag: heroTag,
+      preview: r is Map ? r : null,
+    );
+    Navigator.push(
+        context,
+        from == null
+            ? fadeThroughRoute(page)
+            : openCardRoute(page, from: from, radius: radius));
+  }
 
   void _openAllRides() =>
       Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
@@ -386,7 +399,7 @@ class RideListScreenState extends State<RideListScreen> {
         bottom: false,
         child: Stack(
           children: [
-            RefreshIndicator(
+            RouteRefresh(
               onRefresh: () => _fetchRides(showSkeleton: false),
               color: c.brand,
               backgroundColor: c.surfaceRaised,
@@ -805,7 +818,7 @@ class RideListScreenState extends State<RideListScreen> {
           ),
         ),
         _buildSectionHeader('More rides'),
-        const ListSkeleton(count: 3, avatarSize: 58),
+        const RideRowListSkeleton(count: 3),
       ],
     );
   }
@@ -861,10 +874,7 @@ class RideListScreenState extends State<RideListScreen> {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: SizedBox(
               height: _HeroRideCard.height,
-              child: _HeroRideCard(
-                  ride: rides.first,
-                  distance: _whereOf(rides.first),
-                  onTap: () => _openRide(rides.first)),
+              child: _heroCard(rides.first),
             ),
           )
         else ...[
@@ -879,10 +889,7 @@ class RideListScreenState extends State<RideListScreen> {
                   left: AppSpacing.md,
                   right: i == rides.length - 1 ? AppSpacing.md : 0,
                 ),
-                child: _HeroRideCard(
-                    ride: rides[i],
-                    distance: _whereOf(rides[i]),
-                    onTap: () => _openRide(rides[i])),
+                child: _heroCard(rides[i]),
               ),
             ),
           ),
@@ -914,6 +921,21 @@ class RideListScreenState extends State<RideListScreen> {
     );
   }
 
+  /// A "Leaving soon" card that grows into the ride's page, its cover
+  /// travelling along.
+  Widget _heroCard(dynamic ride) {
+    final tag = rideCoverHeroTag(ride['id'], 'home-soon');
+    return Builder(
+      builder: (card) => _HeroRideCard(
+        ride: ride,
+        distance: _whereOf(ride),
+        heroTag: tag,
+        onTap: () => _openRide(ride,
+            from: card, heroTag: tag, radius: AppRadius.feature),
+      ),
+    );
+  }
+
   // ─── Your next ride ──────────────────────────────────────────────────────────
 
   Widget _buildNextRideSection() {
@@ -925,7 +947,12 @@ class RideListScreenState extends State<RideListScreen> {
         _buildSectionHeader('Your next ride'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          child: _NextRideTicket(ride: ride, onTap: () => _openRide(ride)),
+          child: Builder(
+            builder: (card) => _NextRideTicket(
+                ride: ride,
+                onTap: () =>
+                    _openRide(ride, from: card, radius: AppRadius.feature)),
+          ),
         ),
       ],
     );
@@ -974,11 +1001,16 @@ class RideListScreenState extends State<RideListScreen> {
                 if (i > 0) const SizedBox(height: AppSpacing.xs),
                 FadeSlideIn(
                   index: i,
-                  child: RideRow(
-                    ride: shown[i] as Map,
-                    distance: _whereOf(shown[i], short: true),
-                    onTap: () => _openRide(shown[i]),
-                  ),
+                  child: Builder(builder: (card) {
+                    final tag = rideCoverHeroTag(shown[i]['id'], 'home-row');
+                    return RideRow(
+                      ride: shown[i] as Map,
+                      distance: _whereOf(shown[i], short: true),
+                      heroTag: tag,
+                      onTap: () => _openRide(shown[i],
+                          from: card, heroTag: tag, radius: AppRadius.sheet),
+                    );
+                  }),
                 ),
               ],
             ],
@@ -1279,10 +1311,14 @@ String _firstName(Map<String, dynamic>? person) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _HeroRideCard extends StatelessWidget {
-  const _HeroRideCard({required this.ride, required this.onTap, this.distance});
+  const _HeroRideCard(
+      {required this.ride, required this.onTap, this.distance, this.heroTag});
 
   final dynamic ride;
   final VoidCallback onTap;
+
+  /// The cover's `Hero` tag, shared with the ride page it opens.
+  final String? heroTag;
 
   /// Where the ride starts from the rider: "In Chennai" or "12 km away".
   /// Null when not known.
@@ -1312,10 +1348,13 @@ class _HeroRideCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              LayoutBuilder(
-                builder: (context, box) => RideCover(
-                    ride: ride, width: box.maxWidth, height: box.maxHeight),
-              ),
+              LayoutBuilder(builder: (context, box) {
+                final cover = RideCover(
+                    ride: ride, width: box.maxWidth, height: box.maxHeight);
+                return heroTag == null
+                    ? cover
+                    : cardCoverHero(tag: heroTag!, child: cover);
+              }),
               if (distance != null)
                 Positioned(
                   top: AppSpacing.sm,

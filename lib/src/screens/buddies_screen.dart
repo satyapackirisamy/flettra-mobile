@@ -157,11 +157,13 @@ class _BuddiesScreenState extends State<BuddiesScreen>
       final data = res.data;
       if (data is Map && data['status'] == 'accepted') {
         // They had already asked first, so the two are buddies now.
+        Haptic.success();
         showSuccess(context, 'You are now buddies');
         _loadData(showSkeleton: false);
         return;
       }
       setState(() => _sentIds = {..._sentIds, id});
+      Haptic.success();
       showSuccess(context, 'Buddy request sent');
     } catch (e) {
       if (mounted) {
@@ -211,7 +213,7 @@ class _BuddiesScreenState extends State<BuddiesScreen>
         title: Text('Buddies', style: AppTypography.dmSans(color: context.c.ink, fontWeight: FontWeight.w700, fontSize: 18)),
         centerTitle: true,
       ),
-      body: RefreshIndicator(
+      body: RouteRefresh(
         onRefresh: () => _loadData(showSkeleton: false),
         color: context.c.brand,
         backgroundColor: context.c.surfaceRaised,

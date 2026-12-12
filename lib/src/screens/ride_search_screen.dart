@@ -75,11 +75,18 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
     setState(() => _query = text);
   }
 
-  void _openRide(Object ride) {
+  /// Opens a ride's page, grown out of the card that was tapped ([from]).
+  void _openRide(Object ride,
+      {required BuildContext from, String? heroTag, double radius = AppRadius.sheet}) {
     _focus.unfocus();
+    final map = ride as Map;
     Navigator.push(
       context,
-      fadeThroughRoute(RideDetailsScreen(rideId: '${(ride as Map)['id']}')),
+      openCardRoute(
+        RideDetailsScreen(rideId: '${map['id']}', heroTag: heroTag, preview: map),
+        from: from,
+        radius: radius,
+      ),
     );
   }
 
@@ -283,13 +290,17 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
           padding: const EdgeInsets.only(bottom: AppSpacing.xs),
           child: FadeSlideIn(
             index: (i++).clamp(0, 8),
-            child: RideRow(
-              ride: hit.ride as Map,
-              query: _query,
-              distance: _whereOf(hit.ride, short: true),
-              mine: rideIsHostedBy(hit.ride, widget.myId),
-              onTap: () => _openRide(hit.ride),
-            ),
+            child: Builder(builder: (card) {
+              final tag = rideCoverHeroTag((hit.ride as Map)['id'], 'search-row');
+              return RideRow(
+                ride: hit.ride as Map,
+                query: _query,
+                distance: _whereOf(hit.ride, short: true),
+                mine: rideIsHostedBy(hit.ride, widget.myId),
+                heroTag: tag,
+                onTap: () => _openRide(hit.ride, from: card, heroTag: tag),
+              );
+            }),
           ),
         ));
       }
@@ -309,11 +320,14 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
         if (hits.isNotEmpty) {
           final best = hits.first;
           children.add(FadeSlideIn(
-            child: _BestMatch(
-              hit: best,
-              query: _query,
-              distance: _whereOf(best.ride, short: false),
-              onTap: () => _openRide(best.ride),
+            child: Builder(
+              builder: (card) => _BestMatch(
+                hit: best,
+                query: _query,
+                distance: _whereOf(best.ride, short: false),
+                onTap: () => _openRide(best.ride,
+                    from: card, radius: AppRadius.feature),
+              ),
             ),
           ));
 

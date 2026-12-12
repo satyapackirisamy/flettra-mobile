@@ -54,6 +54,10 @@ class _ChatWidgetState extends State<ChatWidget> {
   /// back.
   static const _outboxPatience = Duration(seconds: 12);
 
+  /// Messages added while the chat is open (sent here or received), which
+  /// rise in when they first show. Taken out as each one plays.
+  final Set<Object> _arrived = Set<Object>.identity();
+
   @override
   void initState() {
     super.initState();
@@ -174,6 +178,7 @@ class _ChatWidgetState extends State<ChatWidget> {
         _messages[pending] = data;
       } else {
         _messages.add(data);
+        _arrived.add(data);
       }
     });
     if (stick) _scrollToBottom();
@@ -300,7 +305,10 @@ class _ChatWidgetState extends State<ChatWidget> {
       'sender': {'id': _userId},
       'senderId': _userId,
     };
-    setState(() => _messages.add(message));
+    setState(() {
+      _messages.add(message);
+      _arrived.add(message);
+    });
     _scrollToBottom();
     await _sendPhoto(message);
   }
@@ -439,7 +447,10 @@ class _ChatWidgetState extends State<ChatWidget> {
       padding: const EdgeInsets.fromLTRB(AppSpacing.sm, AppSpacing.xs, AppSpacing.sm, AppSpacing.xs),
       physics: const BouncingScrollPhysics(),
       itemCount: _messages.length,
-      itemBuilder: (context, i) => _buildBubble(_messages[i], i),
+      itemBuilder: (context, i) => ChatArrival(
+        animate: _arrived.remove(_messages[i]),
+        child: _buildBubble(_messages[i], i),
+      ),
     );
   }
 

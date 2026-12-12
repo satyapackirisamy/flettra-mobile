@@ -140,8 +140,11 @@ class _ExpenseEditorState extends State<_ExpenseEditor> {
 
   bool get _ready => _amountValue >= 1 && _what.text.trim().isNotEmpty && !_saving;
 
-  Future<void> _save() async {
-    if (!_ready) return;
+  /// The save went through: the button shows its tick, then the sheet closes.
+  bool _saved = false;
+
+  Future<bool> _save() async {
+    if (!_ready) return false;
     setState(() => _saving = true);
 
     final everyone = _splitIds.length == widget.members.length;
@@ -161,11 +164,13 @@ class _ExpenseEditorState extends State<_ExpenseEditor> {
       } else {
         await _api.createExpense({...data, 'rideId': widget.rideId});
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) setState(() => _saved = true);
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _saving = false);
       showError(context, _editing ? "Couldn't save the change. Try again." : "Couldn't add the expense. Try again.");
+      return false;
     }
   }
 
@@ -330,15 +335,13 @@ class _ExpenseEditorState extends State<_ExpenseEditor> {
               ],
 
               const SizedBox(height: AppSpacing.lg),
-              FilledButton(
-                onPressed: _ready ? _save : null,
-                child: _saving && !_confirmingDelete
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand),
-                      )
-                    : Text(_editing ? 'Save changes' : 'Add expense'),
+              AnswerButton(
+                label: _editing ? 'Save changes' : 'Add expense',
+                doneLabel: _editing ? 'Saved' : 'Added',
+                onPressed: _ready || _saved ? _save : null,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, true);
+                },
               ),
             ],
           ),

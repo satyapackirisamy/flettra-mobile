@@ -17,6 +17,7 @@ import '../widgets/avatar.dart';
 import '../widgets/live/live_banners.dart';
 import '../widgets/live/live_map_view.dart';
 import '../widgets/live/live_ride_panel.dart';
+import '../widgets/live/pin_glide.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/sos_sheet.dart';
 import '../utils/lagging_riders.dart';
@@ -91,7 +92,8 @@ class GroupLiveMapScreen extends StatefulWidget {
   State<GroupLiveMapScreen> createState() => _GroupLiveMapScreenState();
 }
 
-class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
+class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
+    with SingleTickerProviderStateMixin {
   GoogleMapController? _mapController;
   late final LiveRideSession _session = widget.session ?? LiveRideSession.instance;
 
@@ -100,7 +102,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   bool _holding = false;
 
   // ── Member tracking ────────────────────────────────────────────────────────
-  Set<Marker> _memberMarkers = {};
+  /// Each rider and their pin bitmap. Where a pin is drawn comes from
+  /// [_glider], which slides it to each new fix without a new bitmap.
+  List<(LiveMapMarker, BitmapDescriptor)> _memberPins = const [];
+  late final PinGlider _glider = PinGlider(vsync: this);
   int _markerGen = 0;
   String _markerKey = '';
   String? _selectedMemberId;
@@ -293,27 +298,41 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     if (_mine && key == _markerKey) return;
     _markerKey = key;
     final gen = ++_markerGen;
-    final out = <Marker>{};
-    for (final m in _mine ? markers : const <LiveMapMarker>[]) {
+    final shown = _mine ? markers : const <LiveMapMarker>[];
+    _glider.retarget(
+      {for (final m in shown) m.id: (lat: m.lat, lng: m.lng)},
+      reduced: prefersReducedMotion(context),
+    );
+    final out = <(LiveMapMarker, BitmapDescriptor)>[];
+    for (final m in shown) {
       final icon = await livePinFor(context, m);
       if (!mounted || gen != _markerGen) return;
-      out.add(Marker(
-        markerId: MarkerId(m.id),
-        position: LatLng(m.lat, m.lng),
-        icon: icon,
-        anchor: const Offset(0.5, 0.5),
-        zIndexInt: m.isMe ? 99 : (m.alert ? 50 : 1),
-        onTap: m.onTap,
-      ));
+      out.add((m, icon));
     }
     if (!mounted || gen != _markerGen) return;
-    setState(() => _memberMarkers = out);
+    setState(() => _memberPins = out);
     if (!_framedOnce && _members.isNotEmpty) {
       _framedOnce = true;
       _fitCamera();
     }
     _focusIfPending();
   }
+
+  /// The riders' pins where they are drawn this frame.
+  Set<Marker> _memberMarkersNow() => {
+        for (final (m, icon) in _memberPins)
+          Marker(
+            markerId: MarkerId(m.id),
+            position: () {
+              final p = _glider.positionOf(m.id, (lat: m.lat, lng: m.lng));
+              return LatLng(p.lat, p.lng);
+            }(),
+            icon: icon,
+            anchor: const Offset(0.5, 0.5),
+            zIndexInt: m.isMe ? 99 : (m.alert ? 50 : 1),
+            onTap: m.onTap,
+          ),
+      };
 
   void _onSession() {
     if (!mounted) return;
@@ -722,6 +741,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
 
   @override
   void dispose() {
+    _glider.dispose();
     _tick?.cancel();
     _session.removeListener(_onSession);
     _session.unblockFloat(this);
@@ -765,7 +785,6 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final allMarkers = {..._memberMarkers, ..._poiMarkers};
     final route = _route;
     final sos = _mine ? _session.sos : const <LiveSos>[];
     final lagging = _laggingBanner();
@@ -778,55 +797,58 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
           if (!GroupLiveMapScreen.showGoogleMap)
             const SizedBox.expand(key: Key('full-map-stand-in'))
           else
-          GoogleMap(
-            initialCameraPosition: const CameraPosition(
-                target: LatLng(20.5937, 78.9629), zoom: 5),
-            markers: allMarkers,
-            polylines: {
-              if (route != null)
-                Polyline(
-                  polylineId: const PolylineId('route'),
-                  points: [for (final p in route.points) LatLng(p.lat, p.lng)],
-                  color: c.route,
-                  width: 5,
-                ),
-            },
-            onMapCreated: (ctrl) {
-              _mapController = ctrl;
-              if (mounted) setState(() => _mapReady = true);
-              _markerKey = '';
-              _rebuildMarkers();
-              // The camera is parked over the middle of India until something
-              // to look at arrives. Move to the device's own position as soon
-              // as there is one, else to the route, so the first frame is not
-              // the whole country.
-              _centreOnMe(animate: false);
-              _frameRide();
-            },
-            // Gestures are on by default, but stating them makes it explicit
-            // that this map is meant to be driven, and rules the plugin out as
-            // a cause if panning ever stops working again.
-            zoomGesturesEnabled: true,
-            scrollGesturesEnabled: true,
-            rotateGesturesEnabled: true,
-            tiltGesturesEnabled: false,
-            // Only once location is allowed: the blue dot must never be the
-            // thing that asks.
-            myLocationEnabled: _mine && _session.sharing == LiveSharing.on,
-            myLocationButtonEnabled: false,
-            zoomControlsEnabled: false,
-            mapToolbarEnabled: false,
-            compassEnabled: true,
-            // Keep the map out from under the bottom panel so Google's
-            // attribution stays visible (a Maps ToS requirement) and the
-            // "recentre" control is not covered.
-            padding: EdgeInsets.only(bottom: _panelHeight + AppSpacing.sm),
-            // Hybrid, not bare satellite: a rider still needs the road and
-            // town names over the imagery.
-            mapType: _satellite ? MapType.hybrid : MapType.normal,
-            style: Theme.of(context).brightness == Brightness.dark
-                ? liveDarkMapStyle
-                : null,
+          ListenableBuilder(
+            listenable: _glider,
+            builder: (context, _) => GoogleMap(
+              initialCameraPosition: const CameraPosition(
+                  target: LatLng(20.5937, 78.9629), zoom: 5),
+              markers: {..._memberMarkersNow(), ..._poiMarkers},
+              polylines: {
+                if (route != null)
+                  Polyline(
+                    polylineId: const PolylineId('route'),
+                    points: [for (final p in route.points) LatLng(p.lat, p.lng)],
+                    color: c.route,
+                    width: 5,
+                  ),
+              },
+              onMapCreated: (ctrl) {
+                _mapController = ctrl;
+                if (mounted) setState(() => _mapReady = true);
+                _markerKey = '';
+                _rebuildMarkers();
+                // The camera is parked over the middle of India until something
+                // to look at arrives. Move to the device's own position as soon
+                // as there is one, else to the route, so the first frame is not
+                // the whole country.
+                _centreOnMe(animate: false);
+                _frameRide();
+              },
+              // Gestures are on by default, but stating them makes it explicit
+              // that this map is meant to be driven, and rules the plugin out as
+              // a cause if panning ever stops working again.
+              zoomGesturesEnabled: true,
+              scrollGesturesEnabled: true,
+              rotateGesturesEnabled: true,
+              tiltGesturesEnabled: false,
+              // Only once location is allowed: the blue dot must never be the
+              // thing that asks.
+              myLocationEnabled: _mine && _session.sharing == LiveSharing.on,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: false,
+              mapToolbarEnabled: false,
+              compassEnabled: true,
+              // Keep the map out from under the bottom panel so Google's
+              // attribution stays visible (a Maps ToS requirement) and the
+              // "recentre" control is not covered.
+              padding: EdgeInsets.only(bottom: _panelHeight + AppSpacing.sm),
+              // Hybrid, not bare satellite: a rider still needs the road and
+              // town names over the imagery.
+              mapType: _satellite ? MapType.hybrid : MapType.normal,
+              style: Theme.of(context).brightness == Brightness.dark
+                  ? liveDarkMapStyle
+                  : null,
+            ),
           ),
 
           // Until the platform view reports in, the area is a flat blank. A
@@ -842,12 +864,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
                       if (_loadFailed)
                         Text("Couldn't load this ride.",
                             style: AppTypography.footnote.copyWith(color: c.ink2))
-                      else ...[
-                        CircularProgressIndicator(color: c.brand),
-                        const SizedBox(height: AppSpacing.sm),
-                        Text('Loading map…',
-                            style: AppTypography.footnote.copyWith(color: c.ink2)),
-                      ],
+                      else
+                        const BikeLoader(label: 'Loading map…'),
                     ],
                   ),
                 ),
@@ -1258,7 +1276,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
             final isLoading = isActive && _poisLoading;
             final catColor = Color(cat.colorValue);
 
-            return GestureDetector(
+            return Pressable(
               onTap: () => _selectCategory(cat.key),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
@@ -1393,7 +1411,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen> {
     final isNext = poi.id == _nextOnRoute?.id;
     final catColor = Color(cat.colorValue);
 
-    return GestureDetector(
+    return Pressable(
+      scale: 0.985,
       onTap: () => _mapController?.animateCamera(
           CameraUpdate.newLatLngZoom(LatLng(poi.lat, poi.lng), 16)),
       child: Container(

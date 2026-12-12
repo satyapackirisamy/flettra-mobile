@@ -142,7 +142,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
         ],
       ),
-      body: _isLoading
+      body: StateSwitcher(
+        child: _isLoading
           ? const ListSkeleton(count: 6, avatarSize: 38)
           : _notifications.isEmpty
               ? Center(
@@ -155,10 +156,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     ],
                   ),
                 )
-              : RefreshIndicator(
+              : RouteRefresh(
                   onRefresh: _fetchNotifications,
                   color: context.c.brand,
                   child: ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     itemCount: _notifications.length,
                     itemBuilder: (context, index) {
@@ -166,7 +168,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       final isUnread = n['isRead'] != true;
                       final iconInfo = _getIconForType(n);
 
-                      return GestureDetector(
+                      return FadeSlideIn(
+                        index: index.clamp(0, 8),
+                        child: Pressable(
                         onTap: () => _handleAction(n),
                         child: Container(
                           margin: const EdgeInsets.only(bottom: 8),
@@ -218,10 +222,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             ],
                           ),
                         ),
+                        ),
                       );
                     },
                   ),
                 ),
+      ),
     );
   }
 

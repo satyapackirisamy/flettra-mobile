@@ -192,28 +192,37 @@ class _SettleUpScreenState extends State<SettleUpScreen> {
   Future<void> _markAsPaid(SettleTransfer t) async {
     if (_asking || _busy.containsKey(t.key)) return;
     _asking = true;
-    final bool? yes;
+    // The sheet's "Yes" records it there and then, so its button can show
+    // the progress and the tick before the sheet closes.
+    var done = false;
     try {
-      yes = await showPaidConfirmSheet(context, transfer: t);
+      await showPaidConfirmSheet(
+        context,
+        transfer: t,
+        onRecord: () async {
+          if (!mounted) return false;
+          done = await _onRow(
+            t,
+            'pay',
+            () => _api.markPaid(widget.rideId, toUserId: t.to.id, amount: t.amount, method: PayMethod.other),
+            fallback: "Couldn't mark it as paid. Try again.",
+          );
+          return done;
+        },
+      );
     } finally {
       _asking = false;
     }
-    if (yes != true || !mounted) return;
-    final done = await _onRow(
-      t,
-      'pay',
-      () => _api.markPaid(widget.rideId, toUserId: t.to.id, amount: t.amount, method: PayMethod.other),
-      fallback: "Couldn't mark it as paid. Try again.",
-    );
     if (done && mounted) showSuccess(context, 'Marked as paid. ${t.to.shortName} will be asked to confirm.');
   }
 
   // ── Being paid ────────────────────────────────────────────────────────────
 
-  void _confirm(SettleTransfer t) {
+  Future<void> _confirm(SettleTransfer t) async {
     final id = t.settlementId;
     if (id == null) return;
-    _onRow(t, 'confirm', () => _api.confirmSettlement(id), fallback: "Couldn't confirm it. Try again.");
+    final done = await _onRow(t, 'confirm', () => _api.confirmSettlement(id), fallback: "Couldn't confirm it. Try again.");
+    if (done) Haptic.success();
   }
 
   void _reject(SettleTransfer t) {
@@ -265,7 +274,7 @@ class _SettleUpScreenState extends State<SettleUpScreen> {
     return Scaffold(
       backgroundColor: c.surface,
       appBar: AppBar(title: const Text('Settle up')),
-      body: RefreshIndicator(
+      body: RouteRefresh(
         onRefresh: () => _load(quiet: true),
         color: c.brand,
         backgroundColor: c.surfaceRaised,

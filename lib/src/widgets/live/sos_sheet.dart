@@ -210,7 +210,7 @@ class _SosSheetState extends State<SosSheet> with SingleTickerProviderStateMixin
 
   Future<void> _send() async {
     if (_stage == _Stage.sending || _stage == _Stage.sent) return;
-    HapticFeedback.heavyImpact();
+    Haptic.warning();
     final at = _fresh();
     setState(() {
       _stage = _Stage.sending;

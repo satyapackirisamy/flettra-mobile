@@ -208,8 +208,21 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
 
   // ─── Leaving the page ───────────────────────────────────────────────────────
 
-  void _openRide(dynamic ride) => Navigator.push(
-      context, fadeThroughRoute(RideDetailsScreen(rideId: '${ride['id']}')));
+  /// Opens a ride's page, grown out of its row ([from]) with the cover
+  /// travelling along under [heroTag].
+  void _openRide(dynamic ride, {required BuildContext from, String? heroTag}) =>
+      Navigator.push(
+        context,
+        openCardRoute(
+          RideDetailsScreen(
+            rideId: '${ride['id']}',
+            heroTag: heroTag,
+            preview: ride is Map ? ride : null,
+          ),
+          from: from,
+          radius: AppRadius.sheet,
+        ),
+      );
 
   void _openSearch() {
     final seen = <String>{};
@@ -462,14 +475,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   // ─── List ───────────────────────────────────────────────────────────────────
 
   Widget _buildList(FlettraColors c) {
-    if (_isLoading) return const ListSkeleton(count: 6, avatarSize: 58);
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: AppSpacing.xs),
+        child: RideRowListSkeleton(count: 6),
+      );
+    }
 
     final rides = _shown();
     final bottom = MediaQuery.paddingOf(context).bottom + AppSpacing.xl;
     // Distance only means something for rides still to be joined.
     final byPlace = _scope == _Scope.all || _scope == _Scope.ongoing;
 
-    return RefreshIndicator(
+    return RouteRefresh(
       onRefresh: () => _fetch(showSkeleton: false),
       color: c.brand,
       backgroundColor: c.surfaceRaised,
@@ -495,15 +513,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                   // replaying every entrance.
                   key: ValueKey('${rides[i]['id']}'),
                   index: i.clamp(0, 8),
-                  child: RideRow(
-                    ride: rides[i] as Map,
-                    distance: byPlace
-                        ? rideWhere(rides[i],
-                            km: _kmOf(rides[i]), city: _place?.city, short: true)
-                        : null,
-                    mine: rideIsHostedBy(rides[i], _myUserId),
-                    onTap: () => _openRide(rides[i]),
-                  ),
+                  child: Builder(builder: (card) {
+                    final tag = rideCoverHeroTag(rides[i]['id'], 'all-rides');
+                    return RideRow(
+                      ride: rides[i] as Map,
+                      distance: byPlace
+                          ? rideWhere(rides[i],
+                              km: _kmOf(rides[i]), city: _place?.city, short: true)
+                          : null,
+                      mine: rideIsHostedBy(rides[i], _myUserId),
+                      heroTag: tag,
+                      onTap: () => _openRide(rides[i], from: card, heroTag: tag),
+                    );
+                  }),
                 ),
               ),
         ],

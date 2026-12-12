@@ -93,6 +93,17 @@ abstract final class AppTheme {
       ),
 
       // ── Actions ──────────────────────────────────────────────────────────
+      // Page pushes are the platform's own (fadeThroughRoute is a
+      // MaterialPageRoute and takes these): the native slide with parallax
+      // and edge swipe on iOS, Flutter's predictive-back transition on
+      // Android (its default since 3.38, written out so it stays put).
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        },
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: c.brand,

@@ -10,6 +10,7 @@ import '../utils/html_entities.dart';
 import '../utils/mentions.dart';
 import 'chat_photo.dart';
 import 'mention_text.dart';
+import 'motion.dart' show prefersReducedMotion;
 
 /// What goes inside a chat bubble: the photo, if there is one, and the text
 /// with its mentions.
@@ -67,6 +68,7 @@ class ChatMessageBody extends StatelessWidget {
           sending: pending && !failed,
           failed: failed,
           onRetry: onRetry,
+          heroTag: message['id'] == null ? null : 'chat-photo:${message['id']}',
         ),
         if (caption != null)
           Padding(
@@ -97,6 +99,59 @@ class ChatMessageBody extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// A message that has just arrived (sent from here or received while the
+/// chat is open) rises a few points and fades in, in 180 ms. Only that one
+/// message moves: the history loads still, and a bubble rebuilt later does
+/// not play it again, because [animate] is read once, when it first appears.
+class ChatArrival extends StatefulWidget {
+  const ChatArrival({super.key, required this.animate, required this.child});
+
+  final bool animate;
+  final Widget child;
+
+  static const Duration duration = Duration(milliseconds: 180);
+
+  @override
+  State<ChatArrival> createState() => _ChatArrivalState();
+}
+
+class _ChatArrivalState extends State<ChatArrival>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+      vsync: this, duration: ChatArrival.duration, value: widget.animate ? 0 : 1);
+  late final Animation<double> _t =
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (prefersReducedMotion(context)) return widget.child;
+    return AnimatedBuilder(
+      animation: _t,
+      // The same tree at every value, so the bubble is never rebuilt.
+      builder: (_, child) => Opacity(
+        opacity: _t.value,
+        child: Transform.translate(
+          offset: Offset(0, 8 * (1 - _t.value)),
+          child: child,
+        ),
+      ),
+      child: widget.child,
     );
   }
 }

@@ -57,11 +57,14 @@ class _PlansScreenState extends State<PlansScreen> {
             onChanged: (p) => setState(() => _period = p),
           ),
           const SizedBox(height: AppSpacing.lg),
-          for (final plan in planCatalogue) ...[
-            _PlanCard(
-              plan: plan,
-              period: _period,
-              onGet: plan.isFree ? null : () => _notOpenYet(plan),
+          for (final (i, plan) in planCatalogue.indexed) ...[
+            FadeSlideIn(
+              index: i.clamp(0, 8),
+              child: _PlanCard(
+                plan: plan,
+                period: _period,
+                onGet: plan.isFree ? null : () => _notOpenYet(plan),
+              ),
             ),
             const SizedBox(height: AppSpacing.sm),
           ],

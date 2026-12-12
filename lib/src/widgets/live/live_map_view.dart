@@ -9,6 +9,8 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../services/live_ride_session.dart';
 import '../../theme/flettra_colors.dart';
 import '../avatar.dart';
+import '../motion.dart' show prefersReducedMotion;
+import 'pin_glide.dart';
 
 /// Google Maps JSON style for dark mode, in the greys and greens of
 /// [FlettraColors.dark], so the map reads as part of the same surface.
@@ -233,9 +235,14 @@ class LiveStillMap extends StatefulWidget {
   State<LiveStillMap> createState() => _LiveStillMapState();
 }
 
-class _LiveStillMapState extends State<LiveStillMap> {
+class _LiveStillMapState extends State<LiveStillMap>
+    with SingleTickerProviderStateMixin {
   GoogleMapController? _map;
-  Set<Marker> _markers = const {};
+
+  /// Each rider and their pin bitmap; where the pin is drawn comes from
+  /// [_glider], so a new fix moves it without drawing a new bitmap.
+  List<(LiveMapMarker, BitmapDescriptor)> _pins = const [];
+  late final PinGlider _glider = PinGlider(vsync: this);
   int _markerGen = 0;
   String _framed = '';
 
@@ -254,6 +261,7 @@ class _LiveStillMapState extends State<LiveStillMap> {
 
   @override
   void dispose() {
+    _glider.dispose();
     _map?.dispose();
     super.dispose();
   }
@@ -261,21 +269,38 @@ class _LiveStillMapState extends State<LiveStillMap> {
   Future<void> _buildMarkers() async {
     final gen = ++_markerGen;
     final data = widget.data;
-    final out = <Marker>{};
+    _glider.retarget(
+      {for (final m in data.markers) m.id: (lat: m.lat, lng: m.lng)},
+      // Android draws these small maps in lite mode, a still image redrawn
+      // whole on every change: there the pins move straight to each fix.
+      reduced: prefersReducedMotion(context) || _lite,
+    );
+    final out = <(LiveMapMarker, BitmapDescriptor)>[];
     for (final m in data.markers) {
       final icon = await livePinFor(context, m, compact: data.compact);
       if (!mounted || gen != _markerGen) return;
-      out.add(Marker(
-        markerId: MarkerId(m.id),
-        position: LatLng(m.lat, m.lng),
-        icon: icon,
-        anchor: const Offset(0.5, 0.5),
-        zIndexInt: m.isMe ? 9 : (m.alert ? 8 : 1),
-        consumeTapEvents: true,
-      ));
+      out.add((m, icon));
     }
-    if (mounted && gen == _markerGen) setState(() => _markers = out);
+    if (mounted && gen == _markerGen) setState(() => _pins = out);
   }
+
+  static bool get _lite => defaultTargetPlatform == TargetPlatform.android;
+
+  /// The pins where they are drawn this frame.
+  Set<Marker> _markersNow() => {
+        for (final (m, icon) in _pins)
+          Marker(
+            markerId: MarkerId(m.id),
+            position: () {
+              final p = _glider.positionOf(m.id, (lat: m.lat, lng: m.lng));
+              return LatLng(p.lat, p.lng);
+            }(),
+            icon: icon,
+            anchor: const Offset(0.5, 0.5),
+            zIndexInt: m.isMe ? 9 : (m.alert ? 8 : 1),
+            consumeTapEvents: true,
+          ),
+      };
 
   /// Fits the route and the riders, again only when that set has grown or
   /// moved noticeably, so the map is not jumping at every fix.
@@ -332,50 +357,53 @@ class _LiveStillMapState extends State<LiveStillMap> {
   Widget _googleMap(BuildContext context, FlettraColors c, LiveMapData data, bool dark,
       CameraPosition camera) {
     return IgnorePointer(
-      child: GoogleMap(
-        initialCameraPosition: camera,
-        onMapCreated: (ctrl) {
-          _map = ctrl;
-          _framed = '';
-          // Frame once the platform view has a size.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _frame();
-          });
-        },
-        liteModeEnabled: defaultTargetPlatform == TargetPlatform.android,
-        zoomGesturesEnabled: false,
-        scrollGesturesEnabled: false,
-        rotateGesturesEnabled: false,
-        tiltGesturesEnabled: false,
-        zoomControlsEnabled: false,
-        mapToolbarEnabled: false,
-        compassEnabled: false,
-        myLocationEnabled: false,
-        myLocationButtonEnabled: false,
-        buildingsEnabled: false,
-        trafficEnabled: false,
-        markers: _markers,
-        polylines: {
-          if (data.route.length >= 2)
-            Polyline(
-              polylineId: const PolylineId('route'),
-              points: [for (final p in data.route) LatLng(p.lat, p.lng)],
-              color: c.route,
-              width: data.compact ? 3 : 4,
-            ),
-        },
-        circles: {
-          if (data.end != null)
-            Circle(
-              circleId: const CircleId('end'),
-              center: LatLng(data.end!.lat, data.end!.lng),
-              radius: 400,
-              fillColor: c.ink,
-              strokeColor: c.surfaceRaised,
-              strokeWidth: 2,
-            ),
-        },
-        style: dark ? liveDarkMapStyle : null,
+      child: ListenableBuilder(
+        listenable: _glider,
+        builder: (context, _) => GoogleMap(
+          initialCameraPosition: camera,
+          onMapCreated: (ctrl) {
+            _map = ctrl;
+            _framed = '';
+            // Frame once the platform view has a size.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _frame();
+            });
+          },
+          liteModeEnabled: _lite,
+          zoomGesturesEnabled: false,
+          scrollGesturesEnabled: false,
+          rotateGesturesEnabled: false,
+          tiltGesturesEnabled: false,
+          zoomControlsEnabled: false,
+          mapToolbarEnabled: false,
+          compassEnabled: false,
+          myLocationEnabled: false,
+          myLocationButtonEnabled: false,
+          buildingsEnabled: false,
+          trafficEnabled: false,
+          markers: _markersNow(),
+          polylines: {
+            if (data.route.length >= 2)
+              Polyline(
+                polylineId: const PolylineId('route'),
+                points: [for (final p in data.route) LatLng(p.lat, p.lng)],
+                color: c.route,
+                width: data.compact ? 3 : 4,
+              ),
+          },
+          circles: {
+            if (data.end != null)
+              Circle(
+                circleId: const CircleId('end'),
+                center: LatLng(data.end!.lat, data.end!.lng),
+                radius: 400,
+                fillColor: c.ink,
+                strokeColor: c.surfaceRaised,
+                strokeWidth: 2,
+              ),
+          },
+          style: dark ? liveDarkMapStyle : null,
+        ),
       ),
     );
   }

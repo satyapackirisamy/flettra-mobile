@@ -14,6 +14,7 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
 import '../widgets/meeting_point_field.dart';
+import '../widgets/motion.dart';
 import '../widgets/route_picker.dart';
 import '../utils/route_options.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
@@ -204,14 +205,24 @@ class _EditRideScreenState extends State<EditRideScreen> {
     });
   }
 
+  /// The bar's Save: saves, then closes at once.
   Future<void> _updateRide() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (await _saveRide() && mounted) Navigator.pop(context, true);
+  }
+
+  /// The save went through; "Apply Changes" is showing its tick before the
+  /// screen closes.
+  bool _saved = false;
+
+  /// Saves the ride. True when it went through; the caller closes the screen.
+  Future<bool> _saveRide() async {
+    if (!_formKey.currentState!.validate()) return false;
     final seats = int.tryParse(_seatsController.text.trim());
     final price = double.tryParse(_priceController.text.trim());
     if (seats == null || price == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter valid numbers for seats and price')));
-      return;
+      return false;
     }
     setState(() => _isLoading = true);
     try {
@@ -236,7 +247,8 @@ class _EditRideScreenState extends State<EditRideScreen> {
         ..._meetingPointFields,
         ..._routeFields,
       });
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) setState(() => _saved = true);
+      return true;
     } on DioException catch (e) {
       if (mounted) {
         final data = e.response?.data;
@@ -254,9 +266,9 @@ class _EditRideScreenState extends State<EditRideScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unexpected error: $e')));
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
+    if (mounted) setState(() => _isLoading = false);
+    return false;
   }
 
   /// The meeting point as typed; null clears one the ride had.
@@ -336,7 +348,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
         backgroundColor: context.c.surface,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: GestureDetector(
+        leading: Pressable(
           onTap: () => Navigator.pop(context),
           child: Container(
             margin: const EdgeInsets.all(10),
@@ -348,7 +360,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
             style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 18, color: context.c.ink, letterSpacing: -0.5)),
         actions: [
           // Delete button
-          GestureDetector(
+          Pressable(
             onTap: _deleteRide,
             child: Container(
               margin: const EdgeInsets.only(right: 8, top: 10, bottom: 10),
@@ -361,15 +373,15 @@ class _EditRideScreenState extends State<EditRideScreen> {
             ),
           ),
           // Save button
-          Container(
-            margin: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: context.c.brand,
-              borderRadius: const BorderRadius.all(Radius.circular(20)),
-            ),
-            child: GestureDetector(
-              onTap: _isLoading ? null : _updateRide,
+          Pressable(
+            onTap: _isLoading ? null : _updateRide,
+            child: Container(
+              margin: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: context.c.brand,
+                borderRadius: const BorderRadius.all(Radius.circular(20)),
+              ),
               child: Center(
                 child: _isLoading
                     ? SizedBox(width: 16, height: 16,
@@ -568,37 +580,19 @@ class _EditRideScreenState extends State<EditRideScreen> {
               const SizedBox(height: 32),
 
               // ── Submit ───────────────────────────────────────────────────
-              GestureDetector(
-                onTap: _isLoading ? null : _updateRide,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  decoration: BoxDecoration(
-                    // Was `gradient: _isLoading ? null : null` plus a colour
-                    // that was null unless loading, so the enabled button was
-                    // a lime glow around invisible onBrand text — the same bug
-                    // as Create Ride's Publish button.
-                    color: _isLoading ? context.c.surfaceSunken : context.c.brand,
-                    borderRadius: BorderRadius.circular(20),
-                    border: _isLoading ? Border.all(color: context.c.rule) : null,
-                    boxShadow: _isLoading
-                        ? null
-                        : [
-                            BoxShadow(
-                                color: context.c.brand.withValues(alpha: 0.22),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4)),
-                          ],
-                  ),
-                  child: Center(
-                    child: _isLoading
-                        ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: context.c.brand, strokeWidth: 2.5))
-                        : Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.check_circle_rounded, color: context.c.onBrand, size: 18),
-                            const SizedBox(width: 10),
-                            Text('Apply Changes', style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-                          ]),
-                  ),
-                ),
+              AnswerButton(
+                label: 'Apply Changes',
+                doneLabel: 'Saved',
+                icon: Icons.check_circle_rounded,
+                iconSize: 18,
+                height: 58,
+                borderRadius: BorderRadius.circular(20),
+                textStyle: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700),
+                // Off while the bar's Save or Delete runs.
+                onPressed: _isLoading && !_saved ? null : _saveRide,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, true);
+                },
               ),
               const SizedBox(height: 40),
             ],
@@ -612,7 +606,8 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
   Widget _buildImageUploader() {
     final hasImage = _coverImageController.text.trim().isNotEmpty;
-    return GestureDetector(
+    return Pressable(
+      scale: 0.985,
       onTap: _isUploading ? null : _pickAndUploadImage,
       child: Container(
         height: 200,
@@ -691,7 +686,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   // ─── Timeline date card ───────────────────────────────────────────────────
 
   Widget _buildDateCard(String label, DateTime dt, Color color, bool isArrival) {
-    return GestureDetector(
+    return Pressable(
       onTap: () => _selectDateTime(isArrival),
       child: Container(
         padding: const EdgeInsets.all(14),

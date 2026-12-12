@@ -11,7 +11,7 @@ import 'motion.dart';
 
 /// The create button: a round lime button in the middle of the menu bar,
 /// opening the "Create" sheet (a post, a ride, a buddy, a group).
-class CommonFab extends StatelessWidget {
+class CommonFab extends StatefulWidget {
   final VoidCallback? onPostCreated;
   final VoidCallback? onRideCreated;
 
@@ -27,7 +27,18 @@ class CommonFab extends StatelessWidget {
   /// Width of the ring around the lime circle, border included.
   static const double _ring = 4;
 
+  @override
+  State<CommonFab> createState() => _CommonFabState();
+}
+
+class _CommonFabState extends State<CommonFab> {
+  /// True while the Create sheet is up: the plus turns into a cross.
+  bool _open = false;
+
   void _showCreateOptions(BuildContext context) {
+    final onPostCreated = widget.onPostCreated;
+    final onRideCreated = widget.onRideCreated;
+    setState(() => _open = true);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -102,7 +113,9 @@ class CommonFab extends StatelessWidget {
           ),
         );
       },
-    );
+    ).whenComplete(() {
+      if (mounted) setState(() => _open = false);
+    });
   }
 
   void _showCreateGroup(BuildContext context) {
@@ -226,9 +239,9 @@ class CommonFab extends StatelessWidget {
         // The ring, in the page's own colour, is what makes the button read
         // as sitting on the menu bar rather than floating over it.
         child: Container(
-          width: size,
-          height: size,
-          padding: const EdgeInsets.all(_ring),
+          width: CommonFab.size,
+          height: CommonFab.size,
+          padding: const EdgeInsets.all(CommonFab._ring),
           decoration: BoxDecoration(
             color: c.surface,
             shape: BoxShape.circle,
@@ -241,7 +254,14 @@ class CommonFab extends StatelessWidget {
               color: c.highlight,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.add_rounded, color: c.onHighlight, size: 28),
+            child: AnimatedRotation(
+              turns: _open ? 0.125 : 0,
+              duration: prefersReducedMotion(context)
+                  ? Duration.zero
+                  : AppDuration.base,
+              curve: Curves.easeOutCubic,
+              child: Icon(Icons.add_rounded, color: c.onHighlight, size: 28),
+            ),
           ),
         ),
       ),

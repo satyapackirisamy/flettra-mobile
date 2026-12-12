@@ -22,6 +22,7 @@ import '../widgets/chat_message_body.dart';
 import '../widgets/chat_photo.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import '../widgets/skeleton.dart';
 import 'rider_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -63,6 +64,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// How long a message waits for the connection before it is handed back.
   static const _outboxPatience = Duration(seconds: 12);
+
+  /// Messages added while the chat is open (sent here or received), which
+  /// rise in when they first show. Taken out as each one plays.
+  final Set<Object> _arrived = Set<Object>.identity();
 
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -238,6 +243,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
       _messages.add(data);
+      _arrived.add(data);
     });
     if (stick) _scrollToBottom();
   }
@@ -271,13 +277,15 @@ class _ChatScreenState extends State<ChatScreen> {
     // invisible to the person who sent it. That is exactly what "sent but not
     // showing" looks like.
     setState(() {
-      _messages.add(<String, dynamic>{
+      final message = <String, dynamic>{
         '_pending': true,
         'content': text,
         'createdAt': DateTime.now().toIso8601String(),
         'sender': {'id': _userId},
         'senderId': _userId,
-      });
+      };
+      _messages.add(message);
+      _arrived.add(message);
     });
     _scrollToBottom();
 
@@ -387,7 +395,10 @@ class _ChatScreenState extends State<ChatScreen> {
       'sender': {'id': _userId},
       'senderId': _userId,
     };
-    setState(() => _messages.add(message));
+    setState(() {
+      _messages.add(message);
+      _arrived.add(message);
+    });
     _scrollToBottom();
     await _sendPhoto(message);
   }
@@ -511,7 +522,7 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(
         children: [
           _buildHeader(),
-          Expanded(child: _buildMessageList()),
+          Expanded(child: StateSwitcher(child: _buildMessageList())),
           _buildInputBar(),
         ],
       ),
@@ -667,7 +678,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildMessageList() {
     if (_isLoading) {
-      return Center(child: CircularProgressIndicator(color: context.c.brand));
+      return const ChatSkeleton();
     }
 
     if (_messages.isEmpty) {
@@ -707,11 +718,14 @@ class _ChatScreenState extends State<ChatScreen> {
         final msg          = _messages[i];
         final showDivider  = i == 0 ||
             _isDifferentDay(_messages[i - 1]['createdAt'], msg['createdAt']);
-        return Column(
-          children: [
-            if (showDivider) _buildDateDivider(msg['createdAt']),
-            _buildBubble(msg, i),
-          ],
+        return ChatArrival(
+          animate: _arrived.remove(msg),
+          child: Column(
+            children: [
+              if (showDivider) _buildDateDivider(msg['createdAt']),
+              _buildBubble(msg, i),
+            ],
+          ),
         );
       },
     );

@@ -209,25 +209,29 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ],
         ],
       ),
-      body: _isLoading
-          ? const Padding(
-              padding: EdgeInsets.only(top: AppSpacing.md),
-              child: ListSkeleton(count: 4),
-            )
-          : RefreshIndicator(
-              onRefresh: () => _load(showSkeleton: false),
-              color: c.brand,
-              backgroundColor: c.surfaceRaised,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xxxl),
-                children: [
-                  _totalCard(context),
-                  if (_failed) _notice(context, "Couldn't load the expenses. Pull down to try again."),
-                  ..._settleUp(context),
-                  ..._list(context),
-                ],
+      body: StateSwitcher(
+        child: _isLoading
+            ? const Padding(
+                key: ValueKey('loading'),
+                padding: EdgeInsets.only(top: AppSpacing.md),
+                child: ListSkeleton(count: 4),
+              )
+            : RouteRefresh(
+                key: const ValueKey('content'),
+                onRefresh: () => _load(showSkeleton: false),
+                color: c.brand,
+                backgroundColor: c.surfaceRaised,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xxxl),
+                  children: [
+                    _totalCard(context),
+                    if (_failed) _notice(context, "Couldn't load the expenses. Pull down to try again."),
+                    ..._settleUp(context),
+                    ..._list(context),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 

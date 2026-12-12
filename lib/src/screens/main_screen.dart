@@ -123,8 +123,10 @@ class _MainScreenState extends State<MainScreen> {
       // to cross-fade tab changes requires giving the subtree a new key per
       // index, which throws away every tab's State — scroll position and
       // already-loaded data included — so each tab switch would re-fetch. The
-      // motion lives in the tab bar and in each screen's own entrance instead.
-      body: IndexedStack(index: _currentIndex, children: _pages),
+      // motion lives in the tab bar, in each screen's own entrance, and in
+      // FadeIndexedStack's short fade, which wraps the IndexedStack rather
+      // than replacing it, so every tab keeps its State.
+      body: FadeIndexedStack(index: _currentIndex, children: _pages),
       bottomNavigationBar: MainDock(
         currentIndex: _currentIndex,
         floating: floating,

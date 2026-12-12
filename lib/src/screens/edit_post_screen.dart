@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
 import '../utils/post_format.dart';
 import '../widgets/location_picker_sheet.dart';
+import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/post_card.dart';
 
@@ -89,6 +90,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
         'locationName': _location,
       });
 
+      Haptic.success();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {

@@ -2,6 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_spacing.dart';
+import 'motion/routes.dart';
+
+export 'motion/after_route_transition.dart';
+export 'motion/answer_button.dart';
+export 'motion/bike_loader.dart';
+export 'motion/haptics.dart';
+export 'motion/route_loader.dart';
+export 'motion/routes.dart';
 
 /// Shared motion primitives.
 ///
@@ -229,6 +237,67 @@ class StateSwitcher extends StatelessWidget {
   }
 }
 
+/// An [IndexedStack] whose newly shown child comes up out of a short fade
+/// and rise — the main shell's tab switch.
+///
+/// The stack itself is never swapped or re-keyed (an `AnimatedSwitcher` would
+/// have to, and would throw every tab's State away), so scroll positions and
+/// loaded data survive. Only the opacity and offset above it move, for 240 ms
+/// after [index] changes, and not at all under reduced motion.
+class FadeIndexedStack extends StatefulWidget {
+  const FadeIndexedStack({
+    super.key,
+    required this.index,
+    required this.children,
+    this.duration = const Duration(milliseconds: 240),
+  });
+
+  final int index;
+  final List<Widget> children;
+  final Duration duration;
+
+  @override
+  State<FadeIndexedStack> createState() => _FadeIndexedStackState();
+}
+
+class _FadeIndexedStackState extends State<FadeIndexedStack>
+    with SingleTickerProviderStateMixin {
+  // Rests at 1, fully shown; runs only for the length of one switch.
+  late final AnimationController _ctrl =
+      AnimationController(vsync: this, duration: widget.duration, value: 1);
+  late final Animation<double> _opacity =
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+  late final Animation<Offset> _rise = Tween<Offset>(
+    begin: const Offset(0, 0.012),
+    end: Offset.zero,
+  ).animate(_opacity);
+
+  @override
+  void didUpdateWidget(covariant FadeIndexedStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index && !prefersReducedMotion(context)) {
+      _ctrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _rise,
+        child: IndexedStack(index: widget.index, children: widget.children),
+      ),
+    );
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Route transitions
 // ─────────────────────────────────────────────────────────────────────────────
@@ -240,6 +309,10 @@ Route<T> slideUpRoute<T>(Widget page) => TaskPageRoute<T>(page);
 /// What [slideUpRoute] pushes: a full-screen task or form (create a ride, add
 /// a vehicle, an editor, the recap). Its type lets overlays such as the
 /// floating live map stay off it, so they never sit on its main button.
+///
+/// No edge swipe back on purpose: it comes up from the bottom like a sheet,
+/// its forms have sliders and maps that drag sideways, and leaving one by
+/// accident loses what was typed. Its own close button and system back stay.
 class TaskPageRoute<T> extends PageRouteBuilder<T> {
   TaskPageRoute(Widget page)
       : super(
@@ -256,19 +329,7 @@ class TaskPageRoute<T> extends PageRouteBuilder<T> {
 
 /// A page route that fades and scales in gently — for drilling into detail
 /// where a horizontal push would fight a Hero image.
-Route<T> fadeThroughRoute<T>(Widget page) => PageRouteBuilder<T>(
-      pageBuilder: (_, __, ___) => page,
-      transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: AppDuration.fast,
-      transitionsBuilder: (_, anim, __, child) {
-        final curved =
-            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.98, end: 1.0).animate(curved),
-            child: child,
-          ),
-        );
-      },
-    );
+///
+/// On iOS the page also follows a left-edge swipe back (see
+/// [FadeThroughPageRoute]); on Android it behaves as it always has.
+Route<T> fadeThroughRoute<T>(Widget page) => FadeThroughPageRoute<T>(page);

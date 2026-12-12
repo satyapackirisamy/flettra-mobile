@@ -3,6 +3,7 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import '../services/moderation_service.dart';
 import '../utils/snackbar_helper.dart';
+import 'motion.dart' show Haptic;
 
 // ─── Entry point: show the options sheet ─────────────────────────────────────
 
@@ -140,6 +141,7 @@ class _ModerationSheetState extends State<_ModerationSheet> {
               Navigator.pop(ctx);
               try {
                 await ModerationService.blockUser(widget.targetUserId);
+                Haptic.warning();
                 widget.onActionDone?.call();
                 if (context.mounted) showSuccess(context, '${widget.targetName} has been blocked.');
               } catch (_) {
@@ -208,6 +210,7 @@ class _ReportDialogState extends State<_ReportDialog> {
         reason: _selectedReason!,
         details: _detailsController.text.trim().isEmpty ? null : _detailsController.text.trim(),
       );
+      Haptic.warning();
       widget.onDone?.call();
       if (mounted) {
         Navigator.pop(context);

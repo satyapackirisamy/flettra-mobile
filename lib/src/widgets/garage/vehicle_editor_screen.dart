@@ -77,10 +77,14 @@ class _VehicleEditorScreenState extends State<VehicleEditorScreen> {
     }
   }
 
-  Future<void> _save() async {
-    if (_saving || _uploading) return;
+  /// The save went through: "Save vehicle" shows its tick, then the screen
+  /// closes.
+  bool _saved = false;
+
+  Future<bool> _save() async {
+    if (_saving || _uploading) return false;
     setState(() => _submitted = true);
-    if (!(_form.currentState?.validate() ?? false)) return;
+    if (!(_form.currentState?.validate() ?? false)) return false;
     final vehicle = widget.vehicle;
     final body = vehiclePayload(
       type: _type,
@@ -101,12 +105,14 @@ class _VehicleEditorScreenState extends State<VehicleEditorScreen> {
       } else {
         await widget.source.update!(vehicle.id, body);
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) setState(() => _saved = true);
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _saving = false);
       showError(context,
           serverMessage(e, fallback: "Couldn't save the vehicle. Try again."));
+      return false;
     }
   }
 
@@ -226,16 +232,15 @@ class _VehicleEditorScreenState extends State<VehicleEditorScreen> {
                     style: AppTypography.footnote.copyWith(color: c.ink2)),
               ),
               const SizedBox(height: AppSpacing.md),
-              ElevatedButton(
-                onPressed: _saving || _uploading ? null : _save,
-                child: _saving
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: c.onBrand),
-                      )
-                    : const Text('Save vehicle'),
+              AnswerButton(
+                label: 'Save vehicle',
+                doneLabel: 'Saved',
+                // Removing runs on _saving too; the save's own run is busy
+                // in the button.
+                onPressed: (_saving && !_saved) || _uploading ? null : _save,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, true);
+                },
               ),
               if (_editing) ...[
                 const SizedBox(height: AppSpacing.xs),

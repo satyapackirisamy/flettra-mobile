@@ -110,7 +110,7 @@ class _RideRecapScreenState extends State<RideRecapScreen> {
     if (_loading && recap == null) {
       body = const Center(
         key: ValueKey('loading'),
-        child: CircularProgressIndicator(),
+        child: BikeLoader(),
       );
     } else if (recap == null) {
       body = _RecapProblem(

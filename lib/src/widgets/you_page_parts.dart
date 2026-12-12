@@ -333,10 +333,15 @@ class YouRideRow extends StatelessWidget {
     required this.ride,
     this.onTap,
     this.first = false,
+    this.heroTag,
   });
 
   final Map<String, dynamic> ride;
   final VoidCallback? onTap;
+
+  /// Wraps the cover in a `Hero` with this tag, so it travels to the ride
+  /// page this row opens.
+  final String? heroTag;
 
   /// The first row has no hairline above it.
   final bool first;
@@ -354,10 +359,7 @@ class YouRideRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: AppRadius.cardR,
-            child: RideCover(ride: ride, width: 52, height: 52),
-          ),
+          _cover(),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -426,6 +428,15 @@ class YouRideRow extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _cover() {
+    final cover = ClipRRect(
+      borderRadius: AppRadius.cardR,
+      child: RideCover(ride: ride, width: 52, height: 52),
+    );
+    final tag = heroTag;
+    return tag == null ? cover : cardCoverHero(tag: tag, child: cover);
   }
 }
 

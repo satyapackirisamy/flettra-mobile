@@ -101,6 +101,7 @@ class ChatPhoto extends StatelessWidget {
     this.sending = false,
     this.failed = false,
     this.onRetry,
+    this.heroTag,
   });
 
   final String mediaUrl;
@@ -109,6 +110,10 @@ class ChatPhoto extends StatelessWidget {
   final bool failed;
   final VoidCallback? onRetry;
 
+  /// Lets the photo grow out of the bubble into the full-screen viewer and
+  /// shrink back. Unique within the chat (the message's id).
+  final Object? heroTag;
+
   /// The width of a photo in a bubble; its height follows at 4:3.
   static const double width = 220;
 
@@ -116,7 +121,7 @@ class ChatPhoto extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final bytes = localBytes;
-    final Widget image = bytes != null
+    final Widget picture = bytes != null
         ? Image.memory(bytes,
             width: width,
             height: width * 3 / 4,
@@ -129,6 +134,11 @@ class ChatPhoto extends StatelessWidget {
             height: width * 3 / 4,
             errorWidget: _broken(c),
           );
+    // Only a sent photo opens full screen, so only it travels there.
+    final tag = heroTag;
+    final Widget image = tag != null && !sending && !failed && mediaUrl.isNotEmpty
+        ? Hero(tag: tag, child: picture)
+        : picture;
 
     final VoidCallback? onTap = failed
         ? onRetry
@@ -137,7 +147,8 @@ class ChatPhoto extends StatelessWidget {
             : () => Navigator.push(
                   context,
                   fadeThroughRoute(PhotoViewerScreen(
-                      urls: [ApiService.getFullImageUrl(mediaUrl)])),
+                      urls: [ApiService.getFullImageUrl(mediaUrl)],
+                      heroTags: tag == null ? null : [tag])),
                 );
 
     return Semantics(

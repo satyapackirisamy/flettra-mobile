@@ -134,7 +134,15 @@ class LiveRidePanel extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                ExcludeSemantics(child: map),
+                // Built once the ride page has finished coming in: a map
+                // is a platform view, too costly to create and move while a
+                // card grows into the page.
+                ExcludeSemantics(
+                  child: AfterRouteTransition(
+                    placeholder: ColoredBox(color: c.surfaceSunken),
+                    child: map,
+                  ),
+                ),
                 if (!paused)
                   Positioned(
                     left: AppSpacing.sm - 2,

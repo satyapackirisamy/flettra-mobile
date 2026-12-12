@@ -228,9 +228,9 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
     }
   }
 
-  Future<void> _add() async {
+  Future<bool> _add() async {
     final reading = _reading;
-    if (reading == null || reading.amount == null || _saving) return;
+    if (reading == null || reading.amount == null || _saving) return false;
     setState(() => _saving = true);
     try {
       await _api.createExpense({
@@ -241,11 +241,13 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
         'splitAmong': reading.splitIds!.toList(),
         'category': (reading.category ?? ExpenseCategory.other).id,
       });
-      if (mounted) Navigator.pop(context, const VoiceExpenseResult.saved());
+      // The button shows its tick, then the sheet closes (its onDone).
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _saving = false);
       showError(context, "Couldn't add the expense. Try again.");
+      return false;
     }
   }
 
@@ -489,15 +491,13 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
             const SizedBox(width: AppSpacing.xs),
             Expanded(
               flex: 2,
-              child: FilledButton(
-                onPressed: reading.amount == null || _saving ? null : _add,
-                child: _saving
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand),
-                      )
-                    : const Text('Add expense'),
+              child: AnswerButton(
+                label: 'Add expense',
+                doneLabel: 'Added',
+                onPressed: reading.amount == null ? null : _add,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, const VoiceExpenseResult.saved());
+                },
               ),
             ),
           ],

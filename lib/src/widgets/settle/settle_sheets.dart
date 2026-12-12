@@ -5,20 +5,31 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
 import '../../utils/expenses.dart' show rupees;
+import '../motion.dart';
 import 'pill_button.dart';
 
 /// "Did you pay Vikram ₹200?" True only on "Yes, mark as paid", false on
 /// "Not yet", null when the sheet was dismissed without an answer.
 ///
 /// Riders pay each other outside Flettra; this only records that they did.
-Future<bool?> showPaidConfirmSheet(BuildContext context, {required SettleTransfer transfer}) {
+///
+/// With [onRecord], "Yes, mark as paid" runs it in the sheet: the button
+/// shows its progress and a tick, and the sheet closes with true once that has
+/// shown, or at once with false when [onRecord] answers false (it reports the
+/// failure itself).
+Future<bool?> showPaidConfirmSheet(
+  BuildContext context, {
+  required SettleTransfer transfer,
+  Future<bool> Function()? onRecord,
+}) {
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     builder: (sheet) {
       final c = sheet.c;
       final name = transfer.to.shortName;
-      return SafeArea(
+      var recording = false;
+      return StatefulBuilder(builder: (sheet, setSheet) => SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
@@ -36,14 +47,32 @@ Future<bool?> showPaidConfirmSheet(BuildContext context, {required SettleTransfe
               Row(
                 children: [
                   Expanded(
-                    child: PillButton(label: 'Yes, mark as paid', onTap: () => Navigator.of(sheet).pop(true)),
+                    child: onRecord == null
+                        ? PillButton(label: 'Yes, mark as paid', onTap: () => Navigator.of(sheet).pop(true))
+                        : AnswerButton(
+                            label: 'Yes, mark as paid',
+                            doneLabel: 'Marked as paid',
+                            background: c.ink,
+                            foreground: c.onInk,
+                            borderRadius: AppRadius.pillR,
+                            textStyle: AppTypography.bodyStrong.copyWith(fontWeight: FontWeight.w700),
+                            onPressed: () async {
+                              setSheet(() => recording = true);
+                              final ok = await onRecord();
+                              if (!ok && sheet.mounted) Navigator.of(sheet).pop(false);
+                              return ok;
+                            },
+                            onDone: () {
+                              if (sheet.mounted) Navigator.of(sheet).pop(true);
+                            },
+                          ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
                   Expanded(
                     child: PillButton(
                       label: 'Not yet',
                       style: PillStyle.outline,
-                      onTap: () => Navigator.of(sheet).pop(false),
+                      onTap: recording ? null : () => Navigator.of(sheet).pop(false),
                     ),
                   ),
                 ],
@@ -51,7 +80,7 @@ Future<bool?> showPaidConfirmSheet(BuildContext context, {required SettleTransfe
             ],
           ),
         ),
-      );
+      ));
     },
   );
 }

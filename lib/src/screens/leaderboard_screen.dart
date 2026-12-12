@@ -7,6 +7,7 @@ import '../theme/flettra_colors.dart';
 import '../utils/rider_stats.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
+import '../widgets/skeleton.dart';
 import 'rider_profile_screen.dart';
 
 /// The riders with the most compass points, opened from the rank on the
@@ -101,10 +102,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       );
     }
     if (rows == null) {
-      return Center(
-        key: const ValueKey('loading'),
-        child: CircularProgressIndicator(color: c.brand),
-      );
+      return const ListSkeleton(key: ValueKey('loading'), count: 8);
     }
     if (rows.isEmpty) {
       return const _Message(

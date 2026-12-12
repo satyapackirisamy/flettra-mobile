@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../utils/api_errors.dart';
 import '../theme/flettra_colors.dart';
@@ -113,18 +115,20 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     super.dispose();
   }
 
-  Future<void> _handleLogin() async {
+  /// Runs the sign-in (or sends the code) for the primary button. True when
+  /// it went through; on failure the error snackbar is already showing.
+  Future<bool> _handleLogin() async {
     final identifier = _identifierController.text.trim();
     if (identifier.isEmpty) {
       _showSnack('Please enter your email address');
-      return;
+      return false;
     }
 
     if (_isPasswordLogin) {
       final password = _passwordController.text.trim();
       if (password.isEmpty) {
         _showSnack('Please enter your password');
-        return;
+        return false;
       }
 
       setState(() => _isLoading = true);
@@ -149,6 +153,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             );
           }
         }
+        // This screen is being replaced: the dots carry until it has gone,
+        // rather than a tick nobody needs.
+        return Completer<bool>().future;
       } catch (e) {
         if (mounted) {
           String msg = 'Login failed. Please check your credentials.';
@@ -165,6 +172,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           }
           _showSnack(msg);
         }
+        return false;
       } finally {
         if (mounted) setState(() => _isLoading = false);
       }
@@ -178,10 +186,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             ),
           );
         }
+        return true;
       } catch (e) {
         if (mounted) {
           _showSnack('Failed to send OTP. Please try again.');
         }
+        return false;
       } finally {
         if (mounted) setState(() => _isLoading = false);
       }
@@ -640,68 +650,26 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
   // ─── Primary Button ───────────────────────────────────────────────────────────
   Widget _buildPrimaryButton() {
+    // A fixed height, so the page's IntrinsicHeight can measure the button
+    // without asking the AnswerButton's LayoutBuilder (which cannot answer).
     return SizedBox(
-      width: double.infinity,
       height: 52,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: _isLoading
-              ? null
-              : LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [context.c.brand, Color(0xFFFF7733)],
-                ),
-          color: _isLoading ? const Color(0xFFE0E0E0) : null,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: _isLoading
-              ? []
-              : [
-                  BoxShadow(
-                    color: context.c.brand.withOpacity(0.35),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-        ),
-        child: ElevatedButton(
-          onPressed: _isLoading ? null : _handleLogin,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            shadowColor: Colors.transparent,
-            disabledBackgroundColor: Colors.transparent,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-          child: _isLoading
-              ? SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    color: context.c.surfaceRaised,
-                    strokeWidth: 2.5,
-                  ),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      _isPasswordLogin ? 'Sign In' : 'Send Code',
-                      style: AppTypography.dmSans(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: context.c.surfaceRaised,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(
-                      Icons.arrow_forward_rounded,
-                      color: context.c.surfaceRaised,
-                      size: 18,
-                    ),
-                  ],
-                ),
-        ),
+      child: AnswerButton(
+      label: _isPasswordLogin ? 'Sign In' : 'Send Code',
+      doneLabel: _isPasswordLogin ? null : 'Sent',
+      trailingIcon: Icons.arrow_forward_rounded,
+      iconSize: 18,
+      height: 52,
+      borderRadius: BorderRadius.circular(16),
+      textStyle: AppTypography.dmSans(
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.2,
+      ),
+      // The biometric sign-in shares the busy flag. While this button's own
+      // call runs it is already busy and ignores taps; by the time it settles
+      // back, the flag has been cleared.
+      onPressed: _isLoading ? null : _handleLogin,
       ),
     );
   }

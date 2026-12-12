@@ -54,6 +54,12 @@ class MainDock extends StatelessWidget {
   /// may be.
   static const double _iconPillWidth = 46;
 
+  /// The selected tab's soft pill, which slides between tabs. Keyed for tests.
+  static const Key selectionPillKey = ValueKey('main-dock-selection-pill');
+
+  /// How long the pill takes to slide to a newly chosen tab.
+  static const Duration pillSlide = Duration(milliseconds: 280);
+
   final int currentIndex;
 
   /// Called for every tab press, the current tab's included: a page over the
@@ -111,7 +117,7 @@ class MainDock extends StatelessWidget {
                     right: 0,
                     bottom: 0,
                     height: pillHeight,
-                    child: _pill(c, fit),
+                    child: _pill(context, c, fit, scaler),
                   ),
                   // Painted last, so it sits on the pill.
                   Positioned(
@@ -130,7 +136,9 @@ class MainDock extends StatelessWidget {
     );
   }
 
-  Widget _pill(FlettraColors c, DockFit fit) {
+  Widget _pill(
+      BuildContext context, FlettraColors c, DockFit fit, TextScaler scaler) {
+    final reduced = prefersReducedMotion(context);
     return Container(
       padding: EdgeInsets.symmetric(horizontal: fit.inset),
       decoration: BoxDecoration(
@@ -147,16 +155,83 @@ class MainDock extends StatelessWidget {
               offset: const Offset(0, 10)),
         ],
       ),
-      child: Row(
-        children: [
-          for (var i = 0; i < 2; i++)
-            SizedBox(width: fit.widths[i], child: _button(i, c)),
-          const Spacer(),
-          for (var i = 2; i < 4; i++)
-            SizedBox(width: fit.widths[i], child: _button(i, c)),
-        ],
-      ),
+      child: LayoutBuilder(builder: (context, inner) {
+        final w = fit.widths;
+        final lefts = [
+          0.0,
+          w[0],
+          inner.maxWidth - w[2] - w[3],
+          inner.maxWidth - w[3],
+        ];
+        final selected = currentIndex.clamp(0, tabs.length - 1);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // One pill for the selected tab, sliding to the tab that was
+            // pressed rather than fading out in one place and in at another.
+            if (currentIndex >= 0 && currentIndex < tabs.length)
+              AnimatedPositioned(
+                key: selectionPillKey,
+                duration: reduced ? Duration.zero : pillSlide,
+                curve: Curves.easeOutCubic,
+                left: lefts[selected] + (w[selected] - _iconPillWidth) / 2,
+                top: 0,
+                bottom: 0,
+                width: _iconPillWidth,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      height: _iconWellHeight,
+                      decoration: BoxDecoration(
+                        color: c.brandWash,
+                        borderRadius: AppRadius.pillR,
+                      ),
+                    ),
+                    // The label's room below the icon, so the pill sits
+                    // exactly behind the icon as the buttons lay it out.
+                    SizedBox(
+                        height: _labelGap +
+                            _labelHeight(tabs[selected].label, scaler,
+                                w[selected])),
+                  ],
+                ),
+              ),
+            Row(
+              children: [
+                for (var i = 0; i < 2; i++)
+                  SizedBox(width: w[i], child: _button(i, c)),
+                const Spacer(),
+                for (var i = 2; i < 4; i++)
+                  SizedBox(width: w[i], child: _button(i, c)),
+              ],
+            ),
+          ],
+        );
+      }),
     );
+  }
+
+  static const double _iconWellHeight = 28;
+  static const double _labelGap = 2;
+
+  static TextStyle get _labelStyle =>
+      AppTypography.caption.copyWith(fontWeight: FontWeight.w600);
+
+  /// The label's drawn height in a slot [slot] wide: its line height, scaled
+  /// down with it when the slot is too narrow (see the label's FittedBox).
+  static double _labelHeight(String label, TextScaler scaler, double slot) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: _labelStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    final height = painter.height;
+    painter.dispose();
+    final scale = width <= slot || width == 0 ? 1.0 : slot / width;
+    return height * scale;
   }
 
   static double _labelWidth(String label, TextScaler scaler) {
@@ -164,7 +239,7 @@ class MainDock extends StatelessWidget {
       text: TextSpan(
         text: label,
         // Measured at the selected weight, the wider of the two.
-        style: AppTypography.caption.copyWith(fontWeight: FontWeight.w600),
+        style: _labelStyle,
       ),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
@@ -203,21 +278,21 @@ class MainDock extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // The active tab is marked by a soft pill behind its icon, which
-              // grows in rather than cutting between two colours.
-              AnimatedContainer(
-                duration: AppDuration.base,
-                curve: Curves.easeOut,
+              // The soft pill behind the selected icon is drawn once, under
+              // the row, and slides; the icon itself gives a small bounce.
+              SizedBox(
                 width: _iconPillWidth,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: c.brandWash.withValues(alpha: selected ? 1 : 0),
-                  borderRadius: AppRadius.pillR,
+                height: _iconWellHeight,
+                child: Center(
+                  child: _DockIcon(
+                    selected: selected,
+                    icon: tab.icon,
+                    activeIcon: tab.activeIcon,
+                    color: selected ? c.brand : c.ink3,
+                  ),
                 ),
-                child: Icon(selected ? tab.activeIcon : tab.icon,
-                    color: selected ? c.brand : c.ink3, size: 22),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: _labelGap),
               // Scales down only when even the tightest gaps leave too little
               // room; [DockFit] gives up space before it gives up type size.
               FittedBox(
@@ -234,6 +309,73 @@ class MainDock extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A tab's icon. When its tab becomes the selected one it swells a little and
+/// settles, so the press is answered where the eye is. Still under reduced
+/// motion; its controller runs only during that bounce.
+class _DockIcon extends StatefulWidget {
+  const _DockIcon({
+    required this.selected,
+    required this.icon,
+    required this.activeIcon,
+    required this.color,
+  });
+
+  final bool selected;
+  final IconData icon;
+  final IconData activeIcon;
+  final Color color;
+
+  @override
+  State<_DockIcon> createState() => _DockIconState();
+}
+
+class _DockIconState extends State<_DockIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _bounce = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 320));
+
+  static final Animatable<double> _scale = TweenSequence<double>([
+    TweenSequenceItem(
+        tween: Tween(begin: 1.0, end: 1.18)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 40),
+    TweenSequenceItem(
+        tween: Tween(begin: 1.18, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 60),
+  ]);
+
+  @override
+  void didUpdateWidget(covariant _DockIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected && !oldWidget.selected && !prefersReducedMotion(context)) {
+      _bounce.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _bounce.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScaleTransition(
+      scale: _bounce.drive(_scale),
+      child: AnimatedSwitcher(
+        duration: prefersReducedMotion(context) ? Duration.zero : AppDuration.fast,
+        child: Icon(
+          widget.selected ? widget.activeIcon : widget.icon,
+          key: ValueKey<bool>(widget.selected),
+          color: widget.color,
+          size: 22,
         ),
       ),
     );

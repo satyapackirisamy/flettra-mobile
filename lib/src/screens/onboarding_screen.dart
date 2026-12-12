@@ -183,16 +183,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           child: Icon(s['icon'] as IconData, size: 56, color: c),
                         ),
                         const SizedBox(height: 40),
-                        Text(
-                          s['title'] as String,
-                          textAlign: TextAlign.center,
-                          style: AppTypography.dmSans(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -1),
+                        // The page itself follows the finger; only its words
+                        // settle in once it arrives.
+                        FadeSlideIn(
+                          child: Text(
+                            s['title'] as String,
+                            textAlign: TextAlign.center,
+                            style: AppTypography.dmSans(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -1),
+                          ),
                         ),
                         const SizedBox(height: 16),
-                        Text(
-                          s['description'] as String,
-                          textAlign: TextAlign.center,
-                          style: AppTypography.dmSans(fontSize: 15, color: context.c.ink2, fontWeight: FontWeight.w600, height: 1.5),
+                        FadeSlideIn(
+                          offset: 20,
+                          child: Text(
+                            s['description'] as String,
+                            textAlign: TextAlign.center,
+                            style: AppTypography.dmSans(fontSize: 15, color: context.c.ink2, fontWeight: FontWeight.w600, height: 1.5),
+                          ),
                         ),
                       ],
                     ),
@@ -293,7 +300,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Spacer(),
-                          Text(
+                          // The photo follows the finger; the headline
+                          // settles in over it.
+                          FadeSlideIn(
+                            child: Text(
                             slide['smallText'] as String,
                             style: AppTypography.dmSans(
                               fontSize: 24,
@@ -302,8 +312,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               letterSpacing: -0.5,
                             ),
                           ),
+                          ),
                           const SizedBox(height: 8),
-                          Text(
+                          FadeSlideIn(
+                            offset: 20,
+                            child: Text(
                             slide['bigText'] as String,
                             style: AppTypography.dmSans(
                               fontSize: 56,
@@ -317,6 +330,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               color: Colors.white,
                               letterSpacing: -2.0,
                             ),
+                          ),
                           ),
                           const SizedBox(height: 160), 
                         ],

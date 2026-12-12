@@ -13,6 +13,7 @@ import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/skeleton.dart';
 import 'create_ride_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
@@ -273,8 +274,10 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
         section(_Rides(
           rides: page.rides,
           more: page.ridesCount - page.rides.length,
-          onOpen: (ride) => Navigator.push(
-              context, fadeThroughRoute(RideDetailsScreen(rideId: ride.id))),
+          onOpen: (ride, row) => Navigator.push(
+              context,
+              openCardRoute(RideDetailsScreen(rideId: ride.id),
+                  from: row, radius: AppRadius.card)),
         )),
         if (page.photos.isNotEmpty) ...[
           section(const _SectionTitle('From riders')),
@@ -509,12 +512,31 @@ class _Loading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxxl),
-      child: Center(
-        child: Semantics(
-          label: 'Loading',
-          child: CircularProgressIndicator(color: context.c.brand),
+    // The page's opening: a tagline, a paragraph, then a section of rows.
+    return Semantics(
+      label: 'Loading',
+      child: const Padding(
+        padding: EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xl),
+        child: SkeletonGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonLine(widthFactor: 0.6, height: 18),
+              SizedBox(height: AppSpacing.sm),
+              SkeletonLine(),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonLine(),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonLine(widthFactor: 0.7),
+              SizedBox(height: AppSpacing.xl),
+              SkeletonLine(widthFactor: 0.35, height: 16),
+              SizedBox(height: AppSpacing.sm),
+              SkeletonBox(height: 64, radius: AppRadius.card),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonBox(height: 64, radius: AppRadius.card),
+            ],
+          ),
         ),
       ),
     );
@@ -824,7 +846,8 @@ class _Rides extends StatelessWidget {
 
   /// Rides going beyond the ones listed here.
   final int more;
-  final void Function(PlaceRide ride) onOpen;
+  /// [row] is the tapped row's context: the ride page grows out of it.
+  final void Function(PlaceRide ride, BuildContext row) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -849,8 +872,8 @@ class _Rides extends StatelessWidget {
             if (i > 0) Divider(height: 1, thickness: 1, color: c.ruleSoft),
             Semantics(
               button: true,
-              child: Pressable(
-                onTap: () => onOpen(rides[i]),
+              child: Builder(builder: (row) => Pressable(
+                onTap: () => onOpen(rides[i], row),
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.sm),
                   child: Row(
@@ -898,7 +921,7 @@ class _Rides extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
+              )),
             ),
           ],
           if (more > 0) ...[

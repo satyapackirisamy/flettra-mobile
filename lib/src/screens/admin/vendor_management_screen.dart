@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../theme/flettra_colors.dart';
 import '../../theme/app_typography.dart';
 import '../../services/api_service.dart';
+import '../../widgets/motion.dart';
 
 class AdminVendorManagementScreen extends StatefulWidget {
   const AdminVendorManagementScreen({super.key});
@@ -96,8 +97,8 @@ class _AdminVendorManagementScreenState extends State<AdminVendorManagementScree
         ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          ? const Center(child: BikeLoader())
+          : RouteRefresh(
               onRefresh: _loadVendors,
               child: _vendors.isEmpty
                   ? Center(

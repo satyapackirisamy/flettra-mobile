@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
 import '../widgets/avatar.dart';
 import '../widgets/location_picker_sheet.dart';
+import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
 
 class CreatePostScreen extends StatefulWidget {
@@ -78,6 +79,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
         if (_location != null) 'locationName': _location,
       });
+      Haptic.success();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -128,8 +130,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 : AnimatedOpacity(
                     opacity: _canPost ? 1.0 : 0.45,
                     duration: const Duration(milliseconds: 200),
-                    child: GestureDetector(
+                    child: Pressable(
                       onTap: _canPost ? _submitPost : null,
+                      haptic: false,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
                         decoration: BoxDecoration(

@@ -163,9 +163,10 @@ class ChatsScreenState extends State<ChatsScreen>
 
     return ColoredBox(
       color: c.surface,
-      child: _isLoading
+      child: StateSwitcher(
+        child: _isLoading
           ? const ListSkeleton(count: 7)
-          : RefreshIndicator(
+          : RouteRefresh(
               onRefresh: () => _load(showSkeleton: false),
               color: c.brand,
               backgroundColor: c.surfaceRaised,
@@ -182,6 +183,7 @@ class ChatsScreenState extends State<ChatsScreen>
                       ),
                     ),
             ),
+      ),
     );
   }
 

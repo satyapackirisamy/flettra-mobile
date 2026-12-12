@@ -32,6 +32,7 @@ import '../widgets/moderation_sheet.dart';
 import '../widgets/avatar.dart';
 import '../widgets/garage/vehicle_card.dart' show RiderVehicleLine;
 import '../widgets/motion.dart';
+import '../widgets/skeleton.dart';
 import '../widgets/ride_rules.dart';
 import '../widgets/ride/ride_bar_kind.dart';
 import '../widgets/ride/rate_riders_sheet.dart';
@@ -58,7 +59,22 @@ class RideDetailsScreen extends StatefulWidget {
   /// member. Used when a chat notification or push is tapped.
   final bool openChat;
 
-  const RideDetailsScreen({super.key, required this.rideId, this.openChat = false});
+  /// The `Hero` tag of the cover, matching the card that opened this page
+  /// (see `openCardRoute`). Null for the page's own tag.
+  final String? heroTag;
+
+  /// The ride as the card that opened the page knew it. Only its cover is
+  /// used, to draw the picture in place while the page loads; everything
+  /// else waits for the server.
+  final Map? preview;
+
+  const RideDetailsScreen({
+    super.key,
+    required this.rideId,
+    this.openChat = false,
+    this.heroTag,
+    this.preview,
+  });
 
   @override
   State<RideDetailsScreen> createState() => _RideDetailsScreenState();
@@ -97,6 +113,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   final AuthService _authService = AuthService();
 
   Map<String, dynamic>? _ride;
+
+  /// The ride as the opening card knew it, until the server's copy arrives:
+  /// the page's header is drawn from it on the first frame and never redrawn
+  /// from a placeholder.
+  Map<String, dynamic>? _preview;
   List<dynamic> _requests = [];
   Map<String, dynamic>? _userRequest;
   bool _isLoading = true;
@@ -142,6 +163,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   @override
   void initState() {
     super.initState();
+    final preview = widget.preview;
+    _preview = preview == null ? null : Map<String, dynamic>.from(preview);
     _scroll.addListener(() {
       if (_scroll.hasClients) _offset.value = _scroll.offset;
     });
@@ -551,7 +574,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return yes == true;
   }
 
-  Future<void> _updateRideStatus(String action) async {
+  /// Runs [action] and says whether it went through (false after an error,
+  /// which has been shown, or a delete that was not confirmed).
+  Future<bool> _updateRideStatus(String action) async {
     try {
       if (action == 'start') await _apiService.startRide(widget.rideId);
       if (action == 'complete') {
@@ -572,7 +597,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       if (action == 'resume') await _apiService.resumeRide(widget.rideId);
       if (action == 'reset') await _apiService.resetRide(widget.rideId);
       if (action == 'delete') {
-        if (!mounted) return;
+        if (!mounted) return false;
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -594,38 +619,45 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             Navigator.pop(context);
             showSuccess(context, 'Ride deleted');
           }
-          return;
+          return true;
         } else {
-          return;
+          return false;
         }
       }
       _fetchRideDetails();
+      return true;
     } catch (e) {
       if (mounted) showError(context, 'Failed to $action ride');
+      return false;
     }
   }
 
   // ─── Who is looking ───────────────────────────────────────────────────────
 
   Map<String, dynamic> get _driver {
-    final d = _ride?['driver'];
+    final d = (_ride ?? _preview)?['driver'];
     return d is Map ? d.cast<String, dynamic>() : const <String, dynamic>{};
   }
 
   List<Map<String, dynamic>> get _passengers {
-    final list = _ride?['passengers'];
+    final list = (_ride ?? _preview)?['passengers'];
     if (list is! List) return const [];
     return [for (final p in list) if (p is Map) p.cast<String, dynamic>()];
   }
 
+  /// Who is looking. Until the ride has loaded, the live session's rider
+  /// stands in for the profile call, so the header picks the same layout
+  /// (live or not) on its first frame as after loading.
+  String? get _me => _userId ?? (_ride == null ? _live.myId : null);
+
   bool get _isHost {
-    final me = _userId;
+    final me = _me;
     if (me == null || me.isEmpty) return false;
     return _driver['id'] != null && '${_driver['id']}' == me;
   }
 
   bool get _isMember {
-    final me = _userId;
+    final me = _me;
     if (me == null || me.isEmpty) return false;
     return _passengers.any((p) => p['id'] != null && '${p['id']}' == me);
   }
@@ -640,20 +672,81 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    if (_ride == null) {
+    final display = _ride ?? _preview;
+    if (display == null && !_isLoading) {
       return Scaffold(
         backgroundColor: c.surface,
         appBar: AppBar(backgroundColor: c.surface, elevation: 0),
         body: Center(
-          child: _isLoading
-              ? CircularProgressIndicator(color: c.brand)
-              : Text('Ride not found',
-                  style: AppTypography.body.copyWith(color: c.ink2)),
+          child: Text('Ride not found',
+              style: AppTypography.body.copyWith(color: c.ink2)),
         ),
       );
     }
+    // Opened from a card, the page is drawn at once from the card's copy of
+    // the ride: cover, status, title, route and budget are in their final
+    // places from the first frame. Only the sections below wait (see
+    // [_sections]). Opened from anywhere else, a skeleton cross-fades into
+    // the page once it has loaded.
+    return StateSwitcher(
+      child: display == null
+          ? KeyedSubtree(
+              key: const ValueKey('ride-loading'), child: _loadingPage(null))
+          : KeyedSubtree(
+              key: const ValueKey('ride-page'),
+              child: _loadedPage(context, display)),
+    );
+  }
 
-    final ride = _ride!;
+  /// The sections under the header. While the page is still coming in they
+  /// are a still skeleton laid out where they will land (nothing ticks, so
+  /// the growing page is not repainted); once it is in they cross-fade from
+  /// the skeleton to the real sections, which are built only then, the
+  /// ride's map last of all.
+  Widget _sections(Widget skeleton, Widget Function() real) {
+    return AfterRouteTransition(
+      placeholder: TickerMode(enabled: false, child: skeleton),
+      child: StateSwitcher(
+        child: _ride == null
+            ? KeyedSubtree(
+                key: const ValueKey('sections-loading'), child: skeleton)
+            : KeyedSubtree(key: const ValueKey('sections'), child: real()),
+      ),
+    );
+  }
+
+  /// The page's shape while it loads, with the cover already in place when
+  /// the card that opened it passed its ride along.
+  Widget _loadingPage(Map? preview) {
+    final c = context.c;
+    final coverH = MediaQuery.paddingOf(context).top + _heroHeight;
+    return Scaffold(
+      backgroundColor: c.surface,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      body: Semantics(
+        label: 'Loading',
+        child: RidePageSkeleton(
+          coverHeight: coverH,
+          overlap: _cardOverlap,
+          cover: preview == null
+              ? null
+              : cardCoverHero(
+                  tag: _coverTag,
+                  child: RideCover(
+                      ride: preview, height: coverH, width: double.infinity),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _loadedPage(BuildContext context, Map<String, dynamic> ride) {
+    final c = context.c;
     final isHost = _isHost;
     final isMember = _isMember;
     final inRide = isHost || isMember;
@@ -670,8 +763,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             Expanded(
               child: Stack(
                 children: [
-                  RefreshIndicator(
-                    color: c.brand,
+                  RouteRefresh(
                     onRefresh: _fetchRideDetails,
                     child: SingleChildScrollView(
                       controller: _scroll,
@@ -692,7 +784,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 ],
               ),
             ),
-            _buildBottomBar(isHost, isMember),
+            StateSwitcher(
+              child: _ride == null
+                  ? const SizedBox.shrink(key: ValueKey('no-bar'))
+                  : KeyedSubtree(
+                      key: const ValueKey('bar'),
+                      child: _buildBottomBar(isHost, isMember)),
+            ),
           ],
         ),
       ),
@@ -830,7 +928,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   Widget _hostMenu({bool quiet = false}) {
     final c = context.c;
-    final status = _ride!['status'];
+    final status = (_ride ?? _preview)?['status'];
     PopupMenuItem<String> item(String value, IconData icon, String label,
             {Color? tone}) =>
         PopupMenuItem(
@@ -848,6 +946,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
       color: c.surfaceRaised,
       onSelected: (value) async {
+        // Opened from a card, the menu is there before the ride has loaded.
+        if (_ride == null) return;
         if (value == 'edit') {
           final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
           if (result == true) _fetchRideDetails();
@@ -920,32 +1020,40 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
               ],
               const SizedBox(height: AppSpacing.xs),
               _factChips(ride, inRide: inRide),
-              if (inRide) ...[
-                const SizedBox(height: AppSpacing.sm),
-                _tiles(),
-                if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') ...[
-                  const SizedBox(height: AppSpacing.xs),
-                  _recapRow(),
-                ],
-              ],
-              if (description.isNotEmpty) ...[
-                const RideSectionHeader(title: 'About this trip'),
-                Text(description,
-                    style: AppTypography.body.copyWith(color: c.ink2)),
-              ],
-              ..._itinerarySection(ride, isHost: isHost),
-              ..._whoIsComing(isHost: isHost),
-              if (isHost && pending.isNotEmpty) ..._joinRequests(pending),
-              if (rules.isNotEmpty) ...[
-                RideSectionHeader(
-                    title: inRide ? 'Ride rules' : 'Before you join'),
-                const SizedBox(height: AppSpacing.xxs),
-                Wrap(
-                  spacing: AppSpacing.xs - 2,
-                  runSpacing: AppSpacing.xs - 2,
-                  children: [for (final r in rules) RideRuleChip(label: r)],
+              _sections(
+                _sectionsSkeleton(tiles: inRide),
+                () => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (inRide) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _tiles(),
+                      if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        _recapRow(),
+                      ],
+                    ],
+                    if (description.isNotEmpty) ...[
+                      const RideSectionHeader(title: 'About this trip'),
+                      Text(description,
+                          style: AppTypography.body.copyWith(color: c.ink2)),
+                    ],
+                    ..._itinerarySection(ride, isHost: isHost),
+                    ..._whoIsComing(isHost: isHost),
+                    if (isHost && pending.isNotEmpty) ..._joinRequests(pending),
+                    if (rules.isNotEmpty) ...[
+                      RideSectionHeader(
+                          title: inRide ? 'Ride rules' : 'Before you join'),
+                      const SizedBox(height: AppSpacing.xxs),
+                      Wrap(
+                        spacing: AppSpacing.xs - 2,
+                        runSpacing: AppSpacing.xs - 2,
+                        children: [for (final r in rules) RideRuleChip(label: r)],
+                      ),
+                    ],
+                  ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -953,12 +1061,15 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     );
   }
 
+  /// The cover's `Hero` tag: the opening card's, or the page's own.
+  String get _coverTag => widget.heroTag ?? 'ride-image-${widget.rideId}';
+
   Widget _hero(Map<String, dynamic> ride, double height, {required Widget chips}) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Hero(
-          tag: 'ride-image-${widget.rideId}',
+        cardCoverHero(
+          tag: _coverTag,
           // The ride's own photo, or the drawn placeholder. It used to borrow
           // a stock photograph by matching the destination's name, which
           // showed riders a picture of somewhere the ride might not go.
@@ -1415,9 +1526,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         trailing: control,
       ),
       if (_isGenerating)
-        Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Center(child: CircularProgressIndicator(color: c.brand)),
+        const Padding(
+          padding: EdgeInsets.all(AppSpacing.lg),
+          child: Center(child: BikeLoader(width: 96)),
         )
       else if (!hasItinerary)
         Container(
@@ -1752,6 +1863,31 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   // ─── On the road ──────────────────────────────────────────────────────────
 
+  /// Still blocks where the sections will land: the live card, the three
+  /// action buttons, then a section heading and its lines.
+  Widget _sectionsSkeleton({bool liveCard = false, bool tiles = false}) {
+    return SkeletonGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (liveCard) const SkeletonBox(height: 300, radius: AppRadius.feature),
+          if (tiles) ...[
+            const SizedBox(height: AppSpacing.sm),
+            const SkeletonBox(height: kActionButtonHeight + kActionBadgeOverhang),
+          ],
+          const SizedBox(height: AppSpacing.xl),
+          const SkeletonLine(widthFactor: 0.35, height: 16),
+          const SizedBox(height: AppSpacing.sm),
+          const SkeletonLine(),
+          const SizedBox(height: AppSpacing.xs),
+          const SkeletonLine(widthFactor: 0.8),
+          const SizedBox(height: AppSpacing.xs),
+          const SkeletonLine(widthFactor: 0.6),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLive(BuildContext context, Map<String, dynamic> ride,
       {required bool isHost, required bool isRejected}) {
     final c = context.c;
@@ -1834,81 +1970,89 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
-              if (RideRest.of(ride) case final rest?)
-                RestingCard(
-                  rest: rest,
-                  endRest: _endRest,
-                  onReload: _reloadRide,
-                  onOpenPlan: days.isEmpty ? null : (day) => _openItinerary(day: day),
-                  onMessage: _openRideChat,
-                )
-              else
-              RideLiveCard(
-                dayLabel: today == null
-                    ? 'On the road'
-                    : 'Today · Day ${today.day} of ${today.total}',
-                headline: todayIndex == null ? null : _dayTitle(ride, days, todayIndex),
-                progress: today == null ? null : today.day / today.total,
-                origin: origin,
-                destination: destination,
-                onOpenMap: _openLiveMap,
-                // A paused ride keeps its route on the small map and says
-                // why nobody's position shows.
-                live: LiveRidePanel(
-                  rideId: widget.rideId,
-                  riders: everyone.length,
-                  showMap: !_fullMapOpen,
-                  ride: ride,
-                  paused: paused,
-                  onOpenMap: _openLiveMap,
-                  onShowRider: (id) => _openLiveMap(focusUserId: id),
+              _sections(
+                _sectionsSkeleton(liveCard: true, tiles: true),
+                () => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (RideRest.of(ride) case final rest?)
+                      RestingCard(
+                        rest: rest,
+                        endRest: _endRest,
+                        onReload: _reloadRide,
+                        onOpenPlan: days.isEmpty ? null : (day) => _openItinerary(day: day),
+                        onMessage: _openRideChat,
+                      )
+                    else
+                    RideLiveCard(
+                      dayLabel: today == null
+                          ? 'On the road'
+                          : 'Today · Day ${today.day} of ${today.total}',
+                      headline: todayIndex == null ? null : _dayTitle(ride, days, todayIndex),
+                      progress: today == null ? null : today.day / today.total,
+                      origin: origin,
+                      destination: destination,
+                      onOpenMap: _openLiveMap,
+                      // A paused ride keeps its route on the small map and says
+                      // why nobody's position shows.
+                      live: LiveRidePanel(
+                        rideId: widget.rideId,
+                        riders: everyone.length,
+                        showMap: !_fullMapOpen,
+                        ride: ride,
+                        paused: paused,
+                        onOpenMap: _openLiveMap,
+                        onShowRider: (id) => _openLiveMap(focusUserId: id),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    _tiles(),
+                    if (todayActivities.isNotEmpty) ...[
+                      const RideSectionHeader(title: "Today's plan"),
+                      const SizedBox(height: AppSpacing.xxs),
+                      ActivityTimeline(activities: todayActivities),
+                    ],
+                    if (days.isNotEmpty) ...[
+                      RideSectionHeader(
+                        title: 'Coming up',
+                        action: 'Full itinerary',
+                        onAction: _openItinerary,
+                      ),
+                      if (upcoming.isEmpty)
+                        Text('This is the last day of the plan.',
+                            style: AppTypography.footnote.copyWith(color: c.ink2))
+                      else
+                        for (var k = 0; k < upcoming.length && k < 3; k++)
+                          Builder(builder: (_) {
+                            final i = upcoming[k];
+                            final number = itineraryDayNumber(days[i], i);
+                            final date = rideDateOfDay(ride, number);
+                            final when = number == today!.day + 1
+                                ? 'Tomorrow'
+                                : date != null
+                                    ? DateFormat('d MMM').format(date)
+                                    : 'Day $number';
+                            return ItineraryDayRow(
+                              key: ValueKey('upcoming-$i'),
+                              number: number,
+                              title: _dayTitle(ride, days, i),
+                              subtitle:
+                                  '$when · ${activityCountLabel(dayActivities(days[i]).length)}',
+                              activities: dayActivities(days[i]),
+                              quiet: true,
+                              first: k == 0,
+                            );
+                          }),
+                    ],
+                    RideSectionHeader(
+                      title: 'Riding together',
+                      note: '${everyone.length} ${everyone.length == 1 ? 'rider' : 'riders'}',
+                    ),
+                    _ridersRow(everyone,
+                        isHost ? 'You are the host' : '$hostName is the host'),
+                  ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-              _tiles(),
-              if (todayActivities.isNotEmpty) ...[
-                const RideSectionHeader(title: "Today's plan"),
-                const SizedBox(height: AppSpacing.xxs),
-                ActivityTimeline(activities: todayActivities),
-              ],
-              if (days.isNotEmpty) ...[
-                RideSectionHeader(
-                  title: 'Coming up',
-                  action: 'Full itinerary',
-                  onAction: _openItinerary,
-                ),
-                if (upcoming.isEmpty)
-                  Text('This is the last day of the plan.',
-                      style: AppTypography.footnote.copyWith(color: c.ink2))
-                else
-                  for (var k = 0; k < upcoming.length && k < 3; k++)
-                    Builder(builder: (_) {
-                      final i = upcoming[k];
-                      final number = itineraryDayNumber(days[i], i);
-                      final date = rideDateOfDay(ride, number);
-                      final when = number == today!.day + 1
-                          ? 'Tomorrow'
-                          : date != null
-                              ? DateFormat('d MMM').format(date)
-                              : 'Day $number';
-                      return ItineraryDayRow(
-                        key: ValueKey('upcoming-$i'),
-                        number: number,
-                        title: _dayTitle(ride, days, i),
-                        subtitle:
-                            '$when · ${activityCountLabel(dayActivities(days[i]).length)}',
-                        activities: dayActivities(days[i]),
-                        quiet: true,
-                        first: k == 0,
-                      );
-                    }),
-              ],
-              RideSectionHeader(
-                title: 'Riding together',
-                note: '${everyone.length} ${everyone.length == 1 ? 'rider' : 'riders'}',
-              ),
-              _ridersRow(everyone,
-                  isHost ? 'You are the host' : '$hostName is the host'),
             ],
           ),
         ),
@@ -1957,7 +2101,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   /// It also opens the system share sheet rather than silently writing to the
   /// clipboard, because "Share" that only copies is not what the icon promises.
   Future<void> _shareRide(Rect? origin) async {
-    final token = _ride?['shareToken']?.toString();
+    final token = (_ride ?? _preview)?['shareToken']?.toString();
     if (token == null || token.isEmpty) {
       // A ride saved before share links existed has none. Say so: a share
       // button that does nothing reads as broken.
@@ -1966,8 +2110,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     }
 
     final url = rideShareUrl(token);
-    final name = rideTitle(_ride!, fallback: 'a ride');
-    final route = [_ride!['origin'], _ride!['destination']]
+    final shared = _ride ?? _preview!;
+    final name = rideTitle(shared, fallback: 'a ride');
+    final route = [shared['origin'], shared['destination']]
         .whereType<String>()
         .where((e) => e.isNotEmpty)
         .join(' → ');
@@ -2073,10 +2218,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
     switch (kind) {
       case RideBarKind.start:
-        return _bottomBar('Start ride', Icons.play_arrow_rounded,
+        return _answerBar('Start ride', Icons.play_arrow_rounded,
             () => _updateRideStatus('start'));
       case RideBarKind.resume:
-        return _bottomBar('Resume ride', Icons.play_arrow_rounded,
+        return _answerBar('Resume ride', Icons.play_arrow_rounded,
             () => _updateRideStatus('resume'));
       case RideBarKind.rateRiders:
         return _bottomBar('Rate riders', Icons.star_outline_rounded, () {
@@ -2136,32 +2281,29 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         : '$seats ${seats == 1 ? 'seat' : 'seats'} left · Free to join';
 
     final Widget button;
-    if (kind == RideBarKind.request) {
+    if (kind == RideBarKind.request || kind == RideBarKind.requestSent) {
       // The one place ink carries lime text: the single action that matters
-      // to a stranger on this page.
-      button = Semantics(
-        button: true,
+      // to a stranger on this page. The same button stays when the request
+      // goes through, so it can show its tick before it settles into the
+      // quiet "Request sent" pill.
+      button = AnswerButton(
+        key: const ValueKey('join-request'),
         label: 'Request to join',
-        excludeSemantics: true,
-        child: Pressable(
-          onTap: _showJoinRequestSheet,
-          borderRadius: AppRadius.pillR,
-          child: Container(
-            height: AppTouch.min,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.pillR),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Request to join',
-                    style: AppTypography.bodyStrong
-                        .copyWith(color: c.highlight, fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(width: AppSpacing.xxs + 2),
-                Icon(Icons.arrow_forward_rounded, size: 16, color: c.highlight),
-              ],
-            ),
-          ),
-        ),
+        doneLabel: 'Request sent',
+        disabledLabel: 'Request sent',
+        onPressed: kind == RideBarKind.request ? _requestToJoin : null,
+        trailingIcon: Icons.arrow_forward_rounded,
+        iconSize: 16,
+        expand: false,
+        height: AppTouch.min,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        borderRadius: AppRadius.pillR,
+        background: c.ink,
+        foreground: c.highlight,
+        disabledBackground: c.surfaceSunken,
+        disabledForeground: c.ink2,
+        textStyle: AppTypography.bodyStrong
+            .copyWith(fontSize: 14, fontWeight: FontWeight.w700),
       );
     } else {
       button = Semantics(
@@ -2174,7 +2316,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           decoration:
               BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.pillR),
           child: Text(
-            kind == RideBarKind.full ? 'Ride is full' : 'Request sent',
+            'Ride is full',
             style: AppTypography.bodyStrong.copyWith(color: c.ink2, fontSize: 14),
           ),
         ),
@@ -2252,6 +2394,25 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     );
   }
 
+  /// One full-width primary action whose call answers: start, resume. Looks
+  /// as [_bottomBar] does at rest.
+  Widget _answerBar(String label, IconData icon, Future<bool> Function() run) {
+    final c = context.c;
+    return _barShell(
+      AnswerButton(
+        label: label,
+        onPressed: run,
+        icon: icon,
+        height: AppTouch.min + 4,
+        borderRadius: AppRadius.pillR,
+        padding: EdgeInsets.zero,
+        background: c.brand,
+        foreground: c.onBrand,
+        textStyle: AppTypography.bodyStrong.copyWith(fontSize: 16),
+      ),
+    );
+  }
+
   /// One full-width primary action: start, resume, rate.
   Widget _bottomBar(String label, IconData icon, VoidCallback onTap) {
     final c = context.c;
@@ -2281,9 +2442,16 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     );
   }
 
-  void _showJoinRequestSheet() async {
+  /// The join button's call: sends the request, and on success opens the
+  /// sheet that says so while the button shows its tick.
+  Future<bool> _requestToJoin() async {
     final sent = await _sendJoinRequest();
-    if (!sent || !mounted) return;
+    if (sent && mounted) _showJoinRequestSheet();
+    return sent;
+  }
+
+  void _showJoinRequestSheet() {
+    if (!mounted) return;
     final c = context.c;
     final driverName = _displayName(_driver);
     final dest = _ride!['destination'] ?? 'this ride';
@@ -2472,8 +2640,8 @@ class _ItineraryPageState extends State<_ItineraryPage> {
       ),
       body: widget.isGenerating
           ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              CircularProgressIndicator(color: context.c.brand),
-              SizedBox(height: 16),
+              const BikeLoader(width: 96),
+              const SizedBox(height: 16),
               Text('Generating itinerary...', style: TextStyle(color: context.c.ink3, fontWeight: FontWeight.w600)),
             ]))
           : itinerary == null

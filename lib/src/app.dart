@@ -115,9 +115,7 @@ class _Splash extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: context.c.surface,
-      body: Center(
-        child: CircularProgressIndicator(color: context.c.brand),
-      ),
+      body: const Center(child: BikeLoader()),
     );
   }
 }
@@ -174,12 +172,23 @@ class _AuthCheckState extends State<AuthCheck> {
 
   @override
   Widget build(BuildContext context) {
-    return switch (_gate) {
-      _Gate.checking => const _Splash(),
-      _Gate.signedOut => const OnboardingScreen(),
-      _Gate.onboarding => const OnboardingScreen(isPostAuth: true),
-      _Gate.admin => const AdminDashboardScreen(),
-      _Gate.home => const MainScreen(),
-    };
+    // The splash fades into wherever the launch lands instead of cutting.
+    return AnimatedSwitcher(
+      duration: prefersReducedMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 260),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      child: KeyedSubtree(
+        key: ValueKey<_Gate>(_gate),
+        child: switch (_gate) {
+          _Gate.checking => const _Splash(),
+          _Gate.signedOut => const OnboardingScreen(),
+          _Gate.onboarding => const OnboardingScreen(isPostAuth: true),
+          _Gate.admin => const AdminDashboardScreen(),
+          _Gate.home => const MainScreen(),
+        },
+      ),
+    );
   }
 }

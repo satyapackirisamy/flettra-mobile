@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
 import '../widgets/price_type_menu.dart';
@@ -94,7 +96,6 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   static const int _minSeats = 1;
   static const int _maxSeats = 20;
   int _seats = 3;
-  bool _isLoading   = false;
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
 
@@ -287,20 +288,21 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     }
   }
 
-  Future<void> _submitRide() async {
-    if (!_formKey.currentState!.validate()) return;
+  /// True once the ride is created: the publish button then shows its tick
+  /// and closes the form (its onDone).
+  Future<bool> _submitRide() async {
+    if (!_formKey.currentState!.validate()) return false;
 
     // The description lives in a sheet now, so a missing one cannot be marked
     // on the form. The sheet opens with the message instead.
     if (_descriptionController.text.trim().isEmpty) {
-      await _openNotesSheet(askForDescription: true);
-      return;
+      unawaited(_openNotesSheet(askForDescription: true));
+      return false;
     }
 
     final seats = _seats;
     final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
 
-    setState(() => _isLoading = true);
     try {
       // Send separated departureDate (YYYY-MM-DD) and departureTime (HH:mm)
       final created = await _apiService.client.post('/rides', data: {
@@ -347,10 +349,9 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         }
       }
 
-      if (mounted) {
-        showSuccess(context, 'Ride created successfully!');
-        Navigator.of(context).pop(true);
-      }
+      if (!mounted) return false;
+      showSuccess(context, 'Ride created successfully!');
+      return true;
     } on DioException catch (e) {
       if (mounted) {
         // Extract the real error message returned by the backend
@@ -368,9 +369,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       if (mounted) {
         showError(context, 'Unexpected error: $e');
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
+    return false;
   }
 
   // ─── What the option rows say ─────────────────────────────────────────────
@@ -540,28 +540,24 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
           AppSpacing.md,
           AppSpacing.sm,
         ),
-        child: FilledButton(
-          onPressed: _isLoading ? null : _submitRide,
-          style: FilledButton.styleFrom(
-            backgroundColor: c.brand,
-            foregroundColor: c.onBrand,
-            disabledBackgroundColor: c.surfaceSunken,
-            disabledForegroundColor: c.ink3,
-            minimumSize: const Size.fromHeight(52),
-            shape: const RoundedRectangleBorder(borderRadius: AppRadius.pillR),
+        // A bottom bar is offered the whole height: hold it to the button's.
+        child: SizedBox(
+          height: 52,
+          child: AnswerButton(
+            label: 'Publish ride',
+            doneLabel: 'Published',
+            onPressed: _submitRide,
+            background: c.brand,
+            foreground: c.onBrand,
+            disabledBackground: c.surfaceSunken,
+            disabledForeground: c.ink3,
+            height: 52,
+            borderRadius: AppRadius.pillR,
             textStyle: AppTypography.bodyStrong,
+            onDone: () {
+              if (mounted) Navigator.of(context).pop(true);
+            },
           ),
-          child: _isLoading
-              ? SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    color: c.brand,
-                    semanticsLabel: 'Publishing',
-                  ),
-                )
-              : const Text('Publish ride'),
         ),
       ),
     );

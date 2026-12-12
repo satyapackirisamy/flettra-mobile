@@ -74,7 +74,7 @@ class _YourStatsScreenState extends State<YourStatsScreen> {
         title: Text('Your stats',
             style: AppTypography.title.copyWith(color: c.ink)),
       ),
-      body: RefreshIndicator(
+      body: RouteRefresh(
         onRefresh: _load,
         color: c.brand,
         backgroundColor: c.surfaceRaised,

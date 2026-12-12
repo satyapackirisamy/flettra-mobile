@@ -7,6 +7,7 @@ import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
 import '../../utils/vehicle.dart';
 import '../motion.dart';
+import '../skeleton.dart';
 import 'garage_source.dart';
 import 'vehicle_card.dart';
 import 'vehicle_editor_screen.dart';
@@ -92,12 +93,10 @@ class GarageTabState extends State<GarageTab> {
     final Widget body;
     if (vehicles == null && !_failed) {
       body = _scroll(const ValueKey('garage-loading'), [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xxl),
-            child: Center(
-                child: CircularProgressIndicator(color: context.c.brand)),
-          ),
+        const SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+              AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xl),
+          sliver: SliverToBoxAdapter(child: _GarageSkeleton()),
         ),
       ]);
     } else if (vehicles == null) {
@@ -260,5 +259,50 @@ class _Notice extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Two rows of vehicle cards that have not arrived: a photo and two lines
+/// each, in the grid the garage draws.
+class _GarageSkeleton extends StatelessWidget {
+  const _GarageSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget card() => Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: AppRadius.cardR,
+              border: Border.all(color: context.c.rule),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonBox(height: VehicleCard.photoHeight, radius: 0),
+                Padding(
+                  padding: EdgeInsets.all(AppSpacing.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonLine(widthFactor: 0.8),
+                      SizedBox(height: AppSpacing.xs),
+                      SkeletonLine(widthFactor: 0.5, height: 10),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    Widget row() => Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: Row(children: [
+            card(),
+            const SizedBox(width: AppSpacing.sm),
+            card(),
+          ]),
+        );
+    return SkeletonGroup(child: Column(children: [row(), row()]));
   }
 }
