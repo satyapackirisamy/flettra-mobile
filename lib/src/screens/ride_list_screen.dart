@@ -18,6 +18,7 @@ import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/menu/side_menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/on_road_pill.dart';
@@ -61,7 +62,9 @@ class RideListScreenState extends State<RideListScreen> {
   bool          _isLoading    = true;
   String        _filter       = 'All';
   int           _unreadCount  = 0;
-  String?       _userPicture;
+
+  /// The signed-in rider's profile, for the side menu's header.
+  Map<String, dynamic>? _profile;
 
   /// Where "nearby" is measured from: the phone's location when the app may
   /// already read it, else the home city on the profile. Null when neither.
@@ -126,9 +129,9 @@ class RideListScreenState extends State<RideListScreen> {
         _rides = preview;
         _isLoading = false;
         if (user != null) {
+          _profile = user;
           _userName = _getName(user).split(' ').first;
           _userId = user['id']?.toString();
-          _userPicture = userPicture(user);
           // A preview looks nothing up: the home city is matched by name.
           final home = cityOf('${user['location'] ?? ''}');
           if (home.isNotEmpty) _place = RiderPlace(city: home, fromGps: false);
@@ -175,9 +178,9 @@ class RideListScreenState extends State<RideListScreen> {
       if (!mounted) return;
       final profile = res.data is Map ? res.data as Map : <String, dynamic>{};
       setState(() {
+        _profile = Map<String, dynamic>.from(profile);
         _userName = _getName(profile).split(' ').first;
         _userId = profile['id']?.toString();
-        _userPicture = userPicture(profile);
       });
       unawaited(_locate(homeCity: profile['location']?.toString()));
     }).catchError((_) {
@@ -380,6 +383,10 @@ class RideListScreenState extends State<RideListScreen> {
         )),
       );
 
+  /// The side menu, over the whole app. It is handed the profile Home has
+  /// already read, so the header does not wait for it again.
+  void _openMenu() => showSideMenu(context, user: _profile);
+
   Future<void> _openNotifications() async {
     await Navigator.push(
         context, fadeThroughRoute(const NotificationsScreen()));
@@ -456,16 +463,7 @@ class RideListScreenState extends State<RideListScreen> {
           AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
       child: Row(
         children: [
-          Semantics(
-            button: true,
-            label: 'Menu',
-            child: Avatar(
-              size: AppTouch.iosMin,
-              name: _hasRealName ? _userName : null,
-              imageUrl: _userPicture,
-              onTap: _showQuickMenu,
-            ),
-          ),
+          _roundBtn(Icons.menu_rounded, _openMenu, tooltip: 'Menu'),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -1138,80 +1136,6 @@ class RideListScreenState extends State<RideListScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  // ─── Quick menu ──────────────────────────────────────────────────────────────
-
-  void _showQuickMenu() {
-    HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      showDragHandle: false,
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        margin: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(28)),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 12),
-              Container(width: 38, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: context.c.brand,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(child: Text(
-                      _userName.isNotEmpty ? _userName[0].toUpperCase() : 'T',
-                      style: AppTypography.dmSans(color: context.c.onBrand, fontWeight: FontWeight.w700, fontSize: 18),
-                    )),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(_userName, style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w800, color: context.c.ink), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      Text('Flettra Explorer', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
-                    ]),
-                  ),
-                ]),
-              ),
-              const SizedBox(height: 16),
-              const Divider(height: 1),
-              ...[
-                _menuItem(Icons.home_rounded,           'Home',          () => Navigator.pop(context)),
-                _menuItem(Icons.directions_car_rounded, 'My Rides',      () => Navigator.pop(context)),
-                _menuItem(Icons.groups_rounded,         'Groups',        () => Navigator.pop(context)),
-                _menuItem(Icons.notifications_rounded,  'Notifications', () {
-                  Navigator.pop(context);
-                  Navigator.push(context, fadeThroughRoute(const NotificationsScreen()));
-                }),
-              ],
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _menuItem(IconData icon, String label, VoidCallback onTap) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-      leading: Container(
-        padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(color: context.c.brand.withOpacity(0.08), borderRadius: BorderRadius.circular(12)),
-        child: Icon(icon, color: context.c.brand, size: 18),
-      ),
-      title: Text(label, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink)),
-      trailing: Icon(Icons.arrow_forward_ios_rounded, size: 12, color: context.c.ink3),
-      onTap: onTap,
     );
   }
 }

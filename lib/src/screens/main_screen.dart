@@ -39,6 +39,12 @@ class MainScreen extends StatefulWidget {
     if (index == 1) shell._timelineKey.currentState?.refresh();
   }
 
+  /// The You tab's place in the dock.
+  static const int youTab = 3;
+
+  /// Shows the You tab, from the side menu's "View profile".
+  static void showYou() => showTab(youTab);
+
   /// Reloads Home's rides without changing the tab, after a page over the
   /// shell has posted one.
   static void refreshRides() =>

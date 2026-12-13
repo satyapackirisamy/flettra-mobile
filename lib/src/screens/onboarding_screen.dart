@@ -370,7 +370,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     child: ElevatedButton(
                       onPressed: () {
                         Navigator.of(context).pushReplacement(
-                          fadeThroughRoute(const LoginScreen()),
+                          fadeThroughRoute(const LoginScreen(launch: true)),
                         );
                       },
                       style: ElevatedButton.styleFrom(

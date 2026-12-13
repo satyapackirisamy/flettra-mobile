@@ -59,7 +59,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               await _authService.logout();
               if (mounted) {
                 Navigator.of(context).pushAndRemoveUntil(
-                  fadeThroughRoute(const LoginScreen()),
+                  fadeThroughRoute(const LoginScreen(launch: true)),
                   (route) => false,
                 );
               }

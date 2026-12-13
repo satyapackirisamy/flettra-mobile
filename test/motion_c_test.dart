@@ -28,7 +28,7 @@ Future<void> _loadDmSans() async {
 }
 
 Future<void> _pump(WidgetTester tester, Widget home,
-    {bool reduceMotion = false}) async {
+    {bool reduceMotion = false, bool settle = true}) async {
   tester.view.physicalSize = const Size(390, 844) * 2;
   tester.view.devicePixelRatio = 2;
   addTearDown(tester.view.reset);
@@ -40,7 +40,11 @@ Future<void> _pump(WidgetTester tester, Widget home,
     ),
     home: home,
   ));
-  await tester.pumpAndSettle();
+  // The sign-in page floats its headings and rides its window for as long as
+  // it is open, so it never settles; give it a second instead.
+  settle
+      ? await tester.pumpAndSettle()
+      : await tester.pump(const Duration(seconds: 1));
 }
 
 void main() {
@@ -49,7 +53,7 @@ void main() {
   group('sign in', () {
     testWidgets('the primary button is an AnswerButton that settles back '
         'with the existing message when a field is missing', (tester) async {
-      await _pump(tester, const LoginScreen());
+      await _pump(tester, const LoginScreen(), settle: false);
 
       final button = find.byType(AnswerButton);
       expect(button, findsOneWidget);
@@ -58,17 +62,17 @@ void main() {
       await tester.tap(button);
       await tester.pump();
       expect(find.text('Please enter your email address'), findsOneWidget);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
       expect(tester.state<AnswerButtonState>(button).phase, AnswerPhase.idle);
     });
 
     testWidgets('a missing password keeps its message too', (tester) async {
-      await _pump(tester, const LoginScreen());
+      await _pump(tester, const LoginScreen(), settle: false);
       await tester.enterText(find.byType(TextField).first, 'rider@example.com');
       await tester.tap(find.byType(AnswerButton));
       await tester.pump();
       expect(find.text('Please enter your password'), findsOneWidget);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
     });
   });
 

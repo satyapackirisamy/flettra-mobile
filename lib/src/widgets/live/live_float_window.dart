@@ -17,7 +17,7 @@ import 'live_map_view.dart';
 /// live session runs, except on the ride's own page and on the full map
 /// (they block it through [LiveRideSession.blockFloat]), over a dialog, menu
 /// or sheet, and after the rider closed it, until they next open the ride's
-/// page. Closing it does not stop sharing.
+/// page or close its full map. Closing it does not stop sharing.
 class LiveFloatHost extends StatefulWidget {
   const LiveFloatHost({
     super.key,

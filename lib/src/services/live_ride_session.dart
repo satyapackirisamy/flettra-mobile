@@ -635,6 +635,19 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     return _members[userId]?.name ?? 'A rider';
   }
 
+  /// [userId]'s profile picture as the ride gave it (`GET /rides/:id`), or
+  /// null when they have none. The socket sends no photos; this is the
+  /// lookup the live maps draw rider pins from.
+  String? photoOf(String userId) => photosOf(_ride)[userId];
+
+  /// Each rider's raw profile picture value, by id, from [ride]'s host and
+  /// riders. Riders without one are left out.
+  static Map<String, String> photosOf(Map? ride) => {
+        for (final p in participantsOf(ride))
+          if ('${p['profilePicture'] ?? ''}'.trim().isNotEmpty)
+            '${p['id']}': '${p['profilePicture']}'.trim(),
+      };
+
   // ── The floating window ──────────────────────────────────────────────────
 
   /// True while a screen that shows the live map itself is in front.
@@ -649,13 +662,15 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     if (_floatBlockers.remove(token)) _notifySoon();
   }
 
-  /// The close button: hidden until the rider next opens the ride's page.
+  /// The close button: hidden until the rider next opens the ride's page or
+  /// closes its full map.
   void dismissFloat() {
     _floatDismissedFor = _rideId;
     notifyListeners();
   }
 
-  /// The ride's page was opened: the window may come back.
+  /// The ride's page was opened or its full map closed: the window may come
+  /// back.
   void restoreFloat(String rideId) {
     if (_floatDismissedFor == rideId) {
       _floatDismissedFor = null;
@@ -886,7 +901,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     final i = _heldStack.lastIndexWhere((h) => '${h['id']}' == rideId);
     if (i < 0) return;
     _heldStack.removeAt(i);
-    _sync();
+    // The map is being taken down: listeners hear of it after the frame.
+    _sync(notify: _notifySoon);
   }
 
   static bool _isMoving(Map ride) =>
@@ -904,17 +920,36 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     return list.first;
   }
 
-  void _sync() {
+  void _sync({void Function()? notify}) {
     final want = _held ?? (_started ? _pick() : null);
     final wantId = want?['id']?.toString();
     if (wantId != _rideId) {
       _tearDown();
       if (want != null) _bringUp(want);
-      notifyListeners();
+      (notify ?? notifyListeners)();
     } else if (want != null && !identical(want, _ride)) {
-      _setRide(want);
-      notifyListeners();
+      _setRide(_keepRoute(want));
+      (notify ?? notifyListeners)();
     }
+  }
+
+  static bool _noRoute(Object? polyline) =>
+      polyline == null || '$polyline'.isEmpty || '$polyline' == 'null';
+
+  /// [ride], the session's ride again, with the route already known when it
+  /// comes without one: my rides list leaves the route out, which is not the
+  /// route going away. Put back where it came from, so the next sync finds
+  /// it the same and tells no one.
+  Map<String, dynamic> _keepRoute(Map<String, dynamic> ride) {
+    final known = _polyline;
+    if (_noRoute(known) || !_noRoute(ride['routePolyline'])) return ride;
+    final kept = {...ride, 'routePolyline': known};
+    final id = '${ride['id']}';
+    if (identical(_candidates[id], ride)) _candidates[id] = kept;
+    for (var i = 0; i < _heldStack.length; i++) {
+      if (identical(_heldStack[i], ride)) _heldStack[i] = kept;
+    }
+    return kept;
   }
 
   void _setRide(Map<String, dynamic> ride) {

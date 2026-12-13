@@ -251,7 +251,12 @@ class ApiService {
   Future<Response> searchUsers(String query) => _dio.get('/users/search', queryParameters: {'location': query});
 
   // Rides
-  Future<Response> getRideDetails(String id) => _dio.get('/rides/$id');
+  /// [shareToken] is the ride's share link, when the page came from one: it
+  /// opens a "My circle" ride for someone outside the circle.
+  Future<Response> getRideDetails(String id, {String? shareToken}) => _dio.get(
+        '/rides/$id',
+        queryParameters: shareToken == null ? null : {'share': shareToken},
+      );
   Future<Response> requestJoinRide(String id) => _dio.post('/rides/$id/request');
   Future<Response> getRideRequests(String id) => _dio.get('/rides/$id/requests');
   Future<Response> getMyRequestForRide(String rideId) => _dio.get('/rides/my-request/$rideId');

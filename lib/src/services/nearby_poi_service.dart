@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart' show IconData, Icons;
 
 import 'api_places.dart';
 import 'api_service.dart';
@@ -11,7 +12,18 @@ class PoiCategory {
   final String key;
   final String label;
   final String emoji;
+
+  /// What the live map draws for this kind of place: in its chip, its
+  /// result rows and its pins.
+  final IconData icon;
+
+  /// The kind's own colour, a fill that always carries [onColorValue]. Each
+  /// one gives white at least 3:1, as a small icon on a pin needs.
   final int colorValue;
+
+  /// What goes on top of [colorValue]: white, in both themes, since the
+  /// category colours are the same in both.
+  static const int onColorValue = 0xFFFFFFFF;
 
   /// What the list calls them when there are none: "No fuel stations
   /// within 10 km".
@@ -24,6 +36,7 @@ class PoiCategory {
     required this.key,
     required this.label,
     required this.emoji,
+    required this.icon,
     required this.colorValue,
     required this.plural,
     required this.fallbackKind,
@@ -155,7 +168,9 @@ class NearbyPoiService {
       key: 'fuel',
       label: 'Fuel',
       emoji: '⛽',
-      colorValue: 0xFFFF6B2C,
+      icon: Icons.local_gas_station_rounded,
+      // Darkened from 0xFFFF6B2C (2.8:1) so white reads on it.
+      colorValue: 0xFFF06024,
       plural: 'fuel stations',
       fallbackKind: 'Fuel station',
     ),
@@ -163,6 +178,7 @@ class NearbyPoiService {
       key: 'stay',
       label: 'Stay',
       emoji: '🏨',
+      icon: Icons.hotel_rounded,
       colorValue: 0xFF3B82F6,
       plural: 'places to stay',
       fallbackKind: 'Accommodation',
@@ -171,6 +187,7 @@ class NearbyPoiService {
       key: 'mechanic',
       label: 'Mechanic',
       emoji: '🔧',
+      icon: Icons.build_rounded,
       colorValue: 0xFFEF4444,
       plural: 'mechanics',
       fallbackKind: 'Repair shop',
@@ -179,6 +196,7 @@ class NearbyPoiService {
       key: 'bike',
       label: 'Bike Shop',
       emoji: '🏍️',
+      icon: Icons.two_wheeler_rounded,
       colorValue: 0xFF8B5CF6,
       plural: 'bike shops',
       fallbackKind: 'Motorcycle shop',
@@ -187,7 +205,9 @@ class NearbyPoiService {
       key: 'food',
       label: 'Food',
       emoji: '🍽️',
-      colorValue: 0xFF10B981,
+      icon: Icons.restaurant_rounded,
+      // Darkened from 0xFF10B981 (2.5:1) so white reads on it.
+      colorValue: 0xFF0EA574,
       plural: 'places to eat',
       fallbackKind: 'Restaurant',
     ),
@@ -195,6 +215,7 @@ class NearbyPoiService {
       key: 'medical',
       label: 'Medical',
       emoji: '🏥',
+      icon: Icons.local_hospital_rounded,
       colorValue: 0xFFEC4899,
       plural: 'hospitals or pharmacies',
       fallbackKind: 'Medical',

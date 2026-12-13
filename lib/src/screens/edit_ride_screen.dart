@@ -1,5 +1,6 @@
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
+import '../utils/ride_visibility.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -69,7 +70,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late TransportMode _transportMode;
   late GenderPreference _genderPreference;
   late RidePriceType _priceType;
-  bool _isPrivateCircle = false;
+  /// Who can see the ride, as stored. Null for a value this app does not
+  /// know (a newer server's): then none is shown as chosen and none is sent.
+  late final RideVisibility? _savedVisibility;
+  late RideVisibility? _visibility;
   bool _isLoading   = false;
   bool _isUploading = false;
 
@@ -105,7 +109,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _genderPreference = GenderPreference.values.firstWhere(
       (p) => p.value == prefStr, orElse: () => GenderPreference.any);
 
-    _isPrivateCircle = r['visibility'] == 'circle';
+    _savedVisibility = r['visibility'] == null
+        ? RideVisibility.anyone
+        : RideVisibility.tryParse(r['visibility']);
+    _visibility = _savedVisibility;
   }
 
   DateTime _parseDateTime(dynamic dateStr, dynamic timeStr, {DateTime? fallback}) {
@@ -241,7 +248,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
         if (_rulesController.text.trim().isNotEmpty)       'rules':       _rulesController.text.trim(),
         'transportMode':   _transportMode.value,
         'genderPreference': _genderPreference.value,
-        'visibility':      _isPrivateCircle ? 'circle' : 'anyone',
+        // Sent only when the host changed it, so a save never moves a ride
+        // to another audience by accident.
+        if (_visibility != null && _visibility != _savedVisibility)
+          'visibility':    _visibility!.apiValue,
         'duration':        _calculatedDuration,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
         ..._meetingPointFields,
@@ -513,31 +523,25 @@ class _EditRideScreenState extends State<EditRideScreen> {
               ),
               const SizedBox(height: 12),
 
-              // Visibility toggle
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: context.c.surfaceRaised,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey[100]!),
-                ),
-                child: Row(children: [
-                  Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(color: context.c.brand.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
-                    child: Icon(_isPrivateCircle ? Icons.lock_outline_rounded : Icons.public_rounded, color: context.c.brand, size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Visibility', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                      Text(_isPrivateCircle ? 'Buddies & Groups Only' : 'Open to Anyone',
-                          style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink)),
-                    ]),
-                  ),
-                  Switch(value: _isPrivateCircle, onChanged: (v) => setState(() => _isPrivateCircle = v), activeColor: context.c.brand),
-                ]),
+              // Who can see the ride: Anyone, My circle or Just me.
+              Text('Visible to', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+              const SizedBox(height: 6),
+              SegmentedChoice<RideVisibility?>(
+                key: const ValueKey('edit-visibility'),
+                value: _visibility,
+                onChanged: (v) => setState(() => _visibility = v),
+                options: [
+                  for (final v in RideVisibility.values)
+                    SegmentOption(value: v, label: v.label),
+                ],
               ),
+              if (_visibility != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _visibility!.explanation,
+                  style: AppTypography.footnote.copyWith(color: context.c.ink3),
+                ),
+              ],
               const SizedBox(height: 12),
 
               // Transport mode

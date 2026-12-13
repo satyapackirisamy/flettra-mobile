@@ -180,6 +180,81 @@ void main() {
       s.stop();
     });
 
+    group('the route is kept when my rides list leaves it out', () {
+      const poly = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+      late LiveRideSession s;
+      var notified = 0;
+
+      setUp(() async {
+        notified = 0;
+        s = fakeSession(
+          location: location,
+          channels: channels,
+          rides: () => myRides,
+          loadRide: (id) async =>
+              id == 'ride-1' ? fakeRide(extra: {'routePolyline': poly}) : null,
+        )..addListener(() => notified++);
+        await s.start();
+        await settle();
+        expect(s.routePreview(), isNotEmpty);
+      });
+
+      tearDown(() => s.stop());
+
+      void kept() {
+        expect(s.rideId, 'ride-1');
+        expect(s.route, isNotNull);
+        expect(s.routePreview(), isNotEmpty);
+        expect(s.ride?['routePolyline'], poly);
+      }
+
+      test('after a plain refresh', () async {
+        await s.refresh();
+        await settle();
+        kept();
+      });
+
+      test('after a status heard', () async {
+        s.noteStatus('ride-1', 'ongoing');
+        await settle();
+        kept();
+      });
+
+      test('after the full map holds it, the list is read, and it lets go',
+          () async {
+        expect(s.hold(fakeRide(extra: {'routePolyline': poly}), myId: 'me-1'),
+            isTrue);
+        await s.refresh();
+        await settle();
+        s.release('ride-1');
+        await settle();
+        kept();
+        // And no notice on every sync after that.
+        final before = notified;
+        s.considerRide(s.ride!, member: true);
+        await settle();
+        expect(notified, before);
+      });
+
+      test('a different route still replaces it', () async {
+        const other = '_ibE_seK_seK_seK';
+        s.considerRide(fakeRide(extra: {'routePolyline': other}), member: true);
+        await settle();
+        expect(s.ride?['routePolyline'], other);
+        expect(s.routePreview(), isNotEmpty);
+      });
+
+      test('another ride starts with no route', () async {
+        myRides = [fakeRide(id: 'ride-2', startedAt: '2026-12-12T04:00:00Z')];
+        await s.refresh();
+        await settle();
+        expect(s.rideId, 'ride-2');
+        // The old ride's route is not carried over.
+        expect(s.ride?['routePolyline'], isNull);
+        expect(s.routePreview(), isEmpty);
+      });
+    });
+
     test('holding a paused or finished ride starts nothing', () async {
       myRides = [];
       await session.start();

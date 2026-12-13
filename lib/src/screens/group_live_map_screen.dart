@@ -1,7 +1,6 @@
 import 'dart:async';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
-import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/material.dart';
@@ -18,6 +17,7 @@ import '../widgets/live/live_banners.dart';
 import '../widgets/live/live_map_view.dart';
 import '../widgets/live/live_ride_panel.dart';
 import '../widgets/live/pin_glide.dart';
+import '../widgets/live/poi_pin.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/sos_sheet.dart';
 import '../utils/lagging_riders.dart';
@@ -106,6 +106,13 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// [_glider], which slides it to each new fix without a new bitmap.
   List<(LiveMapMarker, BitmapDescriptor)> _memberPins = const [];
   late final PinGlider _glider = PinGlider(vsync: this);
+
+  /// Initials at once, each rider's photo in their place once it loads.
+  late final LiveRiderPins _riderPins = LiveRiderPins(onPhoto: () {
+    if (!mounted) return;
+    _markerKey = '';
+    _rebuildMarkers();
+  });
   int _markerGen = 0;
   String _markerKey = '';
   String? _selectedMemberId;
@@ -204,72 +211,6 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// SOS is for the people on a ride that is moving.
   bool get _canSos => _mine && _isMember;
 
-  // ── POI marker bitmap ─────────────────────────────────────────────────────
-
-  Future<BitmapDescriptor> _buildPoiMarker(PoiCategory cat, {bool highlight = false}) async {
-    const size = 40.0;
-    const pinH = 52.0;
-    final color = Color(cat.colorValue);
-    final bgColor = highlight ? color : color.withValues(alpha: 0.85);
-
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, pinH));
-
-    // Shadow
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(2, 4, size - 4, size - 4), const Radius.circular(10)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.2)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-    );
-
-    // Rounded square
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, size, size - 4), const Radius.circular(10)),
-      Paint()..color = bgColor,
-    );
-
-    // White inner ring if highlighted (next on route)
-    if (highlight) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(const Rect.fromLTWH(2, 2, size - 4, size - 6), const Radius.circular(8)),
-        Paint()
-          ..color = Colors.white.withValues(alpha: 0.3)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
-    }
-
-    // Letter
-    final letter = cat.key == 'medical' ? '+' : cat.label[0].toUpperCase();
-    final tp = TextPainter(
-      text: TextSpan(
-        text: letter,
-        style: TextStyle(
-          color: context.c.surfaceRaised,
-          fontSize: highlight ? 18 : 16,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    const rectH = size - 4;
-    tp.paint(canvas, Offset((size - tp.width) / 2, (rectH - tp.height) / 2));
-
-    // Pin triangle
-    final tri = Path()
-      ..moveTo(size / 2 - 4, size - 4)
-      ..lineTo(size / 2, pinH)
-      ..lineTo(size / 2 + 4, size - 4)
-      ..close();
-    canvas.drawPath(tri, Paint()..color = bgColor);
-
-    final pic  = recorder.endRecording();
-    final img  = await pic.toImage(size.toInt(), pinH.toInt());
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    return BitmapDescriptor.bytes(data!.buffer.asUint8List());
-  }
-
   // ── Riders on the map ─────────────────────────────────────────────────────
 
   Set<String> get _alerts => {
@@ -292,7 +233,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     );
     final key = [
       for (final m in markers)
-        '${m.id}:${m.lat.toStringAsFixed(5)},${m.lng.toStringAsFixed(5)}:${m.alert}',
+        '${m.id}:${m.lat.toStringAsFixed(5)},${m.lng.toStringAsFixed(5)}:${m.alert}:${m.photoUrl}',
       Theme.of(context).brightness.name,
     ].join('|');
     if (_mine && key == _markerKey) return;
@@ -303,9 +244,11 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       {for (final m in shown) m.id: (lat: m.lat, lng: m.lng)},
       reduced: prefersReducedMotion(context),
     );
+    final c = context.c;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
     final out = <(LiveMapMarker, BitmapDescriptor)>[];
     for (final m in shown) {
-      final icon = await livePinFor(context, m);
+      final icon = await _riderPins.pinFor(m, c: c, pixelRatio: ratio);
       if (!mounted || gen != _markerGen) return;
       out.add((m, icon));
     }
@@ -622,9 +565,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       final cat = NearbyPoiService.categories[key]!;
       final Set<Marker> markers = {};
       if (GroupLiveMapScreen.showGoogleMap) {
+        final ratio = MediaQuery.devicePixelRatioOf(context);
         for (final poi in results) {
           final isNext = poi.id == _nextOnRoute?.id;
-          final icon = await _buildPoiMarker(cat, highlight: isNext);
+          final icon = await poiPin(cat, highlight: isNext, pixelRatio: ratio);
           if (!mounted || _activeCategoryKey != key) return;
           markers.add(Marker(
             markerId: MarkerId('poi_${poi.id}'),
@@ -741,10 +685,13 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
 
   @override
   void dispose() {
+    _riderPins.dispose();
     _glider.dispose();
     _tick?.cancel();
     _session.removeListener(_onSession);
     _session.unblockFloat(this);
+    // Closing the full map brings back a floating window closed earlier.
+    _session.restoreFloat(widget.rideId);
     if (_holding) _session.release(widget.rideId);
     _statusSocket?.socket.emit('leaveRideLive', widget.rideId);
     _statusSocket?.close();
@@ -1275,6 +1222,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
             final isActive = _activeCategoryKey == cat.key;
             final isLoading = isActive && _poisLoading;
             final catColor = Color(cat.colorValue);
+            const onCat = Color(PoiCategory.onColorValue);
 
             return Pressable(
               onTap: () => _selectCategory(cat.key),
@@ -1293,25 +1241,28 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   isLoading
                       ? SizedBox(
                           width: 14, height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: context.c.onBrand.withValues(alpha: 0.8)))
-                      : Text(cat.emoji, style: const TextStyle(fontSize: 14)),
+                          child: CircularProgressIndicator(strokeWidth: 2, color: onCat.withValues(alpha: 0.8)))
+                      : Icon(cat.icon,
+                          key: ValueKey('poi-chip-icon-${cat.key}'),
+                          size: 16,
+                          color: isActive ? onCat : catColor),
                   const SizedBox(width: 5),
                   Text(
                     cat.label,
                     style: AppTypography.dmSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: isActive ? context.c.onBrand : context.c.ink2,
+                      color: isActive ? onCat : context.c.ink2,
                     ),
                   ),
                   if (isActive && _pois.isNotEmpty) ...[
                     const SizedBox(width: 5),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(color: context.c.surfaceRaised.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(8)),
+                      decoration: BoxDecoration(color: onCat.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(8)),
                       child: Text(
                         '${_pois.length}',
-                        style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: context.c.onBrand),
+                        style: AppTypography.dmSans(fontSize: 10, fontWeight: FontWeight.w800, color: onCat),
                       ),
                     ),
                   ],
@@ -1427,7 +1378,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
           Container(
             width: 36, height: 36,
             decoration: BoxDecoration(color: catColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-            child: Center(child: Text(cat.emoji, style: const TextStyle(fontSize: 16))),
+            child: Center(child: Icon(cat.icon, size: 18, color: catColor)),
           ),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1440,7 +1391,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   margin: const EdgeInsets.only(left: 6),
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(color: catColor, borderRadius: BorderRadius.circular(6)),
-                  child: Text('NEXT', style: AppTypography.dmSans(fontSize: 8, fontWeight: FontWeight.w800, color: context.c.onBrand, letterSpacing: 0.5)),
+                  child: Text('NEXT', style: AppTypography.dmSans(fontSize: 8, fontWeight: FontWeight.w800, color: const Color(PoiCategory.onColorValue), letterSpacing: 0.5)),
                 ),
             ]),
             const SizedBox(height: 2),
@@ -1526,21 +1477,29 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                     ),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Stack(clipBehavior: Clip.none, children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: hasLoc ? color : c.surfaceSunken,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Center(
-                            child: Text(
-                              Avatar.initialsOf(name) ?? '•',
-                              style: AppTypography.heading.copyWith(
-                                  color: hasLoc
-                                      ? (isMe ? c.onBrand : c.onInk)
-                                      : c.ink3,
-                                  fontWeight: FontWeight.w700),
+                        // Their photo, or initials, ringed in their map
+                        // colour; dimmed while they are not sharing.
+                        Opacity(
+                          key: ValueKey('live-strip-avatar-$uid'),
+                          opacity: hasLoc ? 1 : 0.5,
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: color, width: 2),
+                            ),
+                            // No photo, or it fails: initials on their
+                            // own colour, as their pin on the map.
+                            child: Avatar(
+                              key: ValueKey('live-strip-face-$uid'),
+                              size: 34,
+                              name: name,
+                              imageUrl: p['profilePicture']?.toString(),
+                              fallbackFill: color,
+                              fallbackText: isMe ? c.onBrand : c.onInk,
+                              fallbackLabel: isMe ? 'You' : null,
                             ),
                           ),
                         ),

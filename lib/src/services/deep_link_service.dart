@@ -154,7 +154,9 @@ class DeepLinkService {
         _reportUnavailable(navigator);
         return;
       }
-      await navigator.push(fadeThroughRoute(RideDetailsScreen(rideId: rideId)));
+      // The token goes along: a "My circle" ride opens from its link.
+      await navigator.push(fadeThroughRoute(
+          RideDetailsScreen(rideId: rideId, shareToken: token)));
     } catch (e) {
       debugPrint('[DeepLink] could not resolve share token: $e');
       _reportUnavailable(navigator);

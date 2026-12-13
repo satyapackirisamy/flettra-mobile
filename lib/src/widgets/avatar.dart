@@ -30,6 +30,9 @@ class Avatar extends StatelessWidget {
     this.size = 40,
     this.showRing = false,
     this.onTap,
+    this.fallbackFill,
+    this.fallbackText,
+    this.fallbackLabel,
   });
 
   /// Raw value from the API — may be null, empty, a relative path, or absolute.
@@ -45,6 +48,15 @@ class Avatar extends StatelessWidget {
   final bool showRing;
 
   final VoidCallback? onTap;
+
+  /// When there is no photo, or it fails: a fill to draw the initials on in
+  /// place of the brand wash, and their colour. The live map's riders strip
+  /// uses each rider's map colour, so a rider looks the same as their pin.
+  final Color? fallbackFill;
+  final Color? fallbackText;
+
+  /// Drawn in place of the initials when there is no photo, as "You".
+  final String? fallbackLabel;
 
   /// Up to two initials: "Sathya Prakash" → "SP", "gowtham" → "G".
   ///
@@ -121,31 +133,40 @@ class Avatar extends StatelessWidget {
   /// Initials on a brand wash, or a person glyph when there are no initials.
   Widget _fallback(BuildContext context) {
     final c = context.c;
-    final initials = initialsOf(name);
+    final initials = fallbackLabel ?? initialsOf(name);
+    final fill = fallbackFill;
+    final ink = fallbackText ?? c.brand;
 
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: c.brandWash,
+        color: fill ?? c.brandWash,
         shape: BoxShape.circle,
-        border: Border.all(color: c.brand.withValues(alpha: 0.35)),
+        border: fill != null
+            ? null
+            : Border.all(color: c.brand.withValues(alpha: 0.35)),
       ),
       alignment: Alignment.center,
       child: initials == null
           ? Icon(
               Icons.person_rounded,
               size: size * 0.56,
-              color: c.brand.withValues(alpha: 0.75),
+              color: fallbackText ?? c.brand.withValues(alpha: 0.75),
             )
           : Text(
               initials,
               textAlign: TextAlign.center,
               style: AppTypography.dmSans(
                 // Two characters need to be a touch smaller than one to fit.
-                fontSize: size * (initials.length > 1 ? 0.36 : 0.42),
+                fontSize: size *
+                    (initials.length > 2
+                        ? 0.3
+                        : initials.length > 1
+                            ? 0.36
+                            : 0.42),
                 fontWeight: FontWeight.w700,
-                color: c.brand,
+                color: ink,
                 letterSpacing: 0,
               ),
             ),

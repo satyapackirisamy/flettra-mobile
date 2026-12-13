@@ -30,7 +30,7 @@ import '../widgets/profile/profile_link_fields.dart';
 import '../widgets/profile/profile_links.dart';
 import '../widgets/you_page_parts.dart';
 import 'buddies_screen.dart';
-import 'onboarding_screen.dart';
+import 'login_screen.dart';
 import 'plans_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
@@ -290,7 +290,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     await _authService.logout();
     if (!mounted) return;
     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-      fadeThroughRoute(const OnboardingScreen()),
+      fadeThroughRoute(const LoginScreen(launch: true)),
       (route) => false,
     );
   }
@@ -708,134 +708,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   // ─── Settings sheet ───────────────────────────────────────────────────────────
 
-  void _showSettings() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheet) => YouSettingsSheet(
-        onHelp: () {
-          Navigator.pop(sheet);
-          _contactSupport();
-        },
-        onPlans: () {
-          Navigator.pop(sheet);
-          Navigator.push(context, fadeThroughRoute(const PlansScreen()));
-        },
-        onSignOut: () {
-          Navigator.pop(sheet);
-          _signOut();
-        },
-        onAccount: () {
-          Navigator.pop(sheet);
-          Navigator.push(
-            context,
-            fadeThroughRoute(AccountScreen(onDeleteAccount: _confirmDeleteAccount)),
-          );
-        },
-      ),
-    );
-  }
-
-  /// Opens the mail app to [supportEmail]. With no mail app to open, copies
-  /// the address instead.
-  Future<void> _contactSupport() async {
-    var opened = false;
-    try {
-      opened = await launchUrl(Uri(scheme: 'mailto', path: supportEmail));
-    } catch (_) {}
-    if (opened) return;
-    await Clipboard.setData(const ClipboardData(text: supportEmail));
-    if (mounted) showSuccess(context, 'Email address copied');
-  }
-
-  // ─── Delete account confirmation ──────────────────────────────────────────────
-
-  void _confirmDeleteAccount(BuildContext context) {
-    final confirmController = TextEditingController();
-    bool deleting = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final c = ctx.c;
-          return AlertDialog(
-            title: Row(
-              children: [
-                Icon(Icons.warning_rounded, color: c.bad, size: 22),
-                const SizedBox(width: AppSpacing.xs),
-                Text('Delete account', style: AppTypography.title.copyWith(color: c.bad)),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'This action cannot be undone. Your account, rides, posts, and all personal data will be permanently deleted after 60 days.',
-                  style: AppTypography.callout.copyWith(color: c.ink2),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Text('Type DELETE to confirm:', style: AppTypography.callout.copyWith(fontWeight: FontWeight.w700, color: c.ink)),
-                const SizedBox(height: AppSpacing.xs),
-                TextField(
-                  controller: confirmController,
-                  onChanged: (_) => setDialogState(() {}),
-                  style: AppTypography.bodyStrong.copyWith(color: c.ink),
-                  decoration: InputDecoration(
-                    hintText: 'DELETE',
-                    hintStyle: AppTypography.body.copyWith(color: c.ink3),
-                    filled: true,
-                    fillColor: c.surfaceSunken,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs + 2),
-                    border: const OutlineInputBorder(borderRadius: AppRadius.chipR, borderSide: BorderSide.none),
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: deleting ? null : () => Navigator.pop(ctx),
-                child: Text('Cancel', style: AppTypography.bodyStrong.copyWith(color: c.ink2)),
-              ),
-              ElevatedButton(
-                onPressed: (confirmController.text.trim() == 'DELETE' && !deleting)
-                    ? () async {
-                        setDialogState(() => deleting = true);
-                        try {
-                          await _apiService.client.delete('/users/me');
-                          await _authService.logout();
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            Navigator.of(this.context, rootNavigator: true).pushAndRemoveUntil(
-                              fadeThroughRoute(const OnboardingScreen()),
-                              (route) => false,
-                            );
-                          }
-                        } catch (e) {
-                          setDialogState(() => deleting = false);
-                          if (ctx.mounted) {
-                            showError(ctx, 'Failed to delete account. Please try again.');
-                          }
-                        }
-                      }
-                    : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: c.bad,
-                  foregroundColor: c.onBrand,
-                  minimumSize: const Size(0, AppTouch.min),
-                ),
-                child: deleting
-                    ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand))
-                    : const Text('Delete my account'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
+  void _showSettings() => showYouSettings(context);
 
   // ─── Edit profile sheet ───────────────────────────────────────────────────────
 
@@ -956,6 +829,163 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 }
 
+/// Opens the Settings sheet: the You page's gear and the side menu's
+/// Settings row both call this, so the two can never differ.
+void showYouSettings(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheet) => YouSettingsSheet(
+      onHelp: () {
+        Navigator.pop(sheet);
+        contactSupport(context);
+      },
+      onPlans: () {
+        Navigator.pop(sheet);
+        Navigator.push(context, fadeThroughRoute(const PlansScreen()));
+      },
+      onSignOut: () {
+        Navigator.pop(sheet);
+        signOutFrom(context);
+      },
+      onAccount: () {
+        Navigator.pop(sheet);
+        Navigator.push(
+          context,
+          fadeThroughRoute(const AccountScreen(onDeleteAccount: _confirmDeleteAccount)),
+        );
+      },
+    ),
+  );
+}
+
+/// Signs out and leaves for the welcome screen, nothing of the app kept
+/// underneath.
+Future<void> signOutFrom(BuildContext context) async {
+  final root = Navigator.of(context, rootNavigator: true);
+  await AuthService().logout();
+  if (!root.mounted) return;
+  root.pushAndRemoveUntil(
+    fadeThroughRoute(const LoginScreen(launch: true)),
+    (route) => false,
+  );
+}
+
+/// Opens the mail app to [supportEmail]. With no mail app to open, copies
+/// the address instead. The Help and support row in Settings and in the side
+/// menu.
+Future<void> contactSupport(BuildContext context) async {
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri(scheme: 'mailto', path: supportEmail));
+  } catch (_) {}
+  if (opened) return;
+  await Clipboard.setData(const ClipboardData(text: supportEmail));
+  if (context.mounted) showSuccess(context, 'Email address copied');
+}
+
+/// The app's version ("1.0.13"), or null when the platform does not say.
+/// The Settings sheet's footer and the side menu's both read it here.
+Future<String?> appVersion() async {
+  try {
+    return (await PackageInfo.fromPlatform()).version;
+  } catch (_) {
+    return null;
+  }
+}
+
+// ─── Delete account confirmation ──────────────────────────────────────────────
+
+void _confirmDeleteAccount(BuildContext context) {
+    final confirmController = TextEditingController();
+    bool deleting = false;
+    // Where the welcome screen goes once the account is gone: the dialog's
+    // own context is closed by then.
+    final root = Navigator.of(context, rootNavigator: true);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final c = ctx.c;
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.warning_rounded, color: c.bad, size: 22),
+                const SizedBox(width: AppSpacing.xs),
+                Text('Delete account', style: AppTypography.title.copyWith(color: c.bad)),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This action cannot be undone. Your account, rides, posts, and all personal data will be permanently deleted after 60 days.',
+                  style: AppTypography.callout.copyWith(color: c.ink2),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text('Type DELETE to confirm:', style: AppTypography.callout.copyWith(fontWeight: FontWeight.w700, color: c.ink)),
+                const SizedBox(height: AppSpacing.xs),
+                TextField(
+                  controller: confirmController,
+                  onChanged: (_) => setDialogState(() {}),
+                  style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                  decoration: InputDecoration(
+                    hintText: 'DELETE',
+                    hintStyle: AppTypography.body.copyWith(color: c.ink3),
+                    filled: true,
+                    fillColor: c.surfaceSunken,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs + 2),
+                    border: const OutlineInputBorder(borderRadius: AppRadius.chipR, borderSide: BorderSide.none),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: deleting ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: AppTypography.bodyStrong.copyWith(color: c.ink2)),
+              ),
+              ElevatedButton(
+                onPressed: (confirmController.text.trim() == 'DELETE' && !deleting)
+                    ? () async {
+                        setDialogState(() => deleting = true);
+                        try {
+                          await ApiService().client.delete('/users/me');
+                          await AuthService().logout();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (root.mounted) {
+                            root.pushAndRemoveUntil(
+                              fadeThroughRoute(const LoginScreen(launch: true)),
+                              (route) => false,
+                            );
+                          }
+                        } catch (e) {
+                          setDialogState(() => deleting = false);
+                          if (ctx.mounted) {
+                            showError(ctx, 'Failed to delete account. Please try again.');
+                          }
+                        }
+                      }
+                    : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: c.bad,
+                  foregroundColor: c.onBrand,
+                  minimumSize: const Size(0, AppTouch.min),
+                ),
+                child: deleting
+                    ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand))
+                    : const Text('Delete my account'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+}
+
 // ─── Small parts ───────────────────────────────────────────────────────────────
 
 /// A round icon button for the top row: a 36-pt sunken circle in a 48-pt
@@ -1049,13 +1079,7 @@ class YouSettingsSheet extends StatelessWidget {
   /// because there is no platform to ask.
   final Future<String?>? version;
 
-  static Future<String?> _platformVersion() async {
-    try {
-      return (await PackageInfo.fromPlatform()).version;
-    } catch (_) {
-      return null;
-    }
-  }
+  static Future<String?> _platformVersion() => appVersion();
 
   @override
   Widget build(BuildContext context) {

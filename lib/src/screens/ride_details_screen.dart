@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../utils/ride_price.dart';
+import '../utils/ride_visibility.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../utils/money.dart';
@@ -68,12 +69,18 @@ class RideDetailsScreen extends StatefulWidget {
   /// else waits for the server.
   final Map? preview;
 
+  /// The ride's share token when the page was opened from its share link.
+  /// Sent with every load, so a "My circle" ride shared on purpose opens for
+  /// someone outside the circle. Never opens a "Just me" ride.
+  final String? shareToken;
+
   const RideDetailsScreen({
     super.key,
     required this.rideId,
     this.openChat = false,
     this.heroTag,
     this.preview,
+    this.shareToken,
   });
 
   @override
@@ -155,7 +162,6 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   /// Whether this page can be seen: false under another full page.
   bool _visible = true;
-  bool _restoredFloat = false;
 
   String _displayName(Map<String, dynamic>? user, [String fallback = 'User']) =>
       userName(user, fallback: fallback);
@@ -169,6 +175,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       if (_scroll.hasClients) _offset.value = _scroll.offset;
     });
     _live.addListener(_tieToLive);
+    // Opening the ride's page brings back a floating window closed earlier.
+    _live.restoreFloat(widget.rideId);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialData();
   }
@@ -177,7 +185,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Turns false once another page covers this one, true when it is back.
-    _visible = TickerMode.of(context);
+    final visible = TickerMode.of(context);
+    // Back on the ride's page: so is a floating window closed meanwhile.
+    if (visible && !_visible) _live.restoreFloat(widget.rideId);
+    _visible = visible;
     _tieToLive();
   }
 
@@ -316,7 +327,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   Future<void> _refreshUnread() async {
     try {
-      final res = await _apiService.getRideDetails(widget.rideId);
+      final res = await _apiService.getRideDetails(widget.rideId, shareToken: widget.shareToken);
       if (mounted && !_chatOpen) {
         setState(() => _unreadChat = unreadChatCountOf(res.data));
       }
@@ -356,7 +367,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
-      final response = await _apiService.getRideDetails(widget.rideId);
+      final response = await _apiService.getRideDetails(widget.rideId, shareToken: widget.shareToken);
       final ride = response.data;
       if (!mounted) return;
 
@@ -372,11 +383,6 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         _live.considerRide(ride, member: inRide);
         // Resting overnight and I may have set off: ask the server once.
         if (inRide && rideIsResting(ride)) unawaited(_wakeIfMoved());
-      }
-      if (!_restoredFloat) {
-        _restoredFloat = true;
-        // Opening the ride's page brings back a floating window closed earlier.
-        _live.restoreFloat(widget.rideId);
       }
       _tieToLive();
       if (inRide) _watchChat();
@@ -898,7 +904,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           )
         else
           const Spacer(),
-        if (_ride?['shareToken'] != null)
+        // A ride just for you has nobody to share it with.
+        if (_ride?['shareToken'] != null && !_isSolo)
           Builder(
             // Its own context: iOS anchors the share sheet to this button.
             builder: (button) => RideRoundButton(
@@ -1117,6 +1124,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     } else if (rideIsOnRoad(ride)) {
       right = RideLiveChip(
           paused: status == 'paused', resting: rideIsResting(ride));
+    } else if (rideVisibilityOf(ride) == RideVisibility.solo) {
+      // Nobody else can join, so there are no seats to count.
+      right = const SizedBox.shrink();
     } else if (seats > 0) {
       right = RideHeroChip(
           label: '$seats ${seats == 1 ? 'seat' : 'seats'} left',
@@ -1282,7 +1292,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   Widget _factChips(Map<String, dynamic> ride, {required bool inRide}) {
     final mode = (ride['transportMode'] ?? '').toString().toLowerCase();
     final gender = (ride['genderPreference'] ?? '').toString().toLowerCase();
-    final circle = ride['visibility'] == 'circle';
+    final visibility = rideVisibilityOf(ride);
+    final circle = visibility == RideVisibility.circle;
     return Wrap(
       spacing: AppSpacing.xs - 2,
       runSpacing: 0,
@@ -1293,10 +1304,17 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             icon: mode == 'bike' ? Icons.two_wheeler_rounded : Icons.directions_car_outlined,
             label: mode == 'bike' ? 'Bike' : mode == 'car' ? 'Car' : mode.capitalize(),
           ),
-        RideQuietChip(
-          icon: circle ? Icons.lock_outline_rounded : Icons.public_rounded,
-          label: circle ? 'Buddies and groups only' : 'Anyone can ask to join',
-        ),
+        if (visibility == RideVisibility.solo)
+          const RideQuietChip(
+            key: ValueKey('ride-just-me-chip'),
+            icon: Icons.lock_outline_rounded,
+            label: 'Just me',
+          )
+        else
+          RideQuietChip(
+            icon: circle ? Icons.lock_outline_rounded : Icons.public_rounded,
+            label: circle ? 'Buddies and groups only' : 'Anyone can ask to join',
+          ),
         if (gender == 'male_only')
           const RideQuietChip(label: 'Men only'),
         if (gender == 'female_only')
@@ -1390,7 +1408,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return openRideRecap(
       context,
       rideId: widget.rideId,
-      shareToken: _ride?['shareToken']?.toString(),
+      // A solo ride's link opens for nobody, so the recap carries none.
+      shareToken: _isSolo ? null : _ride?['shareToken']?.toString(),
       onRateHost: canRateHost ? _rateHost : null,
     );
   }
@@ -1599,6 +1618,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   }
 
   List<Widget> _whoIsComing({required bool isHost}) {
+    // A ride just for you: nobody is coming, and nobody to ask.
+    if (_isSolo) return const [];
     final c = context.c;
     final passengers = _passengers;
     final n = passengers.length;
@@ -2100,6 +2121,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   ///
   /// It also opens the system share sheet rather than silently writing to the
   /// clipboard, because "Share" that only copies is not what the icon promises.
+  /// "Just me": only the host can see this ride.
+  bool get _isSolo =>
+      rideVisibilityOf(_ride ?? _preview) == RideVisibility.solo;
+
   Future<void> _shareRide(Rect? origin) async {
     final token = (_ride ?? _preview)?['shareToken']?.toString();
     if (token == null || token.isEmpty) {

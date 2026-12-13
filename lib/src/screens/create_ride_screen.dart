@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
+import '../utils/ride_visibility.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:dio/dio.dart';
 import '../theme/flettra_colors.dart';
@@ -90,7 +91,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   TransportMode _transportMode = TransportMode.bike;
   RidePriceType _priceType = RidePriceType.budget;
   GenderPreference _genderPreference = GenderPreference.any;
-  bool _isPrivateCircle = false; // Visibility: false = ANYONE, true = CIRCLE
+  RideVisibility _visibility = RideVisibility.anyone;
 
   /// Seats on offer. The stepper keeps it between these two.
   static const int _minSeats = 1;
@@ -300,6 +301,14 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       return false;
     }
 
+    // The server refuses other riders on a ride just for you; say so here.
+    if (_visibility == RideVisibility.solo &&
+        _currentSelectedMembers.isNotEmpty) {
+      showError(context,
+          'A ride just for you cannot have other riders. Remove them or pick My circle.');
+      return false;
+    }
+
     final seats = _seats;
     final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
 
@@ -320,7 +329,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         if (_rulesController.text.trim().isNotEmpty) 'rules': _rulesController.text.trim(),
         'transportMode': _transportMode.value,
         'genderPreference': _genderPreference.value,
-        'visibility': _isPrivateCircle ? 'circle' : 'anyone',
+        'visibility': _visibility.apiValue,
         'duration': _days,
         // "Plan it for me" writes the itinerary; the server is not asked for
         // a second one.
@@ -391,8 +400,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   };
 
   String get _whoSummary {
-    final who = _isPrivateCircle ? 'My circle' : 'Anyone';
-    if (_genderPreference == GenderPreference.any) return who;
+    final who = _visibility.label;
+    if (_genderPreference == GenderPreference.any ||
+        _visibility == RideVisibility.solo) {
+      return who;
+    }
     return '$who · ${_genderLabels[_genderPreference]}';
   }
 
@@ -1114,42 +1126,34 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _sheetLabel('Visible to'),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: ChoiceCard(
-                        icon: Icons.public_rounded,
-                        title: 'Anyone',
-                        subtitle: 'All riders on Flettra',
-                        selected: !_isPrivateCircle,
-                        onTap: () => set(() => _isPrivateCircle = false),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: ChoiceCard(
-                        icon: Icons.lock_outline_rounded,
-                        title: 'My circle',
-                        subtitle: 'Buddies and groups only',
-                        selected: _isPrivateCircle,
-                        onTap: () => set(() => _isPrivateCircle = true),
-                      ),
-                    ),
+              // Three across would squeeze each line to a word or two, so
+              // the cards stack, one line of explanation each.
+              for (final v in RideVisibility.values) ...[
+                if (v != RideVisibility.values.first)
+                  const SizedBox(height: AppSpacing.xs),
+                ChoiceCard(
+                  key: ValueKey('visibility-${v.apiValue}'),
+                  icon: v.icon,
+                  title: v.label,
+                  subtitle: v.explanation,
+                  selected: _visibility == v,
+                  onTap: () => set(() => _visibility = v),
+                ),
+              ],
+              // Nobody else can join a ride just for you, so who may join
+              // has nothing to choose from.
+              if (_visibility != RideVisibility.solo) ...[
+                const SizedBox(height: AppSpacing.md),
+                _sheetLabel('Riders'),
+                SegmentedChoice<GenderPreference>(
+                  value: _genderPreference,
+                  onChanged: (pref) => set(() => _genderPreference = pref),
+                  options: [
+                    for (final pref in GenderPreference.values)
+                      SegmentOption(value: pref, label: _genderLabels[pref]!),
                   ],
                 ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              _sheetLabel('Riders'),
-              SegmentedChoice<GenderPreference>(
-                value: _genderPreference,
-                onChanged: (pref) => set(() => _genderPreference = pref),
-                options: [
-                  for (final pref in GenderPreference.values)
-                    SegmentOption(value: pref, label: _genderLabels[pref]!),
-                ],
-              ),
+              ],
             ],
           );
         },

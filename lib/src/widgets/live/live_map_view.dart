@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -10,6 +11,7 @@ import '../../services/live_ride_session.dart';
 import '../../theme/flettra_colors.dart';
 import '../avatar.dart';
 import '../motion.dart' show prefersReducedMotion;
+import 'live_photo_pin.dart';
 import 'pin_glide.dart';
 
 /// Google Maps JSON style for dark mode, in the greys and greens of
@@ -38,6 +40,7 @@ class LiveMapMarker {
     required this.color,
     this.isMe = false,
     this.alert = false,
+    this.photoUrl,
     this.onTap,
   });
 
@@ -53,6 +56,10 @@ class LiveMapMarker {
   /// Drawn larger with a warning ring, for someone who has fallen behind or
   /// sent an SOS.
   final bool alert;
+
+  /// The rider's profile picture, already resolved (`Avatar.resolveUrl`), or
+  /// null for none. The pin shows [label] until it has loaded.
+  final String? photoUrl;
   final VoidCallback? onTap;
 }
 
@@ -119,6 +126,7 @@ class LiveMapView {
               : (Avatar.initialsOf(session.nameOf(m.userId)) ?? '•'),
           color: liveColorFor(c, m.userId, ids, isMe: m.userId == session.myId),
           alert: alerts.contains(m.userId),
+          photoUrl: Avatar.resolveUrl(session.photoOf(m.userId)),
           onTap: onTap == null ? null : () => onTap(m.userId),
         ),
     ];
@@ -175,10 +183,18 @@ Future<BitmapDescriptor> livePin({
   });
 }
 
-/// The pin for [m] in the app's colours.
+/// The initials pin for [m] in the app's colours.
 Future<BitmapDescriptor> livePinFor(BuildContext context, LiveMapMarker m,
-    {bool compact = false}) {
-  final c = context.c;
+        {bool compact = false}) =>
+    liveInitialsPin(m,
+        c: context.c,
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+        compact: compact);
+
+/// [m]'s initials (or "You") on their colour; a small unlabeled dot when
+/// [compact].
+Future<BitmapDescriptor> liveInitialsPin(LiveMapMarker m,
+    {required FlettraColors c, required double pixelRatio, bool compact = false}) {
   return livePin(
     label: compact ? '' : m.label,
     fill: m.color,
@@ -186,8 +202,59 @@ Future<BitmapDescriptor> livePinFor(BuildContext context, LiveMapMarker m,
     text: m.isMe ? c.onBrand : c.onInk,
     size: compact ? 16 : (m.isMe ? 30 : 26),
     alertRing: m.alert ? c.warnWash : null,
-    pixelRatio: MediaQuery.devicePixelRatioOf(context),
+    pixelRatio: pixelRatio,
   );
+}
+
+/// The look of [m]'s photo pin, or null when there is no photo to show:
+/// none set, or the compact window, which keeps its small dots.
+LivePhotoPinSpec? livePhotoSpecFor(LiveMapMarker m,
+    {required FlettraColors c, required double pixelRatio, bool compact = false}) {
+  final url = m.photoUrl;
+  if (compact || url == null || url.isEmpty) return null;
+  return LivePhotoPinSpec(
+    url: url,
+    // A touch larger than the initials, so a face can be made out.
+    size: m.isMe ? 40 : 36,
+    ring: m.color,
+    alertRing: m.alert ? c.warnWash : null,
+    pixelRatio: pixelRatio,
+  );
+}
+
+/// Riders' pins for one map. Every pin shows at once with initials; a rider
+/// with a photo gets it in place of them once it has loaded, and [onPhoto]
+/// then asks the map to build its pins again. Only the bitmap changes: where
+/// a pin is drawn is the glider's, so a glide carries on untouched. A photo
+/// that is slow or fails leaves the initials.
+class LiveRiderPins {
+  LiveRiderPins({required this.onPhoto});
+
+  final VoidCallback onPhoto;
+
+  /// Photo pins asked for and not back yet, so each is waited on once.
+  final Set<String> _waiting = {};
+  bool _disposed = false;
+
+  /// The pin to draw for [m] now.
+  Future<BitmapDescriptor> pinFor(LiveMapMarker m,
+      {required FlettraColors c, required double pixelRatio, bool compact = false}) {
+    final spec =
+        livePhotoSpecFor(m, c: c, pixelRatio: pixelRatio, compact: compact);
+    if (spec != null) {
+      final ready = LivePhotoPins.ready(spec);
+      if (ready != null) return Future.value(ready);
+      if (!LivePhotoPins.failedRecently(spec.url) && _waiting.add(spec.key)) {
+        unawaited(LivePhotoPins.load(spec).then((pin) {
+          _waiting.remove(spec.key);
+          if (pin != null && !_disposed) onPhoto();
+        }));
+      }
+    }
+    return liveInitialsPin(m, c: c, pixelRatio: pixelRatio, compact: compact);
+  }
+
+  void dispose() => _disposed = true;
 }
 
 // ── The still map ────────────────────────────────────────────────────────────
@@ -243,6 +310,9 @@ class _LiveStillMapState extends State<LiveStillMap>
   /// [_glider], so a new fix moves it without drawing a new bitmap.
   List<(LiveMapMarker, BitmapDescriptor)> _pins = const [];
   late final PinGlider _glider = PinGlider(vsync: this);
+  late final LiveRiderPins _riderPins = LiveRiderPins(onPhoto: () {
+    if (mounted) _buildMarkers();
+  });
   int _markerGen = 0;
   String _framed = '';
 
@@ -261,6 +331,7 @@ class _LiveStillMapState extends State<LiveStillMap>
 
   @override
   void dispose() {
+    _riderPins.dispose();
     _glider.dispose();
     _map?.dispose();
     super.dispose();
@@ -275,9 +346,12 @@ class _LiveStillMapState extends State<LiveStillMap>
       // whole on every change: there the pins move straight to each fix.
       reduced: prefersReducedMotion(context) || _lite,
     );
+    final c = context.c;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
     final out = <(LiveMapMarker, BitmapDescriptor)>[];
     for (final m in data.markers) {
-      final icon = await livePinFor(context, m, compact: data.compact);
+      final icon = await _riderPins.pinFor(m,
+          c: c, pixelRatio: ratio, compact: data.compact);
       if (!mounted || gen != _markerGen) return;
       out.add((m, icon));
     }

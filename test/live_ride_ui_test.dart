@@ -228,6 +228,142 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    group('after the rider closes it', () {
+      // The page, the full map and the window, with the home screen under.
+      Future<LiveRideSession> app(WidgetTester tester) async {
+        phone(tester);
+        GroupLiveMapScreen.showGoogleMap = false;
+        addTearDown(() => GroupLiveMapScreen.showGoogleMap = true);
+        final session = fakeSession(
+            location: FakeLocation(now: LiveLocationAccess.denied),
+            channels: [],
+            rides: () => [fakeRide()]);
+        LiveRideSession.debugInstance = session;
+        ApiService.debugAdapter = _Server(fakeRide());
+        LiveMapView.builder = (_, data) => const ColoredBox(color: Colors.grey);
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light,
+          home: LiveFloatHost(
+            onOpen: (navigator, ride) => navigator.push(slideUpRoute(
+                GroupLiveMapScreen(rideId: '${ride['id']}', ride: ride, session: session))),
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.push(
+                        context,
+                        fadeThroughRoute(
+                            RideDetailsScreen(rideId: 'ride-1', preview: fakeRide()))),
+                    child: const Text('open ride'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await session.start();
+        await tester.pumpAndSettle();
+        return session;
+      }
+
+      final window = find.byKey(const Key('live-float-window'));
+
+      // The full map's pulse never settles: pump a while instead.
+      Future<void> settle(WidgetTester tester) async {
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      Future<void> close(WidgetTester tester) async {
+        expect(window, findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('Hide map window'));
+        await settle(tester);
+        expect(window, findsNothing);
+      }
+
+      Future<void> pop(WidgetTester tester, Finder on) async {
+        Navigator.of(tester.element(on)).pop();
+        await settle(tester);
+      }
+
+      testWidgets('stays away while browsing, back after the ride and its map',
+          (tester) async {
+        final session = await app(tester);
+        for (var round = 0; round < 2; round++) {
+          await close(tester);
+          // Browsing on, another ride's map included: it stays closed.
+          session.restoreFloat('ride-2');
+          await settle(tester);
+          expect(window, findsNothing);
+
+          await tester.tap(find.text('open ride'));
+          await settle(tester);
+          await tester.tap(find.byKey(const Key('live-mini-map')));
+          await settle(tester);
+          expect(find.byType(GroupLiveMapScreen), findsOneWidget);
+          expect(window, findsNothing);
+          await pop(tester, find.byType(GroupLiveMapScreen));
+          expect(window, findsNothing);
+          await pop(tester, find.byType(RideDetailsScreen));
+          expect(window, findsOneWidget, reason: 'round $round');
+        }
+        session.stop();
+        await settle(tester);
+      });
+
+      testWidgets('back after the map, on a ride page already open',
+          (tester) async {
+        final session = await app(tester);
+        await tester.tap(find.text('open ride'));
+        await settle(tester);
+        // Another page over the ride's: the window shows there and is closed.
+        Navigator.of(tester.element(find.byType(RideDetailsScreen))).push(
+            fadeThroughRoute(const Scaffold(body: Text('rider profile'))));
+        await settle(tester);
+        await close(tester);
+        await pop(tester, find.text('rider profile'));
+
+        await tester.tap(find.byKey(const Key('live-mini-map')));
+        await settle(tester);
+        await pop(tester, find.byType(GroupLiveMapScreen));
+        await pop(tester, find.byType(RideDetailsScreen));
+        expect(window, findsOneWidget);
+        session.stop();
+        await settle(tester);
+      });
+
+      testWidgets('back after the full map opened from the window itself',
+          (tester) async {
+        final session = await app(tester);
+        await close(tester);
+        // Shown again some other way (the ride page), then opened.
+        session.restoreFloat('ride-1');
+        await settle(tester);
+        await tester.tap(find.text('Wayanad ride'));
+        await settle(tester);
+        expect(find.byType(GroupLiveMapScreen), findsOneWidget);
+        expect(window, findsNothing);
+        await pop(tester, find.byType(GroupLiveMapScreen));
+        expect(window, findsOneWidget);
+        session.stop();
+        await settle(tester);
+      });
+
+      testWidgets('back after the full map, closed while the map was open',
+          (tester) async {
+        final session = await app(tester);
+        await tester.tap(find.text('Wayanad ride'));
+        await settle(tester);
+        // Closed from elsewhere while the map is up (a push opened it, say).
+        session.dismissFloat();
+        await pop(tester, find.byType(GroupLiveMapScreen));
+        expect(window, findsOneWidget);
+        session.stop();
+        await settle(tester);
+      });
+    });
+
     testWidgets('stays off over a dialog', (tester) async {
       phone(tester);
       final session = fakeSession(

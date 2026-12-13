@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'screens/login_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/main_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
@@ -14,6 +15,7 @@ import 'theme/app_theme.dart';
 import 'theme/app_typography.dart';
 import 'theme/flettra_colors.dart';
 import 'theme/theme_controller.dart';
+import 'widgets/launch/launch_timeline.dart' show LaunchColors;
 import 'widgets/motion.dart';
 
 class FlettraApp extends StatefulWidget {
@@ -59,7 +61,7 @@ class _FlettraAppState extends State<FlettraApp> {
     // device token is what stops this account's notifications reaching here.
     unawaited(PushService.instance.stop(tellServer: false));
     _navigatorKey.currentState?.pushAndRemoveUntil(
-      fadeThroughRoute(const OnboardingScreen()),
+      fadeThroughRoute(const LoginScreen(launch: true)),
       (route) => false,
     );
   }
@@ -106,16 +108,26 @@ class _FlettraAppState extends State<FlettraApp> {
   }
 }
 
-/// Shown while the session is being resolved. Takes its colours from the theme
-/// so it does not flash white on a device in dark mode.
+/// Shown while the session is being resolved.
+///
+/// The first frames ([loader] false, while the stored session is read) are
+/// the plain launch canvas in every theme, the same colour as the native
+/// launch screen, so a signed-out launch goes straight into the launch
+/// sequence with nothing in between. Once a stored session is found and is
+/// being checked, the bike rides as before: on the launch canvas in Daylight,
+/// on the dark surface in Nightshift so it does not flash white.
 class _Splash extends StatelessWidget {
-  const _Splash();
+  const _Splash({this.loader = true});
+
+  final bool loader;
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: context.c.surface,
-      body: const Center(child: BikeLoader()),
+      backgroundColor:
+          loader && dark ? context.c.surface : LaunchColors.background,
+      body: loader ? const Center(child: BikeLoader()) : null,
     );
   }
 }
@@ -128,11 +140,14 @@ class AuthCheck extends StatefulWidget {
 }
 
 /// Where a launch ends up once the stored session has been checked.
-enum _Gate { checking, signedOut, onboarding, admin, home }
+/// [checking]: reading the stored session (local, a few ms); [verifying]: a
+/// session is stored and the profile is being fetched.
+enum _Gate { checking, verifying, signedOut, onboarding, admin, home }
 
 class _AuthCheckState extends State<AuthCheck> {
   final AuthService _authService = AuthService();
   _Gate _gate = _Gate.checking;
+  bool _precached = false;
 
   @override
   void initState() {
@@ -142,10 +157,23 @@ class _AuthCheckState extends State<AuthCheck> {
     _resolve();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Decode the logo now, alongside the session check, so it is ready
+    // before it falls into view.
+    if (!_precached) {
+      _precached = true;
+      precacheImage(const AssetImage('assets/branding/logo_mark.png'), context)
+          .catchError((Object _) {});
+    }
+  }
+
   Future<void> _resolve() async {
     var gate = _Gate.signedOut;
     try {
       if (await _authService.isAuthenticated()) {
+        if (mounted) setState(() => _gate = _Gate.verifying);
         gate = await _gateForStoredSession();
       }
     } catch (_) {
@@ -182,7 +210,8 @@ class _AuthCheckState extends State<AuthCheck> {
       child: KeyedSubtree(
         key: ValueKey<_Gate>(_gate),
         child: switch (_gate) {
-          _Gate.checking => const _Splash(),
+          _Gate.checking => const _Splash(loader: false),
+          _Gate.verifying => const _Splash(),
           _Gate.signedOut => const OnboardingScreen(),
           _Gate.onboarding => const OnboardingScreen(isPostAuth: true),
           _Gate.admin => const AdminDashboardScreen(),
