@@ -4,7 +4,7 @@ import '../theme/app_typography.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../utils/snackbar_helper.dart';
-import '../widgets/chat_widget.dart';
+import '../widgets/group_chat_page.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
 import '../widgets/motion.dart';
@@ -14,7 +14,12 @@ import '../widgets/add_members_sheet.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
-  const GroupDetailsScreen({super.key, required this.groupId});
+
+  /// True when opened from the circle's own chat header: the chat is right
+  /// underneath, so the "Group Chat" card goes back to it.
+  final bool chatBelow;
+
+  const GroupDetailsScreen({super.key, required this.groupId, this.chatBelow = false});
 
   @override
   State<GroupDetailsScreen> createState() => _GroupDetailsScreenState();
@@ -380,11 +385,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: 24),
                   if (isMember) ...[
                     _actionCard(Icons.chat_bubble_outline_rounded, 'Group Chat', 'Message everyone', () {
-                      Navigator.push(context, fadeThroughRoute(Scaffold(
-                        backgroundColor: context.c.surface,
-                        appBar: AppBar(title: Text('Group Chat', style: AppTypography.dmSans(fontWeight: FontWeight.w800)), backgroundColor: context.c.surface, elevation: 0),
-                        body: ChatWidget(groupId: widget.groupId, title: 'Chat'),
-                      )));
+                      if (widget.chatBelow) {
+                        Navigator.pop(context);
+                        return;
+                      }
+                      Navigator.push(context, GroupChatPage.route(widget.groupId, name: _group?['name']?.toString()));
                     }),
                     const SizedBox(height: 8),
                     _actionCard(Icons.directions_car_rounded, 'Plan a Ride', 'Create a ride with this group', () {

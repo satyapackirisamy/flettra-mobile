@@ -30,10 +30,53 @@ void main() {
       );
     });
 
-    test('a circle chat message opens the circle', () {
+    test('a circle chat message opens the circle with its chat', () {
       expect(
         pushTargetFor({'type': 'chat_message', 'groupId': 'g1'}),
-        const PushTarget(PushDestination.group, 'g1'),
+        const PushTarget(PushDestination.groupChat, 'g1'),
+      );
+      // A buddy or ride chat key still wins over a circle, as before.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'buddyId': 'u1', 'groupId': 'g1'}),
+        const PushTarget(PushDestination.buddyChat, 'u1'),
+      );
+      expect(
+        pushTargetFor({'type': 'chat_message', 'rideId': 'r1', 'groupId': 'g1'}),
+        const PushTarget(PushDestination.rideChat, 'r1'),
+      );
+    });
+
+    test('other pushes naming a circle still open the circle page', () {
+      for (final type in ['system', 'ride_request', 'group_invite', '']) {
+        expect(
+          pushTargetFor({'type': type, 'groupId': 'g2'}),
+          const PushTarget(PushDestination.group, 'g2'),
+          reason: type,
+        );
+      }
+      expect(
+        pushTargetFor({'groupId': 'g3'}),
+        const PushTarget(PushDestination.group, 'g3'),
+      );
+    });
+
+    test('circle notifications by related id keep their targets', () {
+      // A circle join request or "added to a circle" carries the circle as
+      // its related id, not as groupId: unchanged, still the list.
+      expect(
+        pushTargetFor({'type': 'system', 'relatedId': 'g4'}),
+        const PushTarget(PushDestination.notifications),
+      );
+      expect(
+        pushTargetFor({'type': 'ride_request', 'relatedId': 'g4'}),
+        const PushTarget(PushDestination.notifications),
+      );
+    });
+
+    test('a blank circle id does not open a chat', () {
+      expect(
+        pushTargetFor({'type': 'chat_message', 'groupId': '  '}),
+        const PushTarget(PushDestination.notifications),
       );
     });
 

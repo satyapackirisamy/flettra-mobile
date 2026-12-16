@@ -14,6 +14,8 @@ import '../screens/post_detail_screen.dart';
 import '../screens/ride_details_screen.dart';
 import '../screens/settle_up_screen.dart';
 import '../utils/push_routing.dart';
+import '../utils/push_tap_queue.dart';
+import '../widgets/group_chat_page.dart';
 import '../widgets/motion.dart';
 import '../screens/group_live_map_screen.dart';
 import 'api_service.dart';
@@ -24,11 +26,14 @@ import 'notification_service.dart';
 /// shown while the app is open, and where a tapped notification leads.
 ///
 /// The lifecycle follows the session rather than the app:
-///  * [init] runs once at launch and only brings Firebase up.
-///  * [start] runs when a signed-in rider reaches the main screen. It asks for
-///    permission and tells the server which device to push to.
+///  * [init] runs once at launch: it brings Firebase up and starts hearing
+///    tapped notifications, the one that launched the app included. It asks
+///    for nothing.
+///  * [start] runs when a signed-in rider reaches the main screen
+///    (`MainScreen.initState`). It first opens a tap held until then, then
+///    asks for permission and tells the server which device to push to.
 ///  * [stop] runs at sign-out so the phone stops receiving that account's
-///    notifications.
+///    notifications, and drops a held tap.
 ///
 /// Nothing here is allowed to break the app. Firebase being unavailable — a
 /// missing config file, no Play services, a simulator without APNs — leaves the
@@ -46,8 +51,10 @@ class PushService {
 
   bool _ready = false;
   bool _started = false;
-  bool _launchTapChecked = false;
   String? _token;
+
+  /// A tap that came before it could be opened; see [PushTapQueue].
+  final PushTapQueue<RemoteMessage> _taps = PushTapQueue<RemoteMessage>();
 
   /// Brings Firebase up. Call once, before `runApp`.
   Future<void> init() async {
@@ -57,6 +64,21 @@ class PushService {
       _ready = true;
     } catch (e) {
       debugPrint('[Push] Firebase unavailable, push is off: $e');
+      return;
+    }
+    _listenForTaps();
+  }
+
+  /// Hears taps from the start, so none is lost while the app is still
+  /// coming up or before the rider has signed in. Neither call asks the
+  /// rider for anything.
+  void _listenForTaps() {
+    try {
+      _tapSub ??= FirebaseMessaging.onMessageOpenedApp.listen(_onTap);
+      // Not awaited: runApp must not wait on it.
+      unawaited(_readLaunchTap());
+    } catch (e) {
+      debugPrint('[Push] could not listen for taps: $e');
     }
   }
 
@@ -68,10 +90,14 @@ class PushService {
     if (!_ready || _started) return;
     _started = true;
 
+    // Before permission and the token: a tapped notification must not wait
+    // on the network.
+    _openHeldTap();
+
     final messaging = FirebaseMessaging.instance;
 
     _foregroundSub ??= FirebaseMessaging.onMessage.listen(_showBanner);
-    _tapSub ??= FirebaseMessaging.onMessageOpenedApp.listen(_open);
+    _tapSub ??= FirebaseMessaging.onMessageOpenedApp.listen(_onTap);
 
     try {
       final settings = await messaging.requestPermission();
@@ -92,8 +118,6 @@ class PushService {
     } catch (e) {
       debugPrint('[Push] could not register this device: $e');
     }
-
-    await _openLaunchTap(messaging);
   }
 
   /// Stops pushes for the account being signed out.
@@ -102,6 +126,8 @@ class PushService {
   /// would be rejected. Deleting the token on the device is enough in that
   /// case — the server drops a token the first time a push to it bounces.
   Future<void> stop({bool tellServer = true}) async {
+    // Whatever was tapped belongs to the account going away.
+    _taps.clear();
     if (!_ready || !_started) return;
     _started = false;
 
@@ -175,15 +201,39 @@ class PushService {
   }
 
   /// The notification that launched the app from cold, if there was one.
-  Future<void> _openLaunchTap(FirebaseMessaging messaging) async {
-    if (_launchTapChecked) return;
-    _launchTapChecked = true;
+  Future<void> _readLaunchTap() async {
     try {
-      final message = await messaging.getInitialMessage();
-      if (message != null) _open(message);
+      final message = await FirebaseMessaging.instance.getInitialMessage();
+      if (message != null) _onTap(message);
     } catch (e) {
       debugPrint('[Push] could not read the launch notification: $e');
     }
+  }
+
+  /// A notification in the system tray was tapped (or launched the app).
+  void _onTap(RemoteMessage message) {
+    // The same tap may be heard twice: as the launch tap and as "opened".
+    if (!_taps.accept(message.messageId)) return;
+    // Signed out: there is nothing behind sign-in to open. Hold it, so it
+    // opens once the rider is signed in again, within a few minutes.
+    if (!_started || _navigatorKey?.currentState == null) {
+      _taps.hold(message);
+      if (_started) _openHeldTap();
+      return;
+    }
+    _open(message);
+  }
+
+  /// Opens a held tap once the main screen is built: [start] runs from its
+  /// `initState`, while the navigator is still mid-build.
+  void _openHeldTap() {
+    if (!_taps.hasPending) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_started || _navigatorKey?.currentState == null) return;
+      final message = _taps.take();
+      if (message != null) _open(message);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _open(RemoteMessage message) {
@@ -199,6 +249,10 @@ class PushService {
       navigator.push(slideUpRoute(GroupLiveMapScreen(rideId: id)));
       return;
     }
+    if (target.destination == PushDestination.groupChat) {
+      _openGroupChat(navigator, id);
+      return;
+    }
     final Widget screen = switch (target.destination) {
       PushDestination.buddyChat => ChatScreen(buddy: {
           'id': id,
@@ -212,8 +266,31 @@ class PushService {
       PushDestination.buddies => const BuddiesScreen(),
       PushDestination.notifications => const NotificationsScreen(),
       // Handled above.
-      PushDestination.liveMap || PushDestination.none => const SizedBox.shrink(),
+      PushDestination.liveMap ||
+      PushDestination.groupChat ||
+      PushDestination.none =>
+        const SizedBox.shrink(),
     };
     navigator.push(fadeThroughRoute(screen));
+  }
+
+  /// The circle's page with its chat on top, so Back leads to the circle.
+  /// The chat does not wait for the circle's page to load.
+  void _openGroupChat(NavigatorState navigator, String groupId) {
+    // Already reading this circle's chat: a second copy would only stack.
+    if (_topRouteName(navigator) == GroupChatPage.routeNameFor(groupId)) return;
+    navigator.push(fadeThroughRoute(GroupDetailsScreen(groupId: groupId)));
+    navigator.push(GroupChatPage.route(groupId));
+  }
+
+  /// The name of the page in front. The predicate stops at once, so nothing
+  /// is popped.
+  static String? _topRouteName(NavigatorState navigator) {
+    String? name;
+    navigator.popUntil((route) {
+      name = route.settings.name;
+      return true;
+    });
+    return name;
   }
 }

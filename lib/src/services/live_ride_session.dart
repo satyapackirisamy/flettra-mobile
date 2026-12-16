@@ -13,6 +13,7 @@ import 'api_live.dart';
 import 'api_service.dart';
 import 'auth_service.dart';
 import 'live_socket.dart';
+import 'rides_changed.dart';
 
 /// A point in degrees.
 typedef LivePoint = ({double lat, double lng});
@@ -840,6 +841,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     _sync();
     if (changed) notifyListeners();
+    // A ride that ended or was deleted elsewhere drops out of the lists.
+    if (changed && _ended.contains(status)) notifyRidesChanged();
     unawaited(refresh());
   }
 

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flettra_mobile/src/screens/ride_details_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
+import 'package:flettra_mobile/src/widgets/live/ride_chat_page.dart';
 import 'package:flettra_mobile/src/widgets/ride/ride_bar_kind.dart';
 
 const _rideId = 'ride-1';
@@ -23,6 +24,7 @@ class _FakeServer implements HttpClientAdapter {
     this.joinStatus = 200,
     this.joinMessage,
     this.signedOut = false,
+    this.failRideLoads = 0,
   });
 
   Map<String, dynamic> ride;
@@ -35,6 +37,10 @@ class _FakeServer implements HttpClientAdapter {
   /// The profile call is refused, as for someone who opened a share link
   /// without signing in.
   bool signedOut;
+
+  /// How many reads of the ride fail before one goes through.
+  int failRideLoads;
+  int rideLoads = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -54,7 +60,13 @@ class _FakeServer implements HttpClientAdapter {
       myRequest = {'id': 'req-9', 'status': 'pending'};
       return _ok(myRequest);
     }
-    if (path == '/rides/$_rideId') return _ok(ride);
+    if (path == '/rides/$_rideId') {
+      rideLoads++;
+      if (rideLoads <= failRideLoads) {
+        return _json(500, {'message': 'Internal server error'});
+      }
+      return _ok(ride);
+    }
     if (path == '/rides/$_rideId/requests') return _ok(<dynamic>[]);
     if (path == '/rides/my-request/$_rideId') return _ok(myRequest);
     return _json(404, {'message': 'no such route in this test: $path'});
@@ -122,17 +134,88 @@ void main() {
     ApiService.wakeRetryPause = const Duration(seconds: 2);
   });
 
-  Future<void> show(WidgetTester tester, _FakeServer server) async {
+  Future<void> show(WidgetTester tester, _FakeServer server,
+      {bool openChat = false}) async {
     ApiService.debugAdapter = server;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light,
-      home: const RideDetailsScreen(rideId: _rideId),
+      home: RideDetailsScreen(rideId: _rideId, openChat: openChat),
     ));
     await tester.pumpAndSettle();
   }
+
+  group('opened for its chat', () {
+    final member = [
+      {'id': _meId, 'name': 'Me Rider'},
+    ];
+
+    // The chat marks itself read as it closes: let that request finish.
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a member gets the chat once the ride loads', (tester) async {
+      await show(tester, _FakeServer(ride: _ride(passengers: member)),
+          openChat: true);
+      expect(find.byType(RideChatPage), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('a failed first load is tried again, then the chat opens',
+        (tester) async {
+      final server = _FakeServer(ride: _ride(passengers: member), failRideLoads: 2);
+      await show(tester, server, openChat: true);
+      expect(find.byType(RideChatPage), findsNothing);
+      expect(server.rideLoads, 1);
+
+      await tester.pump(const Duration(milliseconds: 1600));
+      await tester.pumpAndSettle();
+      expect(server.rideLoads, 2);
+      expect(find.byType(RideChatPage), findsNothing);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(server.rideLoads, 3);
+      expect(find.byType(RideChatPage), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('the retries are bounded', (tester) async {
+      final server = _FakeServer(ride: _ride(passengers: member), failRideLoads: 99);
+      await show(tester, server, openChat: true);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      expect(server.rideLoads, 3);
+      expect(find.byType(RideChatPage), findsNothing);
+    });
+
+    testWidgets('someone not in the ride never gets its chat', (tester) async {
+      final server = _FakeServer(ride: _ride());
+      await show(tester, server, openChat: true);
+      expect(find.byType(RideChatPage), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      // Loaded and not a member: nothing is tried again.
+      expect(server.rideLoads, 1);
+      expect(find.byType(RideChatPage), findsNothing);
+    });
+
+    testWidgets('a page not asked for its chat does not open it',
+        (tester) async {
+      final server = _FakeServer(ride: _ride(passengers: member), failRideLoads: 1);
+      await show(tester, server);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(server.rideLoads, 1);
+      expect(find.byType(RideChatPage), findsNothing);
+    });
+  });
 
   group('bottom bar', () {
     testWidgets('a stranger who can ask sees the price and Request to join',

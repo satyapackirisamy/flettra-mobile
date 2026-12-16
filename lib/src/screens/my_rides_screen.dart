@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -66,12 +67,19 @@ class _MyRidesScreenState extends State<MyRidesScreen>
   @override
   void initState() {
     super.initState();
+    ridesChanged.addListener(_onRidesChanged);
     _load();
     _loadMyId();
   }
 
+  /// A ride changed somewhere else: reload. What is on screen stays.
+  void _onRidesChanged() {
+    if (mounted) _load();
+  }
+
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _tabs.dispose();
     super.dispose();
   }

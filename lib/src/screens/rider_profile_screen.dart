@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -108,11 +109,19 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     // Made here, not on first use: a page that never shows its tabs (a rider
     // who is gone) must still have something to dispose.
     _tabs = TabController(length: 4, vsync: this);
+    ridesChanged.addListener(_onRidesChanged);
     _load();
+  }
+
+  /// A ride changed somewhere else: reload the hosted and shared rides,
+  /// quietly.
+  void _onRidesChanged() {
+    if (mounted) _loadStats();
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _tabs.dispose();
     super.dispose();
   }

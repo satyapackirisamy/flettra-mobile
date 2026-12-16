@@ -7,7 +7,6 @@ import '../theme/flettra_colors.dart';
 import '../services/auth_service.dart';
 import 'buddy_requests_screen.dart';
 import 'chat_screen.dart';
-import 'chats_screen.dart' show UnreadBadge;
 import 'rider_profile_screen.dart';
 import '../utils/api_errors.dart';
 import '../utils/snackbar_helper.dart';
@@ -15,6 +14,7 @@ import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
+import '../widgets/unread_badge.dart';
 
 /// Your buddies as a list: search, pending requests, and a message button
 /// beside every name.

@@ -19,6 +19,9 @@ enum PushDestination {
   /// A circle's page; the id is the group.
   group,
 
+  /// A circle's page with its group chat open on top; the id is the group.
+  groupChat,
+
   /// A feed post with its comments; the id is the post.
   post,
 
@@ -109,10 +112,17 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
   final rideId = read('rideId');
   if (rideId != null) return PushTarget(PushDestination.rideChat, rideId);
 
-  final groupId = read('groupId');
-  if (groupId != null) return PushTarget(PushDestination.group, groupId);
-
   final type = read('type') ?? '';
+
+  // A circle chat message opens that circle's chat; anything else naming a
+  // circle opens the circle's page.
+  final groupId = read('groupId');
+  if (groupId != null) {
+    return PushTarget(
+        type == 'chat_message' ? PushDestination.groupChat : PushDestination.group,
+        groupId);
+  }
+
   if (type == 'buddy_request' || type == 'buddy_accepted') {
     return const PushTarget(PushDestination.buddies);
   }

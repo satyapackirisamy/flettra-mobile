@@ -16,6 +16,7 @@ import '../services/api_live.dart';
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
+import '../services/rides_changed.dart';
 import '../services/session.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
@@ -163,6 +164,18 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   /// Whether this page can be seen: false under another full page.
   bool _visible = true;
 
+  /// The chat was asked for ([RideDetailsScreen.openChat]) and has not been
+  /// opened yet. Kept through failed loads; see [_openChatIfAsked].
+  late bool _chatPending = widget.openChat;
+
+  /// Reloads after a failed first load while the chat is still asked for.
+  static const List<Duration> _chatRetryDelays = [
+    Duration(milliseconds: 1500),
+    Duration(seconds: 4),
+  ];
+  int _chatRetries = 0;
+  Timer? _chatRetry;
+
   String _displayName(Map<String, dynamic>? user, [String fallback = 'User']) =>
       userName(user, fallback: fallback);
 
@@ -194,6 +207,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   @override
   void dispose() {
+    _chatRetry?.cancel();
     _live.removeListener(_tieToLive);
     WidgetsBinding.instance.removeObserver(this);
     _live.unblockFloat(this);
@@ -349,23 +363,41 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       }
     }
     await _fetchRideDetails();
-    _openChatIfAsked();
   }
 
-  /// Runs once, after the first load. Only someone in the ride gets its chat,
-  /// the same people the Chat tile is shown to.
+  /// Runs after every load that reached the ride, until the chat has been
+  /// opened once. Only someone in the ride gets its chat, the same people
+  /// the Chat tile is shown to.
   void _openChatIfAsked() {
-    if (!widget.openChat || !mounted) return;
+    if (!_chatPending || !mounted) return;
     if (_ride == null) return;
-    if (!_isHost && !_isMember) return;
+    if (!_isHost && !_isMember) {
+      // Signed in and not in the ride: the chat is not theirs. Without
+      // knowing who is signed in, a later load may still tell.
+      if (_userId != null) _chatPending = false;
+      return;
+    }
+    _chatPending = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openRideChat();
+      if (mounted && !_chatOpen) _openRideChat();
+    });
+  }
+
+  /// The ride never loaded and the chat is still asked for: try again a
+  /// couple of times, a little later each time, while the page is open.
+  void _retryForChat() {
+    if (!_chatPending || !mounted || _ride != null) return;
+    if (_chatRetry?.isActive ?? false) return;
+    if (_chatRetries >= _chatRetryDelays.length) return;
+    _chatRetry = Timer(_chatRetryDelays[_chatRetries++], () {
+      if (mounted && _chatPending && _ride == null) _reloadRide();
     });
   }
 
   Future<void> _fetchRideDetails() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
+    var loaded = false;
     try {
       final response = await _apiService.getRideDetails(widget.rideId, shareToken: widget.shareToken);
       final ride = response.data;
@@ -375,6 +407,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         _ride = ride;
         if (!_chatOpen) _unreadChat = unreadChatCountOf(ride);
       });
+      loaded = true;
 
       final inRide = _isHost || _isMember;
       // Without knowing who I am, "not a member" means nothing: say nothing
@@ -415,6 +448,12 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       debugPrint('Error fetching ride details: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
+      // A chat push or notification row asked for the chat.
+      if (loaded) {
+        _openChatIfAsked();
+      } else {
+        _retryForChat();
+      }
     }
   }
 
@@ -532,6 +571,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   Future<bool> _sendJoinRequest() async {
     try {
       final res = await _apiService.requestJoinRide(widget.rideId);
+      notifyRidesChanged();
       if (!mounted) return true;
       // Optimistically mark as sent so button updates immediately
       setState(() => _userRequest = (res.data is Map) ? (res.data as Map).cast<String, dynamic>() : {'status': 'pending'});
@@ -549,6 +589,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   Future<void> _handleRequest(String requestId, String status) async {
     try {
       await _apiService.handleRideRequest(requestId, status);
+      notifyRidesChanged();
       _fetchRideDetails();
     } catch (e) {
       if (!mounted) return;
@@ -621,6 +662,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         );
         if (confirmed == true) {
           await _apiService.deleteRide(widget.rideId);
+          notifyRidesChanged();
           if (mounted) {
             Navigator.pop(context);
             showSuccess(context, 'Ride deleted');
@@ -630,6 +672,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           return false;
         }
       }
+      notifyRidesChanged();
       _fetchRideDetails();
       return true;
     } catch (e) {

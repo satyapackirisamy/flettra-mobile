@@ -281,6 +281,8 @@ class ApiService {
   Future<Response> addGroupMembers(String id, List<String> userIds) =>
       _dio.post('/groups/$id/members', data: {'userIds': userIds});
   Future<Response> leaveGroup(String id, String userId) => _dio.delete('/groups/$id/members/$userId');
+  /// `POST /groups/:id/chat/read`. Marks the circle's chat read up to now.
+  Future<Response> markGroupChatRead(String id) => _dio.post('/groups/$id/chat/read');
   Future<Response> respondToGroupRequest(String groupId, String requestId, String status) => _dio.put('/groups/requests/$requestId', data: {'status': status});
 
   // Chat

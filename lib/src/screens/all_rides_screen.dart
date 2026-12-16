@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/ride_locator.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -69,7 +70,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   @override
   void initState() {
     super.initState();
+    ridesChanged.addListener(_onRidesChanged);
     _fetch();
+  }
+
+  @override
+  void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
+    super.dispose();
+  }
+
+  /// A ride changed somewhere else: reload what is on screen, quietly.
+  void _onRidesChanged() {
+    if (mounted) _fetch(showSkeleton: false);
   }
 
   // ─── Data ───────────────────────────────────────────────────────────────────

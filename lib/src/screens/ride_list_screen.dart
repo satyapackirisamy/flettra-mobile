@@ -10,6 +10,7 @@ import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/notification_service.dart';
 import '../services/ride_locator.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -97,11 +98,18 @@ class RideListScreenState extends State<RideListScreen> {
       final page = _heroPages.page;
       if (page != null) _heroPage.value = page.round();
     });
+    ridesChanged.addListener(_onRidesChanged);
     _fetchRides();
+  }
+
+  /// A ride changed somewhere else: reload what is on screen, quietly.
+  void _onRidesChanged() {
+    if (mounted) _fetchRides(showSkeleton: false);
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _scroll.dispose();
     _collapsed.dispose();
     _heroPages.dispose();

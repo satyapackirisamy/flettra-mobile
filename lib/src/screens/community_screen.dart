@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/circle_row.dart';
 import '../widgets/motion.dart';
+import '../widgets/unread_badge.dart';
 import 'buddies_screen.dart';
 import 'chats_screen.dart';
 import 'groups_screen.dart';
@@ -35,17 +40,74 @@ class _CommunityScreenState extends State<CommunityScreen>
 
   int _unreadNotifications = 0;
   int _unreadChats = 0;
+  int _unreadCircles = 0;
+
+  /// Set once the Circles list has been built and reports its own total.
+  /// Until then, which is until the tab is first opened, this page keeps the
+  /// tab's count itself.
+  bool _circlesReporting = false;
+  LiveSocket? _circlesLive;
+  Timer? _circlesDebounce;
 
   @override
   void initState() {
     super.initState();
     _fetchUnreadCount();
+    _fetchCirclesTotal();
+    _listenForCircles();
   }
 
   @override
   void dispose() {
+    _circlesDebounce?.cancel();
+    _circlesLive?.close();
     _tabs.dispose();
     super.dispose();
+  }
+
+  void _setUnreadCircles(int count) {
+    if (mounted && count != _unreadCircles) {
+      setState(() => _unreadCircles = count);
+    }
+  }
+
+  /// The Circles tab's count before its list exists: the tab bar only builds
+  /// the tab that is showing, so the list cannot report it yet.
+  Future<void> _fetchCirclesTotal() async {
+    try {
+      final res = await _api.getMyGroups();
+      final list = res.data is List ? res.data as List : const [];
+      if (!_circlesReporting) _setUnreadCircles(circlesUnreadTotal(list));
+    } catch (_) {}
+  }
+
+  /// Keeps that count live (`circleUpdated`) until the list takes over.
+  Future<void> _listenForCircles() async {
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted || _circlesReporting) {
+      live.close();
+      return;
+    }
+    live.socket.on('circleUpdated', (_) {
+      _circlesDebounce?.cancel();
+      _circlesDebounce = Timer(const Duration(milliseconds: 400), () {
+        if (mounted && !_circlesReporting) _fetchCirclesTotal();
+      });
+    });
+    live.start();
+    _circlesLive = live;
+  }
+
+  void _onCirclesReport(int count) {
+    if (!_circlesReporting) {
+      _circlesReporting = true;
+      // The list has a socket of its own now.
+      _circlesDebounce?.cancel();
+      _circlesLive?.close();
+      _circlesLive = null;
+    }
+    _setUnreadCircles(count);
   }
 
   Future<void> _fetchUnreadCount() async {
@@ -82,7 +144,10 @@ class _CommunityScreenState extends State<CommunityScreen>
                       }
                     },
                   ),
-                  const GroupsScreen(embedded: true),
+                  GroupsScreen(
+                    embedded: true,
+                    onUnreadCircles: _onCirclesReport,
+                  ),
                 ],
               ),
             ),
@@ -190,7 +255,20 @@ class _CommunityScreenState extends State<CommunityScreen>
             ],
           ),
         ),
-        const Tab(height: AppTouch.iosMin, text: 'Circles'),
+        Tab(
+          height: AppTouch.iosMin,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Circles'),
+              // Every unread message across the rider's circles.
+              if (_unreadCircles > 0) ...[
+                const SizedBox(width: AppSpacing.xs - 2),
+                UnreadBadge(count: _unreadCircles),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }

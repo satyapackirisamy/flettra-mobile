@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
+import '../services/rides_changed.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
@@ -257,6 +258,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
         ..._meetingPointFields,
         ..._routeFields,
       });
+      notifyRidesChanged();
       if (mounted) setState(() => _saved = true);
       return true;
     } on DioException catch (e) {
@@ -333,6 +335,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
       setState(() => _isLoading = true);
       try {
         await _apiService.deleteRide(widget.ride['id'] as String);
+        notifyRidesChanged();
         if (mounted) {
           Navigator.of(context).popUntil((r) => r.isFirst);
           ScaffoldMessenger.of(context).showSnackBar(

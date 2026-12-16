@@ -8,6 +8,7 @@ import '../services/api_account.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/cloudinary_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -75,11 +76,23 @@ class _ProfileScreenState extends State<ProfileScreen>
     // fetches fresh from the server — never from a stale in-memory entry.
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
+    ridesChanged.addListener(_onRidesChanged);
     _fetch();
+  }
+
+  /// A ride changed somewhere else: reload the Rides tab and the counts,
+  /// keeping the rest of the page as it is.
+  void _onRidesChanged() {
+    if (!mounted) return;
+    _loadStats();
+    _apiService.getMyRides().then((res) {
+      if (mounted) setState(() => _myRides = _parseList(res.data));
+    }).catchError((_) {});
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _tabController.dispose();
     super.dispose();
   }

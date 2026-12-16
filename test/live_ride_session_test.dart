@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flettra_mobile/src/services/live_ride_session.dart';
+import 'package:flettra_mobile/src/services/rides_changed.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -553,5 +554,23 @@ void main() {
       expect(session.sos, hasLength(1));
     });
 
+  });
+
+  group('ride lists', () {
+    test('a ride deleted elsewhere tells the lists once', () async {
+      await session.start();
+      await settle();
+      final before = ridesChanged.value;
+      // The server's list no longer has a deleted ride.
+      myRides = [];
+      channels.single.receive('rideStatus', {'rideId': 'ride-1', 'status': 'deleted'});
+      await settle();
+      expect(ridesChanged.value, before + 1);
+
+      // The same status again is not news.
+      session.noteStatus('ride-1', 'deleted');
+      await settle();
+      expect(ridesChanged.value, before + 1);
+    });
   });
 }

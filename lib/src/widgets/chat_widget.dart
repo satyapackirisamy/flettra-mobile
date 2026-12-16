@@ -69,6 +69,7 @@ class _ChatWidgetState extends State<ChatWidget> {
       LiveRideSession.instance.readingChat(this, rideId);
       _markRead();
     }
+    if (widget.groupId != null) _markRead();
     _setupChat();
   }
 
@@ -80,6 +81,9 @@ class _ChatWidgetState extends State<ChatWidget> {
       // Messages that came in while this was open have been read too.
       _markRead();
     }
+    // A circle's too: what came in while it was open has been read.
+    _groupReadTimer?.cancel();
+    if (widget.groupId != null) _markRead();
     _outboxTimeout?.cancel();
     _live?.close();
     _msgCtrl.dispose();
@@ -91,8 +95,32 @@ class _ChatWidgetState extends State<ChatWidget> {
   /// ride page starts again from zero. Quietly: a miss only leaves a count.
   void _markRead() {
     final rideId = widget.rideId;
-    if (rideId == null) return;
-    _apiService.markRideChatRead(rideId).catchError((_) {});
+    if (rideId != null) {
+      _apiService.markRideChatRead(rideId).catchError((_) {});
+      return;
+    }
+    // A circle's chat keeps its own marker, for the count on the Circles
+    // list. Just as quiet: an old server without the route only leaves it.
+    final groupId = widget.groupId;
+    if (groupId == null) return;
+    _apiService.markGroupChatRead(groupId).then((_) {}, onError: (_) {});
+  }
+
+  Timer? _groupReadTimer;
+
+  /// Someone wrote in the circle while its chat is open and in front: read,
+  /// so the list behind it shows no count for it. A burst costs one call.
+  void _markGroupReadSoon() {
+    if (widget.groupId == null) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (WidgetsBinding.instance.lifecycleState != null &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _groupReadTimer?.cancel();
+    _groupReadTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _markRead();
+    });
   }
 
   Future<void> _setupChat() async {
@@ -182,6 +210,7 @@ class _ChatWidgetState extends State<ChatWidget> {
       }
     });
     if (stick) _scrollToBottom();
+    if (chatSenderId(data) != _userId) _markGroupReadSoon();
   }
 
   bool get _atBottom {

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../services/api_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -64,11 +65,18 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    ridesChanged.addListener(_onRidesChanged);
     _load();
+  }
+
+  /// A ride changed somewhere else: refresh "Rides going here", quietly.
+  void _onRidesChanged() {
+    if (mounted) _load(quiet: true);
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _scroll.dispose();
     super.dispose();
   }
