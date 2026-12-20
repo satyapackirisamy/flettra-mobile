@@ -45,6 +45,14 @@ dependencies:
   # together. Drop this line once `pdf` allows a newer archive.
   image: ">=4.5.0 <4.11.0"
   emoji_picker_flutter: ^4.4.0
+  # Ride talk (push-to-talk on a ride): `record` captures a short voice clip
+  # while the rider holds the talk button, `just_audio` plays the clips that
+  # arrive, and `audio_session` sets the phone's audio up for voice and tells
+  # the app about calls and headsets. record stays on 6.x: 7.x needs a newer
+  # Flutter than this app builds with.
+  record: ^6.2.1
+  just_audio: ^0.10.6
+  audio_session: ^0.2.4
 
 dev_dependencies:
   flutter_test:
