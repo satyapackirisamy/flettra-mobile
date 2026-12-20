@@ -64,12 +64,16 @@
     <li><strong>Ride information:</strong> Origin, destination, travel dates, vehicle type, estimated budget per seat.</li>
     <li><strong>Posts and media:</strong> Photos, text content you share in the feed.</li>
     <li><strong>Payment information:</strong> Subscription plan details processed via Razorpay. We do not store card numbers — payments are handled by Razorpay's PCI-DSS compliant infrastructure.</li>
+    <li><strong>Road hazard reports:</strong> The kind of hazard, an optional short note, and the place you report it at.</li>
+    <li><strong>Vehicle paper dates:</strong> The expiry dates of your insurance, pollution certificate and driving licence, and your next service date or odometer reading, if you choose to add them. We do not collect document numbers or photos of documents.</li>
+    <li><strong>Ride passport:</strong> The stamps you earn from rides you complete on Flettra.</li>
   </ul>
   <p>We collect information automatically:</p>
   <ul>
     <li><strong>Location data:</strong> Real-time GPS coordinates while a ride is active and you have granted location permission. Used solely for live group tracking and nearby POI search.</li>
     <li><strong>Device information:</strong> Device type, operating system version, push notification token (FCM).</li>
     <li><strong>Usage data:</strong> Features used, pages viewed, crash reports.</li>
+    <li><strong>Voice clips (ride talk):</strong> If you join ride talk during a ride, short voice clips of up to 30 seconds are recorded only while you hold or switch on the talk button. They are sent to our server and passed on to the other members of that ride who have ride talk on.</li>
   </ul>
 
   <h2>2. How We Use Your Information</h2>
@@ -82,6 +86,11 @@
     <li>Send push notifications for ride updates, join requests, and community activity.</li>
     <li>Process subscription payments.</li>
     <li>Improve app performance and fix bugs.</li>
+    <li>Pass your ride talk voice clips to the other riders on the same ride.</li>
+    <li>On iPhone, keep your ride group and your lock-screen ride tracker up to date while the app is in the background during a ride.</li>
+    <li>Warn riders about hazards reported on their route.</li>
+    <li>Remind you before your vehicle papers run out.</li>
+    <li>Show the stamps in your ride passport.</li>
   </ul>
 
   <h2>3. Location Data</h2>
@@ -89,27 +98,41 @@
   <ul>
     <li>During live rides to share your position with your ride group.</li>
     <li>To search for nearby points of interest (fuel stations, hotels, mechanics).</li>
+    <li>To place a hazard report you make: at your position if you are sharing it, or at a point you pick on the map.</li>
   </ul>
-  <p>Location is <strong>not</strong> collected in the background when the app is closed or a ride is not active. You can revoke location permission at any time in your device settings.</p>
+  <p><strong>Background location (iPhone).</strong> While a ride you are on is in progress and "Share my location" is on, Flettra keeps sharing your position with your ride group when the app is in the background or your phone is locked. This keeps the group map and your lock-screen ride tracker current. It stops when the ride ends, when you switch off "Share my location", or when you sign out. iPhone shows its location indicator while this is happening.</p>
+  <p><strong>Android.</strong> Location is shared only while the app is open.</p>
+  <p>When no ride is in progress, Flettra does not share your location with other riders and does not track it. If you have allowed location, the app reads your position only while it is open: to put rides near you first and for the nearby searches described above. To name your city it uses your phone's own service first; if the phone has none, the position is sent to a city lookup service (BigDataCloud) for that purpose only. You can switch off sharing for a ride at any time in the live map, or revoke location permission in your device settings.</p>
+  <p>When you complete a ride, we may note that your position at that moment confirmed a passport stamp. We keep only that yes or no, not the position.</p>
 
-  <h2>4. Sharing Your Information</h2>
+  <h2>4. Microphone and Voice</h2>
+  <p>Flettra uses the microphone only when you ask it to:</p>
+  <ul>
+    <li><strong>Ride talk:</strong> while you hold or switch on the talk button. Clips reach only members of the same ride who have joined ride talk. Our server holds a clip in memory for up to 2 minutes, so a rider who briefly loses signal can still hear it, and then discards it. Clips are not saved, not transcribed and not used for anything else.</li>
+    <li><strong>Speaking a trip expense:</strong> while you hold the mic in trip expenses, to turn what you say into text. This uses your phone's built-in speech recognition (Apple on iPhone, Google on Android), which may process the audio on their servers.</li>
+  </ul>
+  <p>Ride talk is off until you join it for a ride, and you can leave it at any time. You can revoke microphone permission in your device settings.</p>
+
+  <h2>5. Sharing Your Information</h2>
   <p>We do not sell your personal data. We share data only as follows:</p>
   <ul>
-    <li><strong>With ride participants:</strong> Your name, profile photo, and live location are visible to members of rides you join.</li>
-    <li><strong>Service providers:</strong> Razorpay (payments), Firebase (push notifications), Google Maps (mapping), OpenStreetMap/Nominatim (POI search), Anthropic Claude API (AI itinerary generation).</li>
+    <li><strong>With ride participants:</strong> Your name, profile photo and live location are visible to members of rides you join. If you use ride talk, your voice clips are heard by members of that ride who have joined it.</li>
+    <li><strong>With other riders:</strong> A hazard you report is shown on the map, with your first name, to signed-in riders who look at that area, including riders near it or whose route passes it, until it expires or is cleared. The stamps you have earned are visible on your profile to riders who can view it. Your vehicle paper dates are visible only to you.</li>
+    <li><strong>Service providers:</strong> Razorpay (payments), Firebase (push notifications), Google Maps (mapping), OpenStreetMap/Nominatim (POI search), Anthropic Claude API (AI itinerary generation), Apple and Google speech recognition (spoken trip expenses).</li>
     <li><strong>Legal requirements:</strong> If required by law or to protect the rights and safety of our users.</li>
   </ul>
 
-  <h2>5. Data Storage and Security</h2>
+  <h2>6. Data Storage and Security</h2>
   <p>Your data is stored on servers hosted in India. We use HTTPS encryption for all data in transit and industry-standard security practices for data at rest. No system is 100% secure; use strong passwords and keep your device secure.</p>
 
-  <h2>6. Data Retention</h2>
+  <h2>7. Data Retention</h2>
   <p>We retain your account data as long as your account is active. You may request deletion of your account and associated data by emailing <a href="mailto:privacy@flettra.com">privacy@flettra.com</a>. Deletion is completed within 30 days.</p>
+  <p>Ride talk voice clips are discarded within 2 minutes and are never stored. Each rider's positions stored during a ride are deleted when the ride ends; the ride itself keeps the host's last shared position, and its rest stop if it ended during a rest. A hazard report stops being shown when it expires or is cleared. Vehicle paper dates are deleted when you remove the vehicle or your account.</p>
 
-  <h2>7. Children's Privacy</h2>
+  <h2>8. Children's Privacy</h2>
   <p>Flettra is not directed at children under 13. We do not knowingly collect personal information from children. If you believe a child has provided us with personal data, contact us immediately.</p>
 
-  <h2>8. Your Rights</h2>
+  <h2>9. Your Rights</h2>
   <p>You have the right to:</p>
   <ul>
     <li>Access the personal data we hold about you.</li>
@@ -117,9 +140,10 @@
     <li>Request deletion of your account and data.</li>
     <li>Withdraw consent for location sharing at any time.</li>
     <li>Opt out of marketing notifications via app settings.</li>
+    <li>Leave ride talk, or withdraw microphone permission, at any time.</li>
   </ul>
 
-  <h2>9. Third-Party Services</h2>
+  <h2>10. Third-Party Services</h2>
   <p>The app integrates third-party services with their own privacy policies:</p>
   <ul>
     <li><a href="https://policies.google.com/privacy">Google Maps</a></li>
@@ -127,12 +151,13 @@
     <li><a href="https://firebase.google.com/support/privacy">Firebase (Google)</a></li>
     <li><a href="https://www.anthropic.com/privacy">Anthropic Claude</a></li>
     <li><a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a></li>
+    <li><a href="https://www.apple.com/legal/privacy/">Apple</a> and <a href="https://policies.google.com/privacy">Google</a> speech recognition (spoken trip expenses)</li>
   </ul>
 
-  <h2>10. Changes to This Policy</h2>
+  <h2>11. Changes to This Policy</h2>
   <p>We may update this policy from time to time. We will notify you of significant changes via the app or email. Continued use of Flettra after changes constitutes acceptance of the updated policy.</p>
 
-  <h2>11. Contact Us</h2>
+  <h2>12. Contact Us</h2>
   <p>Questions about this policy? Contact us:</p>
   <ul>
     <li>Email: <a href="mailto:privacy@flettra.com">privacy@flettra.com</a></li>
@@ -140,7 +165,7 @@
     <li>Address: Flettra, Chennai, Tamil Nadu, India</li>
   </ul>
 
-  <p class="updated">Last updated: June 18, 2026</p>
+  <p class="updated">Last updated: December 20, 2026</p>
 
 </div>
 </body>
