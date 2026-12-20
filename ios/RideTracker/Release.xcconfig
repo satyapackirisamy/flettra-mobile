@@ -1,0 +1,3 @@
+// Pulls FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER into the RideTracker
+// extension so its version always matches the app. No CocoaPods settings.
+#include "../Flutter/Generated.xcconfig"
