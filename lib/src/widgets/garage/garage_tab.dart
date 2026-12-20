@@ -9,6 +9,8 @@ import '../../utils/vehicle.dart';
 import '../motion.dart';
 import '../skeleton.dart';
 import 'garage_source.dart';
+import 'papers_section.dart';
+import 'papers_source.dart';
 import 'vehicle_card.dart';
 import 'vehicle_editor_screen.dart';
 
@@ -20,11 +22,17 @@ class GarageTab extends StatefulWidget {
   const GarageTab({
     super.key,
     required this.source,
+    this.papers,
     this.inNestedScroll = true,
     this.storageKey = 'garage',
   });
 
   final GarageSource source;
+
+  /// The rider's own papers, listed under the vehicles. Only the rider's own
+  /// Garage passes it, on the Garage page and on the You page: papers are
+  /// private, so another rider's profile never does.
+  final PapersSource? papers;
 
   /// Inside a profile's NestedScrollView, the list keeps its first row clear
   /// of the pinned tabs. A test pumps the tab on its own and turns this off.
@@ -127,6 +135,14 @@ class GarageTabState extends State<GarageTab> {
                 : null,
           ),
         ),
+        // The driving licence is the rider's own, bike or no bike.
+        if (widget.papers case final PapersSource papers)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.xl),
+            sliver: SliverToBoxAdapter(
+                child: PapersSection(source: papers, vehicles: const [])),
+          ),
       ]);
     } else {
       body = _scroll(const ValueKey('garage-list'), [
@@ -155,6 +171,11 @@ class GarageTabState extends State<GarageTab> {
                     ),
                   ),
                 ),
+              ),
+            if (widget.papers case final PapersSource papers)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: PapersSection(source: papers, vehicles: vehicles),
               ),
           ]),
         ),
