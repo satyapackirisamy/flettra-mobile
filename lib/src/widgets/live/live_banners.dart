@@ -145,6 +145,78 @@ class LiveLaggingBanner extends StatelessWidget {
   }
 }
 
+/// "Landslide 3 km ahead": the heads-up for the nearest hazard coming up on
+/// the route. Amber; red for a closed road.
+class LiveHazardBanner extends StatelessWidget {
+  const LiveHazardBanner({
+    super.key,
+    required this.title,
+    this.detail,
+    this.closed = false,
+    required this.onShow,
+    required this.onDismiss,
+  });
+
+  final String title;
+
+  /// The rider's note, or who reported it and when.
+  final String? detail;
+
+  /// A closed road: drawn in red.
+  final bool closed;
+
+  /// Opens the hazard's card on the map.
+  final VoidCallback onShow;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final fg = closed ? c.bad : c.warn;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(
+            AppSpacing.sm, AppSpacing.xxs, AppSpacing.xxs, AppSpacing.xxs),
+        decoration: BoxDecoration(
+            color: closed ? c.badWash : c.warnWash, borderRadius: AppRadius.cardR),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: Icon(
+                  closed ? Icons.remove_road_rounded : Icons.warning_amber_rounded,
+                  size: 20,
+                  color: fg),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.callout
+                          .copyWith(color: fg, fontWeight: FontWeight.w700)),
+                  if (detail != null)
+                    Text(detail!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.footnote.copyWith(color: fg)),
+                ],
+              ),
+            ),
+            _BannerAction(label: 'Show', color: fg, onTap: onShow),
+            _BannerClose(color: fg, label: 'Dismiss', onTap: onDismiss),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _BannerAction extends StatelessWidget {
   const _BannerAction({required this.label, required this.color, required this.onTap});
 

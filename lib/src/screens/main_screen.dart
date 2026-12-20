@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../services/live_ride_session.dart';
 import '../services/presence_link.dart';
 import '../services/push_service.dart';
+import '../services/ride_talk.dart';
+import '../services/ride_tracker.dart';
 import '../theme/flettra_colors.dart';
 import '../widgets/live/live_float_window.dart';
 import '../widgets/main_dock.dart';
@@ -91,15 +93,40 @@ class _MainScreenState extends State<MainScreen> {
     // The live ride runs for as long as a rider is signed in and the app is
     // open: this screen is the signed-in app's root.
     unawaited(LiveRideSession.instance.start());
+    // The lock-screen tracker follows the live ride (iOS only).
+    unawaited(RideTracker.instance.start());
+    _trackerTaps = RideTracker.instance.openRide.listen(_openFromTracker);
+    // Ride talk comes back on for a ride the rider had it on for. It only
+    // listens: the microphone waits for the talk button.
+    unawaited(RideTalk.instance.start());
   }
+
+  /// Taps on the lock-screen tracker, which open that ride's live map.
+  StreamSubscription<String>? _trackerTaps;
 
   @override
   void dispose() {
     if (_live == this) _live = null;
     _presence.stop();
+    _trackerTaps?.cancel();
+    RideTracker.instance.stop();
+    RideTalk.instance.stop();
     // Signed out: no GPS, no socket, nothing of the last rider kept.
     LiveRideSession.instance.stop();
     super.dispose();
+  }
+
+  /// The rider tapped the tracker on the lock screen: the ride's live map,
+  /// unless it is already the page in front.
+  void _openFromTracker(String rideId) {
+    if (!mounted || GroupLiveMapScreen.isOnTop(rideId)) return;
+    final navigator = Navigator.maybeOf(context, rootNavigator: true);
+    if (navigator == null) return;
+    final session = LiveRideSession.instance;
+    navigator.push(slideUpRoute(GroupLiveMapScreen(
+      rideId: rideId,
+      ride: session.rideId == rideId ? session.ride : null,
+    )));
   }
 
   static void _openLiveMap(NavigatorState navigator, Map<String, dynamic> ride) {

@@ -19,6 +19,7 @@ import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import '../widgets/passport/passport_entry.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
 import '../widgets/profile/profile_links.dart';
@@ -1008,6 +1009,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
               children: [for (final badge in earned) _BadgePill(badge: badge)],
             ),
           ],
+          RiderPassportRow(userId: widget.userId),
           if (stats.topRoutes.isNotEmpty) ...[
             const _SectionHeader(title: 'Top routes'),
             for (var i = 0; i < stats.topRoutes.length; i++)

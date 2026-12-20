@@ -10,6 +10,7 @@ import 'package:flettra_mobile/src/screens/profile_screen.dart';
 import 'package:flettra_mobile/src/screens/your_stats_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
+import 'package:flettra_mobile/src/widgets/garage/papers_section.dart';
 import 'package:flettra_mobile/src/widgets/you_page_parts.dart';
 
 const _myId = '22222222-2222-4222-8222-222222222222';
@@ -43,6 +44,10 @@ class _FakeServer implements HttpClientAdapter {
     if (path == '/rides/my-rides') return _ok(rides);
     if (path == '/timeline/user/$_myId') return _ok({'posts': [], 'page': 1});
     if (path.startsWith('/users/buddies')) return _ok(<dynamic>[]);
+    if (path == '/users/me/vehicles') return _ok(<dynamic>[]);
+    if (path == '/users/me/papers') {
+      return _ok({'licence': null, 'vehicles': <dynamic>[]});
+    }
     return _json(404, {'message': 'no such route in this test: $path'});
   }
 
@@ -181,6 +186,18 @@ void main() {
     expect(find.text('Upcoming'), findsOneWidget);
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Removed by admin'), findsOneWidget);
+  });
+
+  testWidgets('the Garage tab shows your own papers, as the Garage page does',
+      (tester) async {
+    final server = _FakeServer(user: _user());
+    await show(tester, server);
+    await tester.tap(find.text('Garage').last);
+    await tester.pumpAndSettle();
+
+    expect(server.calls, contains('GET /users/me/papers'));
+    expect(find.byType(PapersSection), findsOneWidget);
+    expect(find.text('Papers'), findsOneWidget);
   });
 
   testWidgets('the stats strip opens Your stats', (tester) async {

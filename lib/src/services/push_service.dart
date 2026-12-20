@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 
 import '../screens/buddies_screen.dart';
 import '../screens/chat_screen.dart';
+import '../screens/garage_screen.dart';
+import '../screens/passport_screen.dart';
 import '../screens/group_details_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/post_detail_screen.dart';
@@ -264,6 +266,8 @@ class PushService {
       PushDestination.group => GroupDetailsScreen(groupId: id),
       PushDestination.post => PostDetailScreen(postId: id),
       PushDestination.buddies => const BuddiesScreen(),
+      PushDestination.garage => const GarageScreen(),
+      PushDestination.passport => const PassportScreen(),
       PushDestination.notifications => const NotificationsScreen(),
       // Handled above.
       PushDestination.liveMap ||

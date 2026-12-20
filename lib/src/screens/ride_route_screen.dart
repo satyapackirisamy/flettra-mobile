@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
+import '../services/api_hazards.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/live_route.dart';
 import '../utils/polyline.dart';
 import '../utils/ride_schedule.dart';
+import '../utils/road_hazard.dart';
+import '../widgets/live/hazard_pins.dart';
 import '../widgets/ride/ride_page_parts.dart';
 
 /// A stop on the way, as the ride page passes it in.
@@ -41,10 +45,16 @@ double? _toDouble(Object? raw) {
 ///
 /// Opened from "See route" on the ride page. It never asks for or shows the
 /// rider's own location: this is the plan, not the live map.
+///
+/// The ride's host and riders also see the hazards reported along the route,
+/// to look at only: reporting and answering them is the live map's.
 class RideRouteScreen extends StatefulWidget {
-  const RideRouteScreen({super.key, required this.ride});
+  const RideRouteScreen({super.key, required this.ride, this.hazardApi});
 
   final Map<String, dynamic> ride;
+
+  /// For tests; the real road hazard calls otherwise.
+  final HazardApi? hazardApi;
 
   @override
   State<RideRouteScreen> createState() => _RideRouteScreenState();
@@ -57,9 +67,39 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
   late final LatLng? _start;
   late final LatLng? _end;
 
+  /// Hazards reported along the route, for the people on the ride.
+  List<RoadHazard> _hazards = const [];
+  HazardPinSet? _hazardPins;
+
+  /// Reads the route's hazards once. Anyone not on the ride gets none, and
+  /// so does a ride that is over; offline shows the route without them.
+  Future<void> _loadHazards() async {
+    final ride = widget.ride;
+    final id = '${ride['id'] ?? ''}';
+    final status = '${ride['status'] ?? ''}'.toLowerCase();
+    if (id.isEmpty ||
+        const {'completed', 'cancelled', 'canceled', 'deleted'}.contains(status)) {
+      return;
+    }
+    List<RoadHazard> list;
+    try {
+      list = await (widget.hazardApi ?? HazardApi.real).along(id);
+    } catch (_) {
+      return;
+    }
+    list = hazardsAlong(list,
+        RouteLine.decode(ride['routePolyline']?.toString()), DateTime.now());
+    if (!mounted || list.isEmpty) return;
+    setState(() => _hazards = list);
+    final pins = await HazardPinSet.load(context.c,
+        pixelRatio: MediaQuery.devicePixelRatioOf(context));
+    if (mounted) setState(() => _hazardPins = pins);
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadHazards());
     final ride = widget.ride;
     _line = [
       for (final p in decodePolyline(ride['routePolyline']?.toString()))
@@ -162,6 +202,20 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
           icon:
               BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
         ),
+      if (_hazardPins case final pins?)
+        for (final h in _hazards)
+          Marker(
+            markerId: MarkerId('hazard-${h.id}'),
+            position: LatLng(h.lat, h.lng),
+            icon: pins.of(h),
+            anchor: const Offset(0.5, 0.5),
+            zIndexInt: 20,
+            infoWindow: InfoWindow(
+              title: h.title,
+              snippet:
+                  '${h.reporterName}, ${hazardAge(h.createdAt, DateTime.now())}',
+            ),
+          ),
     };
 
     final bounds = _bounds;
@@ -245,6 +299,10 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
                               style: AppTypography.callout
                                   .copyWith(color: c.route, fontWeight: FontWeight.w600)),
                         ],
+                        if (_hazards.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          RouteHazardsLine(count: _hazards.length),
+                        ],
                         if (_stops.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text('Stops',
@@ -275,6 +333,32 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
           ],
         );
       }),
+    );
+  }
+}
+
+/// "2 hazards reported on this route", with the warning triangle.
+class RouteHazardsLine extends StatelessWidget {
+  const RouteHazardsLine({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Row(
+      children: [
+        ExcludeSemantics(
+          child: Icon(Icons.warning_amber_rounded, size: 16, color: c.warn),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        Expanded(
+          child: Text(hazardCountLine(count),
+              key: const Key('route-hazard-count'),
+              style: AppTypography.callout
+                  .copyWith(color: c.warn, fontWeight: FontWeight.w600)),
+        ),
+      ],
     );
   }
 }

@@ -21,9 +21,11 @@ import '../widgets/account/account_sheets.dart';
 import '../widgets/avatar.dart';
 import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
+import '../widgets/garage/papers_source.dart';
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/passport/passport_entry.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
@@ -67,6 +69,8 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   final _garage = GlobalKey<GarageTabState>();
   late final GarageSource _garageSource = GarageSource.mine(_apiService);
+  // Your own page, so your own papers, as on the Garage page.
+  late final PapersSource _papersSource = PapersSource.mine(_apiService);
 
   @override
   void initState() {
@@ -379,7 +383,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                       // Search, requests and a message button beside every
                       // name. Its search bar pins under the control.
                       const BuddiesScreen(embedded: true, pinnedInset: YouSegments.height),
-                      GarageTab(key: _garage, source: _garageSource),
+                      GarageTab(
+                          key: _garage,
+                          source: _garageSource,
+                          papers: _papersSource),
                     ],
                   ),
                 ),
@@ -509,6 +516,8 @@ class _ProfileScreenState extends State<ProfileScreen>
             points: stats.points,
             onTap: _openStats,
           ),
+          const SizedBox(height: AppSpacing.xs),
+          PassportCard(firstName: passportFirstName(_user)),
         ],
       ),
     );

@@ -41,6 +41,7 @@ import '../widgets/ride/rate_riders_sheet.dart';
 import '../widgets/ride/ride_complete_sheet.dart';
 import '../widgets/ride/ride_action_buttons.dart';
 import '../widgets/ride/ride_page_parts.dart';
+import '../widgets/ride/ride_weather_entry.dart';
 import '../widgets/live/live_ride_panel.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/resting_card.dart';
@@ -1083,6 +1084,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                         _recapRow(),
                       ],
                     ],
+                    // Hidden until it has a forecast; loads after first paint.
+                    RideWeatherEntry(
+                        key: const ValueKey('ride-weather'),
+                        rideId: widget.rideId,
+                        ride: ride),
                     if (description.isNotEmpty) ...[
                       const RideSectionHeader(title: 'About this trip'),
                       Text(description,
@@ -2071,6 +2077,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     _tiles(),
+                    RideWeatherEntry(
+                        key: const ValueKey('ride-weather'),
+                        rideId: widget.rideId,
+                        ride: ride),
                     if (todayActivities.isNotEmpty) ...[
                       const RideSectionHeader(title: "Today's plan"),
                       const SizedBox(height: AppSpacing.xxs),

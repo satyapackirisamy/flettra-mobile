@@ -61,6 +61,12 @@ class LiveSocket with WidgetsBindingObserver {
   bool _missedSome = false;
   VoidCallback? _onBack;
 
+  /// Asked as the app goes away: true keeps the socket up in the background.
+  bool Function()? _stayWhileAway;
+
+  /// The app is in the background, whether or not the socket left.
+  bool _appAway = false;
+
   /// True while the socket is down because the app is in the background.
   bool get away => _away;
 
@@ -96,16 +102,33 @@ class LiveSocket with WidgetsBindingObserver {
   /// an `onConnect` listener, which runs again on return. [onBack] runs after
   /// that, on the first connect after a stay in the background, to fetch what
   /// arrived meanwhile.
-  void leaveWhileAway({VoidCallback? onBack}) {
+  ///
+  /// [stayWhileAway] is asked at the moment the app goes away: true keeps
+  /// the socket up in the background. The ride's live room uses it while a
+  /// rider shares their position during a ride on iOS. When that reason ends
+  /// with the app still away, call [recheckAway] and it leaves as any other.
+  void leaveWhileAway({VoidCallback? onBack, bool Function()? stayWhileAway}) {
     _onBack = onBack;
+    _stayWhileAway = stayWhileAway;
     if (_watching || _closed) return;
     _watching = true;
     WidgetsBinding.instance.addObserver(this);
     // Opened while the app was already going away.
     final now = WidgetsBinding.instance.lifecycleState;
     if (now != null && liveSocketWantedIn(now) == false) {
-      _away = true;
-      _missedSome = true;
+      _appAway = true;
+      if (!_stays()) {
+        _away = true;
+        _missedSome = true;
+      }
+    }
+  }
+
+  bool _stays() {
+    try {
+      return _stayWhileAway?.call() ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -113,10 +136,18 @@ class LiveSocket with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final wanted = liveSocketWantedIn(state);
     if (wanted == false) {
-      pause();
+      _appAway = true;
+      if (!_stays()) pause();
     } else if (wanted == true) {
+      _appAway = false;
       resume();
     }
+  }
+
+  /// The reason to stay up in the background may have ended: leaves now if
+  /// the app is away and [leaveWhileAway]'s `stayWhileAway` no longer holds.
+  void recheckAway() {
+    if (_watching && _appAway && !_stays()) pause();
   }
 
   /// Disconnects and stays down, with no retries, until [resume].

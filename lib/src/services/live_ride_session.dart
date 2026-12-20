@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,11 +10,14 @@ import 'package:socket_io_client/socket_io_client.dart';
 
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
+import '../utils/road_hazard.dart';
 import '../utils/user_display.dart';
+import 'api_hazards.dart';
 import 'api_live.dart';
 import 'api_service.dart';
 import 'auth_service.dart';
 import 'live_socket.dart';
+import 'ride_hazards.dart';
 import 'rides_changed.dart';
 
 /// A point in degrees.
@@ -37,7 +42,9 @@ abstract class LiveLocationSource {
   /// was refused for good.
   Future<void> openSettings(LiveLocationAccess why);
 
-  /// Positions while the app is open. Foreground only.
+  /// Positions for as long as the stream is listened to. [LiveRideSession]
+  /// stops listening when the app goes away, except during a ride on iOS
+  /// while the rider shares (see [LiveRideSession.keepsSharingInBackground]).
   Stream<LivePoint> watch();
 }
 
@@ -94,11 +101,27 @@ class GeolocatorLocationSource implements LiveLocationSource {
     } catch (_) {}
   }
 
+  /// On iOS the stream may go on in the background, with the system's blue
+  /// location pill showing; that needs the `location` background mode in
+  /// Info.plist, without which iOS keeps it to the foreground. Elsewhere the
+  /// settings are as they always were.
+  static LocationSettings get _settings =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? AppleSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 10,
+              allowBackgroundLocationUpdates: true,
+              showBackgroundLocationIndicator: true,
+              pauseLocationUpdatesAutomatically: false,
+              activityType: ActivityType.automotiveNavigation,
+            )
+          : const LocationSettings(
+              accuracy: LocationAccuracy.high, distanceFilter: 10);
+
   @override
-  Stream<LivePoint> watch() => Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high, distanceFilter: 10),
-      ).map((p) => (lat: p.latitude, lng: p.longitude));
+  Stream<LivePoint> watch() =>
+      Geolocator.getPositionStream(locationSettings: _settings)
+          .map((p) => (lat: p.latitude, lng: p.longitude));
 }
 
 /// The ride's room on the server.
@@ -107,6 +130,14 @@ abstract class LiveChannel {
   void onConnected(void Function() handler);
   void listen(String event, void Function(dynamic data) handler);
   void emit(String event, Object? data);
+
+  /// [when] is asked as the app goes away: true keeps the room joined in the
+  /// background. Call before [start].
+  void stayWhileAway(bool Function() when);
+
+  /// The reason to stay in the background may have ended: leaves now if the
+  /// app is away and [stayWhileAway]'s answer is no longer true.
+  void recheckAway();
 
   /// Connects. Call after the handlers are in.
   void start();
@@ -118,11 +149,13 @@ abstract class LiveChannel {
 }
 
 /// [LiveChannel] over [LiveSocket]: it leaves while the app is in the
-/// background and comes back on return, as every socket in the app does.
+/// background and comes back on return, as every socket in the app does,
+/// unless [stayWhileAway] says to stay at the moment the app goes away.
 class SocketLiveChannel implements LiveChannel {
   SocketLiveChannel(this._live);
 
   final LiveSocket _live;
+  bool Function()? _stay;
 
   static Future<LiveChannel?> open() async {
     final live = await LiveSocket.open();
@@ -143,8 +176,14 @@ class SocketLiveChannel implements LiveChannel {
   }
 
   @override
+  void stayWhileAway(bool Function() when) => _stay = when;
+
+  @override
+  void recheckAway() => _live.recheckAway();
+
+  @override
   void start() {
-    _live.leaveWhileAway();
+    _live.leaveWhileAway(stayWhileAway: _stay);
     _live.start();
   }
 
@@ -289,9 +328,16 @@ const Set<String> _ended = {'completed', 'cancelled', 'canceled', 'deleted'};
 ///
 /// Location is read only when permission is already granted and location is
 /// on. Asking is left to [turnOnLocation] and [askFromMap], which only a
-/// rider's tap and the full map call. Nothing runs in the background: the
-/// position stream stops when the app leaves the screen, and the socket
-/// leaves as every socket in the app does.
+/// rider's tap and the full map call; never in the background.
+///
+/// When the app goes to the background, the position stream stops and the
+/// socket leaves as every socket in the app does, with one exception: where
+/// [keepsSharingInBackground] (iOS), a rider whose sharing is on during a
+/// ride in progress keeps sharing, GPS, heartbeat and the ride's live room
+/// included. That is decided as the app goes away; once the ride ends or
+/// stops moving, the rider switches sharing off, or location stops working,
+/// everything stops as it would have, so the phone may suspend the app.
+/// Android stays foreground only.
 class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   LiveRideSession({
     LiveLocationSource? location,
@@ -306,7 +352,12 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     Future<RestEndResult> Function(String rideId, String reason, LivePoint? at)?
         endRest,
     this.observeLifecycle = true,
-  })  : _meters = metersBetween ?? _defaultMeters,
+    bool? keepsSharingInBackground,
+    HazardApi? hazardApi,
+  })  : keepsSharingInBackground = keepsSharingInBackground ??
+            (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS),
+        hazardApi = hazardApi ?? HazardApi.real,
+        _meters = metersBetween ?? _defaultMeters,
         _readPosition = readPosition ?? _defaultReadPosition,
         _endRest = endRest ?? _defaultEndRest,
         _store = sharingStore ?? const PrefsSharingStore(),
@@ -337,8 +388,18 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   final Future<RestEndResult> Function(String rideId, String reason, LivePoint? at)
       _endRest;
 
+  /// The road hazard calls: the real ones, or a test's.
+  final HazardApi hazardApi;
+
   /// Follows the app's lifecycle. Off in tests that drive it by hand.
   final bool observeLifecycle;
+
+  /// Whether this phone may go on sharing in the background during a ride
+  /// in progress: iOS only. Elsewhere sharing stops with the screen.
+  final bool keepsSharingInBackground;
+
+  /// How much of my own recent track [myTrail] keeps.
+  static const Duration trailKept = Duration(minutes: 10);
 
   /// How often an unchanged position is sent again, so a rider who stopped
   /// still counts as there and "not moving" can be measured.
@@ -476,10 +537,19 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   LiveChannel? _channel;
   bool _connecting = false;
   StreamSubscription<LivePoint>? _posSub;
+
+  /// When the position stream now open was opened.
+  DateTime? _watchingSince;
   Timer? _beat;
   LiveFix? _myFix;
   LiveFix? _lastSentFix;
   LiveSharing _sharing = LiveSharing.checking;
+
+  /// My own fixes over the last [trailKept], oldest first.
+  final List<LiveFix> _trail = [];
+
+  /// Sharing went on when the app went away (see [keepsSharingInBackground]).
+  bool _keptAway = false;
 
   /// Rides the rider switched sharing off for, until switched back on. Kept
   /// in [_store]; [_offLoad] reads it once.
@@ -497,6 +567,10 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
 
   final List<LiveSos> _sos = [];
   final Map<String, DateTime> _laggingQuietUntil = {};
+
+  /// The road hazards along the active ride. Read when the ride comes up and
+  /// when the app returns; the live room keeps them current in between.
+  RideHazards? _hazards;
 
   final Set<Object> _floatBlockers = {};
   String? _floatDismissedFor;
@@ -570,6 +644,27 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   /// position off as current.
   LiveFix? get myFix => _myFix;
 
+  /// Where I am now, for a hazard reported from here: my last fix when it
+  /// is no older than [maxAge], or when it came from the position stream
+  /// that is still open. That stream reports every move of ten metres, so
+  /// its silence means I have not moved. Null otherwise. Only reads what
+  /// the session already has; never asks.
+  LivePoint? currentPosition({Duration maxAge = const Duration(minutes: 2)}) {
+    final f = _myFix;
+    if (f == null) return null;
+    final since = _watchingSince;
+    final watched = _posSub != null && since != null && !f.at.isBefore(since);
+    if (!watched && _clock().difference(f.at) > maxAge) return null;
+    return (lat: f.lat, lng: f.lng);
+  }
+
+  /// My own fixes over the last [trailKept], oldest first, for my speed.
+  List<LiveFix> get myTrail => List.unmodifiable(_trail);
+
+  /// True while the app is in the background and this phone still shares
+  /// (see [keepsSharingInBackground]).
+  bool get sharingInBackground => !_foreground && _keptAway;
+
   /// Where I am: my own last fix, else what the server has for me.
   LivePoint? get myPosition {
     final f = _myFix;
@@ -617,6 +712,14 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _laggingQuietUntil[userId] = _clock().add(laggingQuiet);
     notifyListeners();
   }
+
+  /// The road hazards along the active ride, or null while idle.
+  RideHazards? get hazards => _hazards;
+
+  /// The nearest hazard within 5 km ahead of me on the route, for a
+  /// heads-up. Null when there is none or it cannot be known.
+  HazardAhead? get hazardAhead =>
+      _hazards?.ahead(me: myPosition, line: _line);
 
   /// SOS messages for the active ride, newest first.
   List<LiveSos> get sos => List.unmodifiable(_sos.reversed);
@@ -973,6 +1076,9 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _setRide(ride);
     _rideId = '${ride['id']}';
     _sharing = LiveSharing.checking;
+    _hazards = RideHazards(rideId: _rideId!, api: hazardApi, clock: _clock)
+      ..addListener(_onHazards);
+    unawaited(_hazards!.refresh());
     unawaited(_connect(gen));
     if (_foreground) unawaited(_startLocation(gen));
     // My rides list leaves the route out: without it the small maps would
@@ -1010,16 +1116,21 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _channel = null;
     _connecting = false;
     _stopLocation();
+    _keptAway = false;
     _notifyTimer?.cancel();
     _notifyTimer = null;
     _notifyPending = false;
     _myFix = null;
     _lastSentFix = null;
+    _trail.clear();
     _anchor = null;
     _anchorAt = null;
     _members.clear();
     _history.clear();
     _sos.clear();
+    _hazards?.removeListener(_onHazards);
+    _hazards?.dispose();
+    _hazards = null;
     _skew = null;
     _ride = null;
     _rideId = null;
@@ -1050,7 +1161,11 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     if (ch == null) return;
     final id = _rideId!;
     _channel = ch;
+    var connectedBefore = false;
     ch.onConnected(() {
+      // Back after a gap: hazards reported meanwhile were missed.
+      if (connectedBefore) unawaited(_hazards?.refresh());
+      connectedBefore = true;
       // The live room only: joining the chat room would count this phone
       // as reading the chat, and the server would send no chat pushes.
       ch!.emit('joinRideLive', id);
@@ -1068,6 +1183,11 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     ch.listen('rideStatus', (data) {
       if (gen == _gen) _onStatus(data);
     });
+    ch.listen('roadHazard', (data) {
+      if (gen == _gen) _hazards?.receive(data);
+    });
+    // In the background the room stays only while my position still goes.
+    ch.stayWhileAway(() => gen == _gen && _mayShareAway);
     ch.start();
     notifyListeners();
   }
@@ -1098,6 +1218,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (_posSub == null) {
+      _watchingSince = _clock();
       _posSub = _location.watch().listen(
         (p) {
           if (gen == _gen) _onFix(p);
@@ -1106,6 +1227,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
           if (gen != _gen) return;
           _stopLocation();
           _setSharing(LiveSharing.noPermission);
+          _checkAway();
         },
       );
       _beat = Timer.periodic(heartbeat, (_) => _onBeat());
@@ -1117,6 +1239,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void _stopLocation() {
     _posSub?.cancel();
     _posSub = null;
+    _watchingSince = null;
     _beat?.cancel();
     _beat = null;
   }
@@ -1128,7 +1251,30 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void _setSharing(LiveSharing s) {
     if (_sharing == s) return;
     _sharing = s;
+    _checkAway();
     notifyListeners();
+  }
+
+  /// Whether sharing may go on with the app in the background: the phone
+  /// allows it, a ride is in progress, my GPS is running, and my sharing is
+  /// on (or asleep, which still watches for a move).
+  bool get _mayShareAway {
+    if (!keepsSharingInBackground || _posSub == null) return false;
+    final ride = _ride;
+    if (_rideId == null || ride == null || !_moving.contains(_freshStatus(ride))) {
+      return false;
+    }
+    final s = sharing;
+    return s == LiveSharing.on || s == LiveSharing.asleep;
+  }
+
+  /// In the background, once sharing may not go on any more: the GPS stops
+  /// and the room leaves, as they would have when the app went away.
+  void _checkAway() {
+    if (_foreground || !_keptAway || _mayShareAway) return;
+    _keptAway = false;
+    _stopLocation();
+    _channel?.recheckAway();
   }
 
   /// Where the rider has stayed within [wakeMeters] of, and since when.
@@ -1143,6 +1289,9 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void _onFix(LivePoint p) {
     final fix = (lat: p.lat, lng: p.lng, at: _clock());
     _myFix = fix;
+    _trail
+      ..add(fix)
+      ..removeWhere((f) => fix.at.difference(f.at) > trailKept);
     final anchor = _anchor;
     if (anchor == null || _meters(anchor, p) > wakeMeters) {
       _anchor = p;
@@ -1346,12 +1495,15 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     _stopLocation();
     _myFix = null;
     _lastSentFix = null;
+    _trail.clear();
     _anchor = null;
     _anchorAt = null;
     if (_myId != null) _members.remove(_myId);
     // Leaving and coming back makes the server drop my last position.
     _channel?.rejoin();
     _sharing = LiveSharing.off;
+    // Switched off with the app away: the room leaves too.
+    _checkAway();
     notifyListeners();
   }
 
@@ -1414,6 +1566,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  void _onHazards() => notifyListeners();
+
   /// Puts an event in place as if the server sent it. For tests.
   @visibleForTesting
   void debugReceive(String event, dynamic data) {
@@ -1424,6 +1578,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
         _onSos(data);
       case 'rideStatus':
         _onStatus(data);
+      case 'roadHazard':
+        _hazards?.receive(data);
     }
   }
 
@@ -1433,15 +1589,20 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final wanted = liveSocketWantedIn(state);
     if (wanted == false && _foreground) {
+      // The GPS stops with the screen, except while sharing during a ride
+      // on a phone that may share in the background (iOS).
+      _keptAway = _mayShareAway;
       _foreground = false;
-      // Foreground only: the GPS stops with the screen.
-      _stopLocation();
+      if (!_keptAway) _stopLocation();
       notifyListeners();
     } else if (wanted == true && !_foreground) {
       _foreground = true;
+      _keptAway = false;
       if (_rideId != null) {
         unawaited(_startLocation(_gen));
         if (_channel == null) unawaited(_connect(_gen));
+        // Reports made while the app was away never reached this phone.
+        unawaited(_hazards?.refreshIfStale());
       }
       unawaited(refresh());
       notifyListeners();

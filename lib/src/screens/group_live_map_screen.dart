@@ -7,12 +7,17 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
+import '../services/api_hazards.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
+import '../services/ride_hazards.dart';
 import '../widgets/avatar.dart';
+import '../widgets/live/hazard_card.dart';
+import '../widgets/live/hazard_pins.dart';
+import '../widgets/live/hazard_report_sheet.dart';
 import '../widgets/live/live_banners.dart';
 import '../widgets/live/live_map_view.dart';
 import '../widgets/live/live_ride_panel.dart';
@@ -20,9 +25,12 @@ import '../widgets/live/pin_glide.dart';
 import '../widgets/live/poi_pin.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/sos_sheet.dart';
+import '../widgets/ride_talk/ride_talk_pill.dart';
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
 import '../utils/ride_schedule.dart';
+import '../utils/road_hazard.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
 import '../utils/map_view_pref.dart';
 import '../theme/app_spacing.dart';
@@ -54,6 +62,9 @@ class GroupLiveMapScreen extends StatefulWidget {
   /// For tests; the real SOS calls otherwise.
   final SosActions? sosActions;
 
+  /// For tests; the session's road hazard calls otherwise.
+  final HazardApi? hazardApi;
+
   const GroupLiveMapScreen({
     super.key,
     required this.rideId,
@@ -65,6 +76,7 @@ class GroupLiveMapScreen extends StatefulWidget {
     this.focusUserId,
     this.session,
     this.sosActions,
+    this.hazardApi,
   });
 
   /// Off in widget tests, where Google's map cannot be drawn: a plain
@@ -88,12 +100,31 @@ class GroupLiveMapScreen extends StatefulWidget {
     }
   }
 
+  /// The maps that are open now, for [isOnTop].
+  static final Set<_GroupLiveMapScreenState> _open = {};
+
+  /// A tap on [hazardId]'s marker, for widget tests: Google's map, and so
+  /// its markers, cannot be drawn there.
+  @visibleForTesting
+  static void debugTapHazard(String hazardId) {
+    for (final s in _open.toList()) {
+      if (s.mounted) s._selectHazard(hazardId);
+    }
+  }
+
+  /// True when a full map of [rideId] is the page in front, so a tap on the
+  /// lock-screen tracker does not open a second one over it.
+  static bool isOnTop(String rideId) => _open.any((s) =>
+      s.mounted &&
+      s.widget.rideId == rideId &&
+      (ModalRoute.of(s.context)?.isCurrent ?? false));
+
   @override
   State<GroupLiveMapScreen> createState() => _GroupLiveMapScreenState();
 }
 
 class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   GoogleMapController? _mapController;
   late final LiveRideSession _session = widget.session ?? LiveRideSession.instance;
 
@@ -150,6 +181,260 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   Set<Marker> _poiMarkers = {};
   PoiResult? _nextOnRoute;
   CancelToken? _poiCancelToken;
+
+  // ── Road hazards ──────────────────────────────────────────────────────────
+
+  /// The hazards of a ride the map only shows. A ride it runs has the
+  /// session's, which go on hearing of new ones after the map closes.
+  RideHazards? _ownHazards;
+  late final HazardPinFader _hazardFader = HazardPinFader(vsync: this);
+  HazardPinSet? _hazardPins;
+  String _hazardPinsKey = '';
+  String? _selectedHazardId;
+
+  /// Placing a report's pin by hand: the map moves under a pin fixed at its
+  /// centre. Holds what the rider had filled in, to come back to.
+  HazardDraft? _placing;
+
+  /// Where the map is looking, as Google last said. With the bottom padding
+  /// this is the middle of the map above the panel: where the pin stands.
+  LatLng _cameraTarget = const LatLng(20.5937, 78.9629);
+  double _cameraZoom = 5;
+
+  /// A pin placed from further out than this could be a street away.
+  static const double _placeZoom = 13;
+
+  static const Set<String> _over = {'completed', 'cancelled', 'canceled', 'deleted'};
+
+  /// Hazards are for the people on a ride that has not ended: they see
+  /// them, report them and answer them.
+  bool get _hazardsOn => _ride != null && _isMember && !_over.contains(_status);
+
+  RideHazards? get _hazardStore =>
+      !_hazardsOn ? null : (_mine ? _session.hazards : _ownHazards);
+
+  bool get _zoomedIn =>
+      !GroupLiveMapScreen.showGoogleMap || _cameraZoom >= _placeZoom;
+
+  /// A read-only map (a ride not started yet, or paused) reads the ride's
+  /// hazards itself.
+  void _ensureOwnHazards() {
+    if (_mine || !_hazardsOn || _ownHazards != null) return;
+    _ownHazards = RideHazards(
+        rideId: widget.rideId, api: widget.hazardApi ?? _session.hazardApi)
+      ..addListener(_onHazards);
+    unawaited(_ownHazards!.refresh());
+  }
+
+  void _onHazards() {
+    if (!mounted) return;
+    setState(() {});
+    _syncHazards();
+  }
+
+  /// Hands the markers what the map should show now: new reports fade in,
+  /// cleared ones and ones that ran out fade away. An open card closes with
+  /// its report.
+  void _syncHazards() {
+    if (!mounted) return;
+    final store = _hazardStore;
+    _hazardFader.sync(store?.active ?? const <RoadHazard>[],
+        reduced: prefersReducedMotion(context));
+    final selected = _selectedHazardId;
+    if (selected != null && store?.byId(selected) == null) {
+      setState(() => _selectedHazardId = null);
+    }
+    unawaited(_loadHazardPins());
+  }
+
+  Future<void> _loadHazardPins() async {
+    if (!GroupLiveMapScreen.showGoogleMap || !mounted) return;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final key = '${Theme.of(context).brightness.name}|$ratio';
+    if (key == _hazardPinsKey) return;
+    _hazardPinsKey = key;
+    final pins = await HazardPinSet.load(context.c, pixelRatio: ratio);
+    if (!mounted || key != _hazardPinsKey) return;
+    setState(() => _hazardPins = pins);
+  }
+
+  /// The hazard markers as they are drawn this frame.
+  Set<Marker> _hazardMarkersNow() {
+    final pins = _hazardPins;
+    if (pins == null) return const {};
+    return {
+      for (final d in _hazardFader.drawn)
+        Marker(
+          markerId: MarkerId('hazard_${d.hazard.id}'),
+          position: LatLng(d.hazard.lat, d.hazard.lng),
+          icon: pins.of(d.hazard, selected: d.hazard.id == _selectedHazardId),
+          alpha: d.alpha,
+          // Above the riders, and clear of my own avatar when it would hide
+          // under it: a report made where I stand is right under me.
+          anchor: hazardPinAnchor(
+              lat: d.hazard.lat,
+              lng: d.hazard.lng,
+              me: _mine ? _session.myPosition : null,
+              zoom: _cameraZoom,
+              selected: d.hazard.id == _selectedHazardId),
+          zIndexInt: d.hazard.id == _selectedHazardId
+              ? hazardMarkerSelectedZ
+              : hazardMarkerZ,
+          consumeTapEvents: true,
+          onTap: d.leaving ? null : () => _selectHazard(d.hazard.id),
+        ),
+    };
+  }
+
+  /// Which hazard markers are moved off my avatar at this zoom.
+  String _nudgedHazards() {
+    if (!_mine) return '';
+    final me = _session.myPosition;
+    return [
+      for (final d in _hazardFader.drawn)
+        if (hazardPinAnchor(
+                lat: d.hazard.lat,
+                lng: d.hazard.lng,
+                me: me,
+                zoom: _cameraZoom) !=
+            const Offset(0.5, 0.5))
+          d.hazard.id,
+    ].join(',');
+  }
+
+  /// A tap on a hazard's marker opens its card, and a second tap closes it.
+  /// [show], from the heads-up banner, always opens it and moves the map
+  /// there.
+  void _selectHazard(String id, {bool show = false}) {
+    final h = _hazardStore?.byId(id);
+    if (h == null || _placing != null) return;
+    setState(() {
+      _selectedHazardId = (_selectedHazardId == id && !show) ? null : id;
+      _selectedMemberId = null;
+    });
+    if (show) {
+      _mapController?.animateCamera(
+          CameraUpdate.newLatLngZoom(LatLng(h.lat, h.lng), 14));
+    }
+  }
+
+  Future<void> _voteHazard(String id, HazardVote vote) async {
+    final store = _hazardStore;
+    if (store == null) return;
+    final out = await store.vote(id, vote);
+    if (mounted) _sayHazard(out);
+  }
+
+  Future<void> _removeHazard(String id) async {
+    final store = _hazardStore;
+    if (store == null) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Remove this report?'),
+        content: const Text("It comes off every rider's map."),
+        // As every confirmation that takes something away (Delete ride,
+        // Leave circle, Sign out): two quiet buttons on one line, the safe
+        // one plain and the one that removes in the danger colour.
+        actions: [
+          TextButton(
+              key: const Key('hazard-remove-keep'),
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Keep')),
+          TextButton(
+              key: const Key('hazard-remove-confirm'),
+              onPressed: () => Navigator.pop(dialog, true),
+              style: TextButton.styleFrom(foregroundColor: context.c.bad),
+              child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    final out = await store.remove(id);
+    if (mounted) _sayHazard(out);
+  }
+
+  void _sayHazard(HazardOutcome out) {
+    final message = out.message;
+    switch (out.result) {
+      case HazardResult.done:
+        break;
+      case HazardResult.cleared:
+        Haptic.success();
+        if (message != null) showSuccess(context, message);
+      case HazardResult.gone:
+        if (message != null) showSuccess(context, message);
+      case HazardResult.failed:
+        if (message != null) {
+          Haptic.warning();
+          showError(context, message);
+        }
+    }
+  }
+
+  /// The "Report" button, and the way back from placing the pin. Reports
+  /// from my shared position when that is fresh, else from a pin placed by
+  /// hand. Never asks for location.
+  Future<void> _openReport([HazardDraft draft = const HazardDraft()]) async {
+    final store = _hazardStore;
+    if (store == null) return;
+    setState(() {
+      _selectedHazardId = null;
+      _selectedMemberId = null;
+    });
+    final result = await showHazardReportSheet(
+      context,
+      draft: draft,
+      position: () => _mine ? _session.currentPosition() : null,
+      onReport: ({required kind, required lat, required lng, note}) =>
+          store.report(kind: kind, lat: lat, lng: lng, note: note),
+    );
+    if (!mounted || result == null) return;
+    final place = result.placePin;
+    if (place != null) {
+      _startPlacing(place);
+      return;
+    }
+    final merged = result.reported?.merged ?? false;
+    showSuccess(
+        context,
+        merged
+            ? 'Already reported nearby. Your confirmation was added.'
+            : 'Reported. Riders on this road can see it now.');
+    _syncHazards();
+  }
+
+  void _startPlacing(HazardDraft draft) {
+    setState(() => _placing = draft);
+    // Start close enough to tell one road from the next: at the spot picked
+    // before, else where I am, when either is known.
+    final me = _mine ? _session.myPosition : null;
+    final from = draft.spot ?? me;
+    if (from != null && (draft.spot != null || _cameraZoom < _placeZoom)) {
+      _mapController?.animateCamera(
+          CameraUpdate.newLatLngZoom(LatLng(from.lat, from.lng), 15));
+    }
+  }
+
+  void _usePlacedSpot() {
+    final draft = _placing;
+    if (draft == null || !_zoomedIn) return;
+    final spot = (lat: _cameraTarget.latitude, lng: _cameraTarget.longitude);
+    if (!hazardInIndia(spot.lat, spot.lng)) {
+      showError(context, 'Hazard reports are for roads in India.');
+      return;
+    }
+    setState(() => _placing = null);
+    _openReport(draft.withSpot(spot));
+  }
+
+  /// Back from placing the pin, to the sheet as it was.
+  void _cancelPlacing() {
+    final draft = _placing;
+    if (draft == null) return;
+    setState(() => _placing = null);
+    _openReport(draft);
+  }
 
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -282,6 +567,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     setState(() {});
     _rebuildMarkers();
     _followStatus();
+    _syncHazards();
   }
 
   /// Live while the ride moves and I am on it; read-only otherwise. Runs on
@@ -317,6 +603,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       _session.release(widget.rideId);
       setState(() {});
     }
+    _ensureOwnHazards();
   }
 
   /// Reads the ride again, in the background: a ride handed in may be old.
@@ -331,6 +618,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       setState(() => _ride = {...fresh, 'id': fresh['id'] ?? widget.rideId});
       if (status.isNotEmpty) _session.noteStatus(widget.rideId, status);
       _followStatus();
+      _syncHazards();
     } catch (_) {
       // Offline: keep what the map has.
     } finally {
@@ -346,7 +634,16 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       return;
     }
     _statusSocket = live;
-    live.socket.on('connect', (_) => live.socket.emit('joinRideLive', widget.rideId));
+    var connectedBefore = false;
+    live.socket.on('connect', (_) {
+      live.socket.emit('joinRideLive', widget.rideId);
+      // Back after a gap: hazards reported meanwhile were missed.
+      if (connectedBefore && mounted) unawaited(_hazardStore?.refresh());
+      connectedBefore = true;
+    });
+    live.socket.on('roadHazard', (data) {
+      if (mounted) _hazardStore?.receive(data);
+    });
     live.socket.on('rideStatus', (data) {
       if (!mounted || data is! Map) return;
       if ('${data['rideId'] ?? ''}' != widget.rideId) return;
@@ -355,7 +652,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       _followStatus();
       unawaited(_reread());
     });
-    live.leaveWhileAway(onBack: _reread);
+    live.leaveWhileAway(onBack: () {
+      _reread();
+      if (mounted) unawaited(_hazardStore?.refresh());
+    });
     live.start();
   }
 
@@ -617,10 +917,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   bool _loadFailed = false;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    GroupLiveMapScreen._open.add(this);
     // Only one map at a time: the floating window stays away while this is up.
     _session.blockFloat(this);
     _session.addListener(_onSession);
@@ -629,8 +931,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     _ride = widget.ride;
     _myId = widget.currentUserId ?? _session.myId;
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {});
+      // A report that ran out leaves the map without a word from the server.
+      _syncHazards();
     });
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
     _start();
     loadSatelliteView().then((saved) {
       if (mounted && saved != _satellite) setState(() => _satellite = saved);
@@ -676,7 +982,16 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     if (widget.ride != null) unawaited(_reread());
     unawaited(_watchStatus());
     _rebuildMarkers();
+    _ensureOwnHazards();
+    // The session's store lives on after a map closes: read it again on
+    // every open, so a report someone made meanwhile shows up now.
+    if (_mine) unawaited(_session.hazards?.refreshIfStale());
+    _syncHazards();
   }
+
+  /// Back to the front: reports made while the app was away are read again.
+  /// The session does the same for its own; the short gap keeps it to one.
+  void _onResume() => unawaited(_hazardStore?.refreshIfStale());
 
   void _toggleSatellite() {
     setState(() => _satellite = !_satellite);
@@ -687,7 +1002,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   void dispose() {
     _riderPins.dispose();
     _glider.dispose();
+    _hazardFader.dispose();
+    _lifecycle.dispose();
+    _ownHazards?.removeListener(_onHazards);
+    _ownHazards?.dispose();
     _tick?.cancel();
+    GroupLiveMapScreen._open.remove(this);
     _session.removeListener(_onSession);
     _session.unblockFloat(this);
     // Closing the full map brings back a floating window closed earlier.
@@ -719,7 +1039,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
 
   void _measurePanel() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      // Placing a pin: the map keeps its padding, so its middle stays put.
+      if (!mounted || _placing != null) return;
       final h = _panelKey.currentContext?.size?.height;
       if (h != null && (h - _panelHeight).abs() > 1) {
         setState(() => _panelHeight = h);
@@ -735,6 +1056,15 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     final route = _route;
     final sos = _mine ? _session.sos : const <LiveSos>[];
     final lagging = _laggingBanner();
+    final hazards = _hazardStore;
+    final placing = _placing != null;
+    final openHazard = placing || _selectedHazardId == null
+        ? null
+        : hazards?.byId(_selectedHazardId!);
+    // Only for a ride I am riding now: "ahead" needs my position.
+    final hazardAhead =
+        _mine && hazards != null && !placing ? _session.hazardAhead : null;
+    final reduced = prefersReducedMotion(context);
     _measurePanel();
 
     return Scaffold(
@@ -745,11 +1075,28 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
             const SizedBox.expand(key: Key('full-map-stand-in'))
           else
           ListenableBuilder(
-            listenable: _glider,
+            listenable: Listenable.merge([_glider, _hazardFader]),
             builder: (context, _) => GoogleMap(
               initialCameraPosition: const CameraPosition(
                   target: LatLng(20.5937, 78.9629), zoom: 5),
-              markers: {..._memberMarkersNow(), ..._poiMarkers},
+              markers: {
+                ..._memberMarkersNow(),
+                ..._poiMarkers,
+                ..._hazardMarkersNow(),
+              },
+              // Where the pin stands while a report's spot is being placed.
+              onCameraMove: (pos) {
+                _cameraTarget = pos.target;
+                final was = _zoomedIn;
+                final nudged = _nudgedHazards();
+                _cameraZoom = pos.zoom;
+                if (_placing != null && was != _zoomedIn && mounted) {
+                  setState(() {});
+                } else if (nudged != _nudgedHazards() && mounted) {
+                  // A report moves off my avatar, or back onto its spot.
+                  setState(() {});
+                }
+              },
               polylines: {
                 if (route != null)
                   Polyline(
@@ -819,6 +1166,18 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
               ),
             ),
 
+          // The pin a report's spot is placed with: fixed over the middle of
+          // the map above the panel, where the camera looks.
+          if (placing)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: _panelHeight + AppSpacing.sm),
+                  child: const Center(child: HazardCentrePin()),
+                ),
+              ),
+            ),
+
           // ── Top HUD and alerts ───────────────────────────────────────────
           SafeArea(
             child: Padding(
@@ -859,6 +1218,15 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                       ),
                     ],
                   ),
+                  // Ride talk, for the riders of this ride: the way in, and
+                  // who is talking.
+                  if (_isMember) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: RideTalkPill(rideId: widget.rideId, ride: _ride),
+                    ),
+                  ],
                   if (sos.isNotEmpty) ...[
                     const SizedBox(height: AppSpacing.xs),
                     LiveSosBanner(
@@ -866,6 +1234,21 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                       mine: sos.first.userId == _myId,
                       onShow: () => _showSos(sos.first),
                       onDismiss: () => _session.dismissSos(sos.first),
+                    ),
+                  ],
+                  if (hazardAhead != null &&
+                      hazardAhead.hazard.id != _selectedHazardId) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    LiveHazardBanner(
+                      key: ValueKey('hazard-ahead-${hazardAhead.hazard.id}'),
+                      title: hazardHeadsUp(hazardAhead),
+                      detail: hazardAhead.hazard.note ??
+                          '${hazardAhead.hazard.reporterName}, '
+                              '${hazardAge(hazardAhead.hazard.createdAt, DateTime.now())}',
+                      closed: hazardAhead.hazard.closesRoad,
+                      onShow: () =>
+                          _selectHazard(hazardAhead.hazard.id, show: true),
+                      onDismiss: () => hazards?.dismiss(hazardAhead.hazard.id),
                     ),
                   ],
                   if (lagging != null) ...[
@@ -931,6 +1314,50 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                     ),
                   ),
                 ),
+                if (hazards != null && !placing) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: AppSpacing.md),
+                      child: _ReportButton(onTap: _openReport),
+                    ),
+                  ),
+                ],
+                // A hazard's card, over the panel while its marker is chosen.
+                AnimatedSwitcher(
+                  duration: reduced ? Duration.zero : AppDuration.base,
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                              begin: const Offset(0, 0.08), end: Offset.zero)
+                          .animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: openHazard == null
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          key: ValueKey('hazard-card-${openHazard.id}'),
+                          padding: const EdgeInsets.fromLTRB(
+                              AppSpacing.sm, AppSpacing.xs, AppSpacing.sm, 0),
+                          child: HazardCard(
+                            hazard: openHazard,
+                            byline: hazardByline(openHazard,
+                                me: _mine ? _session.myPosition : null,
+                                line: route,
+                                now: DateTime.now()),
+                            busy: hazards?.busy(openHazard.id) ?? false,
+                            onVote: (v) => _voteHazard(openHazard.id, v),
+                            onRemove: () => _removeHazard(openHazard.id),
+                            onClose: () =>
+                                setState(() => _selectedHazardId = null),
+                          ),
+                        ),
+                ),
                 Container(
                   key: _panelKey,
                   margin: const EdgeInsets.all(AppSpacing.sm),
@@ -947,7 +1374,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   ),
                   child: SafeArea(
                     top: false,
-                    child: Column(
+                    child: placing
+                        ? _buildPlacingBar()
+                        : Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -967,6 +1396,53 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// What the panel says while a report's pin is being placed: move the
+  /// map, then use the spot or go back.
+  Widget _buildPlacingBar() {
+    final c = context.c;
+    final ready = _zoomedIn;
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Move the map to the spot',
+              key: const Key('hazard-placing-title'),
+              style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+          const SizedBox(height: 2),
+          Text(
+              ready
+                  ? 'The pin marks where riders will see the hazard.'
+                  : 'Zoom in closer to place the pin on the road.',
+              style: AppTypography.footnote
+                  .copyWith(color: ready ? c.ink2 : c.warn)),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Expanded(
+                child: _PanelButton(
+                  key: const Key('hazard-placing-back'),
+                  label: 'Back',
+                  onTap: _cancelPlacing,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _PanelButton(
+                  key: const Key('hazard-placing-use'),
+                  label: 'Use this spot',
+                  filled: true,
+                  onTap: ready ? _usePlacedSpot : null,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1581,6 +2057,94 @@ class _SosButton extends StatelessWidget {
           child: Text('SOS',
               style: AppTypography.callout
                   .copyWith(color: c.onInk, fontWeight: FontWeight.w800)),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Report": the lime button over the map that opens the hazard sheet.
+class _ReportButton extends StatelessWidget {
+  const _ReportButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Report a hazard',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const Key('live-report-button'),
+        onTap: onTap,
+        scale: 0.94,
+        child: Container(
+          height: AppTouch.min,
+          padding: const EdgeInsetsDirectional.only(
+              start: AppSpacing.sm, end: AppSpacing.md),
+          decoration: BoxDecoration(
+            color: c.highlight,
+            borderRadius: AppRadius.pillR,
+            boxShadow: [
+              BoxShadow(color: c.scrim.withValues(alpha: 0.22), blurRadius: 12),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 20, color: c.onHighlight),
+              const SizedBox(width: AppSpacing.xxs + 2),
+              Text('Report',
+                  style: AppTypography.callout
+                      .copyWith(color: c.onHighlight, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A button in the panel while a pin is being placed: an outline, or the
+/// lime fill for the one that goes on. Dimmed while it cannot be used.
+class _PanelButton extends StatelessWidget {
+  const _PanelButton(
+      {super.key, required this.label, required this.onTap, this.filled = false});
+
+  final String label;
+  final VoidCallback? onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final fg = filled ? c.onHighlight : c.ink;
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        borderRadius: AppRadius.pillR,
+        child: Opacity(
+          opacity: onTap == null ? 0.45 : 1,
+          child: Container(
+            height: AppTouch.min,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: filled ? c.highlight : c.surfaceRaised,
+              borderRadius: AppRadius.pillR,
+              border: Border.all(color: filled ? c.highlight : c.rule),
+            ),
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.callout
+                    .copyWith(color: fg, fontWeight: FontWeight.w700)),
+          ),
         ),
       ),
     );

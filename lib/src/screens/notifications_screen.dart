@@ -6,7 +6,9 @@ import 'group_live_map_screen.dart';
 import 'ride_details_screen.dart';
 import 'settle_up_screen.dart';
 import 'buddies_screen.dart';
+import 'garage_screen.dart';
 import 'group_details_screen.dart';
+import 'passport_screen.dart';
 import 'post_detail_screen.dart';
 import '../utils/notification_target.dart';
 import '../widgets/skeleton.dart';
@@ -72,6 +74,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
       case NotificationDestination.circle:
         Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: id)));
+      case NotificationDestination.garage:
+        Navigator.push(context, fadeThroughRoute(const GarageScreen()));
+      case NotificationDestination.passport:
+        Navigator.push(context, fadeThroughRoute(const PassportScreen()));
     }
   }
 

@@ -28,11 +28,18 @@ enum PushDestination {
   /// The buddy list, where requests are answered.
   buddies,
 
-  /// A ride's full live map; the id is the ride. For an SOS.
+  /// A ride's full live map; the id is the ride. For an SOS, and for a
+  /// hazard reported on the road ahead.
   liveMap,
 
   /// A ride's settle-up screen: who owes whom, and the Confirm button.
   settleUp,
+
+  /// The rider's own Garage, where their papers are. For a paper reminder.
+  garage,
+
+  /// The rider's own ride passport. For a stamp just earned.
+  passport,
 
   /// The notification list, the fallback when nothing more specific is known.
   notifications,
@@ -69,6 +76,18 @@ const Set<String> restPushTypes = {
   'ride_finish_prompt',
 };
 
+/// A reminder that a paper is about to run out: insurance, the pollution
+/// certificate, a service, the driving licence.
+const String paperReminderType = 'paper_reminder';
+
+/// One or more passport stamps earned on a ride that just ended. It names
+/// no record: the passport is one page.
+const String passportStampType = 'passport_stamp';
+
+/// A hazard reported on the road ahead by someone on the same ride. Its
+/// related id is the ride.
+const String rideHazardType = 'ride_hazard';
+
 /// Maps the `data` block of a push to the screen it should open.
 ///
 /// Chat pushes carry exactly one of `buddyId`, `rideId` or `groupId`. Every
@@ -96,6 +115,15 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
         ride);
   }
 
+  // A hazard reported on the road ahead opens that ride's live map, where
+  // its marker is. A `rideId` in the data must not turn it into a chat.
+  if (kind == rideHazardType) {
+    final ride = read('relatedId') ?? read('rideId');
+    return ride == null
+        ? const PushTarget(PushDestination.none)
+        : PushTarget(PushDestination.liveMap, ride);
+  }
+
   // Resting for the night, the day starting, "Riding today?" and "Finish the
   // ride?" all open the ride's page, where the resting card and the host's
   // actions are. A `rideId` in the data must not turn them into a chat.
@@ -104,6 +132,17 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
     return ride == null
         ? const PushTarget(PushDestination.none)
         : PushTarget(PushDestination.ride, ride);
+  }
+
+  // A paper reminder opens the rider's own Garage. It names no record: the
+  // Garage is the same page whichever paper it was about.
+  if (kind == paperReminderType) {
+    return const PushTarget(PushDestination.garage);
+  }
+
+  // New stamps open the rider's own passport, whatever else the data holds.
+  if (kind == passportStampType) {
+    return const PushTarget(PushDestination.passport);
   }
 
   final buddyId = read('buddyId');

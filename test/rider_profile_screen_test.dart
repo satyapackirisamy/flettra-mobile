@@ -384,6 +384,9 @@ void main() {
     expect(server.calls, contains('GET /users/$_riderId/vehicles'));
     expect(find.text('No vehicles added yet.'), findsOneWidget);
     expect(find.text('Add a vehicle'), findsNothing);
+    // Papers are private: another rider's Garage never shows or asks for any.
+    expect(find.text('Papers'), findsNothing);
+    expect(server.calls.where((c) => c.contains('papers')), isEmpty);
     expect(tester.takeException(), isNull);
   });
 

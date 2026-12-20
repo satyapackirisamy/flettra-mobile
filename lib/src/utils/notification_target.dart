@@ -1,6 +1,7 @@
 import 'chat_merge.dart';
 import 'html_entities.dart';
-import 'push_routing.dart' show restPushTypes;
+import 'push_routing.dart'
+    show paperReminderType, passportStampType, restPushTypes, rideHazardType;
 
 /// Where a row of the notifications list can take the rider.
 enum NotificationDestination {
@@ -11,6 +12,8 @@ enum NotificationDestination {
   rideChat,
   buddies,
   circle,
+  garage,
+  passport,
 }
 
 /// A notification's destination and the id it opens with.
@@ -19,7 +22,8 @@ class NotificationTarget {
 
   final NotificationDestination destination;
 
-  /// The post's, ride's or circle's id. Empty for the buddies list.
+  /// The post's, ride's or circle's id. Empty for the buddies list and the
+  /// Garage.
   final String id;
 
   /// What the sheet's button says, in the app's own words for each place:
@@ -41,6 +45,10 @@ class NotificationTarget {
         return 'View buddies';
       case NotificationDestination.circle:
         return 'Open circle';
+      case NotificationDestination.garage:
+        return 'Open garage';
+      case NotificationDestination.passport:
+        return 'Open passport';
     }
   }
 
@@ -76,6 +84,18 @@ NotificationTarget? notificationTarget(Map<dynamic, dynamic> n) {
   final title = (n['title'] ?? '').toString().toLowerCase();
   final message = (n['message'] ?? '').toString().toLowerCase();
 
+  // A paper reminder opens the rider's own Garage. It carries no related
+  // id (the Garage is one page), so it is read before the check below.
+  if (type == paperReminderType) {
+    return const NotificationTarget(NotificationDestination.garage);
+  }
+
+  // New stamps open the rider's own passport. No related id here either,
+  // and a place's name must not send it anywhere else.
+  if (type == passportStampType) {
+    return const NotificationTarget(NotificationDestination.passport);
+  }
+
   // Nothing to open, as for a ride that was deleted.
   if (relatedId == null || '$relatedId'.trim().isEmpty) return null;
   final id = '$relatedId';
@@ -90,6 +110,12 @@ NotificationTarget? notificationTarget(Map<dynamic, dynamic> n) {
   // An SOS from someone on a ride: straight to the live map, where they
   // are.
   if (type == 'ride_sos') {
+    return NotificationTarget(NotificationDestination.liveMap, id);
+  }
+
+  // A hazard reported on the road ahead by someone on the ride: that
+  // ride's live map, where its marker is.
+  if (type == rideHazardType) {
     return NotificationTarget(NotificationDestination.liveMap, id);
   }
 

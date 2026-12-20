@@ -556,6 +556,192 @@ void main() {
 
   });
 
+  group('in the background', () {
+    test('where the phone may not share there (Android), it all stops as before',
+        () async {
+      expect(session.keepsSharingInBackground, isFalse);
+      await session.start();
+      await settle();
+      final ch = channels.single;
+      session.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await settle();
+      expect(location.listening, isFalse);
+      expect(session.sharingInBackground, isFalse);
+      // The room leaves with the app.
+      expect(ch.staysWhileAway, isFalse);
+    });
+
+    group('where the phone may share there (iOS)', () {
+      late LiveRideSession s;
+      late DateTime now;
+
+      setUp(() {
+        now = DateTime(2026, 12, 11, 10);
+        s = fakeSession(
+          location: location,
+          channels: channels,
+          rides: () => myRides,
+          clock: () => now,
+          keepsSharingInBackground: true,
+        );
+      });
+
+      tearDown(() => s.stop());
+
+      testWidgets('a ride in progress with sharing on keeps GPS, heartbeat and room',
+          (tester) async {
+        await s.start();
+        await tester.pump();
+        final ch = channels.single;
+        location.fixes.add((lat: 12.0, lng: 77.0));
+        await tester.pump();
+        expect(ch.sentOf('updateMemberLocation'), hasLength(1));
+
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await tester.pump();
+        expect(s.foreground, isFalse);
+        expect(s.sharingInBackground, isTrue);
+        expect(location.listening, isTrue);
+        expect(ch.staysWhileAway, isTrue);
+        expect(ch.closed, isFalse);
+
+        // Positions still go out.
+        now = now.add(const Duration(seconds: 10));
+        location.fixes.add((lat: 12.01, lng: 77.0));
+        await tester.pump();
+        expect(ch.sentOf('updateMemberLocation'), hasLength(2));
+
+        // And the heartbeat still runs.
+        now = now.add(LiveRideSession.heartbeat);
+        await tester.pump(LiveRideSession.heartbeat);
+        expect(ch.sentOf('updateMemberLocation'), hasLength(3));
+
+        // Back in front: the same GPS stream carries on.
+        final watches = location.watches;
+        s.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(s.sharingInBackground, isFalse);
+        expect(location.watches, watches);
+        expect(location.listening, isTrue);
+        s.stop();
+        await tester.pump(const Duration(seconds: 2));
+      });
+
+      test('sharing switched off before leaving: nothing runs in the background',
+          () async {
+        await s.start();
+        await settle();
+        await s.setSharing(false);
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        expect(location.listening, isFalse);
+        expect(s.sharingInBackground, isFalse);
+        expect(channels.single.staysWhileAway, isFalse);
+      });
+
+      test('switched off while away: GPS stops and the room leaves', () async {
+        await s.start();
+        await settle();
+        final ch = channels.single;
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        expect(location.listening, isTrue);
+
+        await s.setSharing(false);
+        await settle();
+        expect(location.listening, isFalse);
+        expect(s.sharingInBackground, isFalse);
+        expect(ch.staysWhileAway, isFalse);
+        expect(ch.awayChecks, greaterThan(0));
+      });
+
+      test('the ride ending while away stops everything', () async {
+        await s.start();
+        await settle();
+        final ch = channels.single;
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        expect(location.listening, isTrue);
+
+        myRides = [fakeRide(status: 'completed')];
+        ch.receive('rideStatus', {'rideId': 'ride-1', 'status': 'completed'});
+        await settle();
+        expect(s.active, isFalse);
+        expect(location.listening, isFalse);
+        expect(ch.closed, isTrue);
+        expect(s.sharingInBackground, isFalse);
+      });
+
+      test('the ride paused for rest while away stops everything too', () async {
+        await s.start();
+        await settle();
+        final ch = channels.single;
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        myRides = [fakeRide(status: 'paused')];
+        ch.receive('rideStatus',
+            {'rideId': 'ride-1', 'status': 'paused', 'pauseReason': 'day_end'});
+        await settle();
+        expect(location.listening, isFalse);
+        expect(ch.closed, isTrue);
+      });
+
+      test('no ride in progress: nothing to keep', () async {
+        myRides = [];
+        await s.start();
+        await settle();
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        expect(s.sharingInBackground, isFalse);
+        expect(location.watches, 0);
+        expect(channels, isEmpty);
+      });
+
+      test('location lost while away: GPS stops and the room leaves', () async {
+        await s.start();
+        await settle();
+        final ch = channels.single;
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        location.fixes.addError(Exception('denied'));
+        await settle();
+        expect(location.listening, isFalse);
+        expect(s.sharing, LiveSharing.noPermission);
+        expect(ch.staysWhileAway, isFalse);
+        expect(ch.awayChecks, greaterThan(0));
+        // And it never asks from the background.
+        expect(location.requests, 0);
+      });
+
+      test('never asks on its own, in front or away', () async {
+        location.now = LiveLocationAccess.denied;
+        await s.start();
+        await settle();
+        expect(s.sharing, LiveSharing.noPermission);
+        s.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await settle();
+        expect(s.sharingInBackground, isFalse);
+        s.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await settle();
+        expect(location.requests, 0);
+        expect(location.settingsOpened, 0);
+        expect(location.watches, 0);
+      });
+
+      test('keeps my own track for ten minutes', () async {
+        await s.start();
+        await settle();
+        location.fixes.add((lat: 12.0, lng: 77.0));
+        await settle();
+        now = now.add(const Duration(minutes: 11));
+        location.fixes.add((lat: 12.1, lng: 77.0));
+        await settle();
+        expect(s.myTrail, hasLength(1));
+        expect(s.myTrail.single.lat, 12.1);
+      });
+    });
+  });
+
   group('ride lists', () {
     test('a ride deleted elsewhere tells the lists once', () async {
       await session.start();

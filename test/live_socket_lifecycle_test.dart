@@ -51,6 +51,65 @@ void main() {
       live.didChangeAppLifecycleState(AppLifecycleState.detached);
       expect(live.away, isTrue);
     });
+
+    test('with nothing asked to stay, recheckAway changes nothing in front', () {
+      live.recheckAway();
+      expect(live.away, isFalse);
+    });
+  });
+
+  group('LiveSocket.leaveWhileAway with stayWhileAway', () {
+    late LiveSocket live;
+    var stay = true;
+
+    setUp(() {
+      stay = true;
+      final socket = io.io('http://127.0.0.1:9', <String, dynamic>{
+        'transports': ['websocket'],
+        'autoConnect': false,
+        'forceNew': true,
+      });
+      live = LiveSocket.forTest(socket)..leaveWhileAway(stayWhileAway: () => stay);
+    });
+
+    tearDown(() => live.close());
+
+    test('stays up in the background while asked to', () {
+      live.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(live.away, isFalse);
+      // Still true: rechecking keeps it up.
+      live.recheckAway();
+      expect(live.away, isFalse);
+    });
+
+    test('decided when the app goes away', () {
+      stay = false;
+      live.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(live.away, isTrue);
+    });
+
+    test('leaves once the reason ends with the app still away', () {
+      live.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(live.away, isFalse);
+      stay = false;
+      live.recheckAway();
+      expect(live.away, isTrue);
+      expect(live.connected, isFalse);
+    });
+
+    test('back in front, a recheck does not leave', () {
+      live.didChangeAppLifecycleState(AppLifecycleState.paused);
+      live.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      stay = false;
+      live.recheckAway();
+      expect(live.away, isFalse);
+    });
+
+    test('an answer that throws counts as leave', () {
+      live.leaveWhileAway(stayWhileAway: () => throw StateError('x'));
+      live.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(live.away, isTrue);
+    });
   });
 
   group('mergeChatHistory', () {

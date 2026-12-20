@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/api_recap.dart';
@@ -15,6 +16,7 @@ import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/recap/recap_route.dart';
 import 'photo_viewer_screen.dart';
+import 'route_film_screen.dart';
 
 /// Opens the recap of a finished ride.
 ///
@@ -125,6 +127,7 @@ class _RideRecapScreenState extends State<RideRecapScreen> {
         sharing: _sharing,
         onShare: _share,
         onRateHost: widget.onRateHost,
+        shareToken: widget.shareToken,
       );
     }
 
@@ -290,12 +293,14 @@ class _RecapBody extends StatelessWidget {
     required this.sharing,
     required this.onShare,
     required this.onRateHost,
+    this.shareToken,
   });
 
   final RideRecap recap;
   final bool sharing;
   final void Function(BuildContext anchor) onShare;
   final VoidCallback? onRateHost;
+  final String? shareToken;
 
   @override
   Widget build(BuildContext context) {
@@ -405,9 +410,24 @@ class _RecapBody extends StatelessWidget {
               AppSpacing.md, AppSpacing.md, AppSpacing.md, 0),
           child: _SpendRow(spend: recap.spend!),
         ),
+      // The ride as a short video. In a debug build a long press opens the
+      // film maker on a made-up ride instead.
       Padding(
         padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md, AppSpacing.lg, AppSpacing.md, AppSpacing.lg),
+            AppSpacing.md, AppSpacing.lg, AppSpacing.md, 0),
+        child: OutlinedButton.icon(
+          onPressed: () =>
+              openRouteFilm(context, recap: recap, shareToken: shareToken),
+          onLongPress: kDebugMode ? () => openSampleRouteFilm(context) : null,
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(AppTouch.min)),
+          icon: const Icon(Icons.movie_filter_outlined, size: 20),
+          label: const Text('Make route film'),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.lg),
         child: Row(
           children: [
             Expanded(

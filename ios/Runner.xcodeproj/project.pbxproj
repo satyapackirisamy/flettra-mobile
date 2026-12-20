@@ -9,18 +9,33 @@
 /* Begin PBXBuildFile section */
 		0CDD3344093A542376456104 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2053F428B433F3C005DB53E /* Pods_Runner.framework */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
+		1DDB6581733CAFA8E04CBE6D /* RideTrackerAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8863C99227D349027B6769B0 /* RideTrackerAttributes.swift */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
+		3DA8C2706716C00508DF8847 /* RouteFilmEncoderBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDFC7A6DAC4EB278B971720A /* RouteFilmEncoderBridge.swift */; };
 		68E0C487D9C490AF2F34B3D9 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB7E516BBADFA191968B7EC3 /* Pods_RunnerTests.framework */; };
+		73504AB057D5A7D740281122 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 22DB89CA8C920292F32629CA /* SwiftUI.framework */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
+		9736A71FCD2ABD7EC671E344 /* RideTrackerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21D59821E4157FC8E1068EA3 /* RideTrackerBridge.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A35615965F42615875746D1B /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = B624BAE533C924BCD7E7FDA8 /* GoogleService-Info.plist */; };
+		B0109254FB98D5E0F0450E27 /* RideTrackerLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A3098E3F7B7CAD26C0FF609 /* RideTrackerLiveActivity.swift */; };
+		C746658D9CBBBC2314837725 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D6CB33BC2AFBE02DEFB983FF /* WidgetKit.framework */; };
+		DAC59589EBC91370C13F94ED /* RideTrackerAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8863C99227D349027B6769B0 /* RideTrackerAttributes.swift */; };
+		F01401A3CA8D8758E2B01035 /* RideTracker.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D03F2952AF3684D5FF2AD9AC /* RideTracker.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		FL0PRIV0000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FL0PRIV0000000000000001 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		1E8C75CEAEFD4BCC5BC50021 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 146B0D1BFE33AF54611383CF;
+			remoteInfo = RideTracker;
+		};
 		331C8085294A63A400263BE5 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
@@ -41,21 +56,38 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E874642DEB270C9843A9FEFF /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F01401A3CA8D8758E2B01035 /* RideTracker.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0140AE606E6962DD5AEB42CD /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
+		21D59821E4157FC8E1068EA3 /* RideTrackerBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RideTrackerBridge.swift; sourceTree = "<group>"; };
+		22DB89CA8C920292F32629CA /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A3098E3F7B7CAD26C0FF609 /* RideTrackerLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RideTrackerLiveActivity.swift; sourceTree = "<group>"; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		4074E3C71F871BD8D977E404 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		44520ECC2E419B69A00AFE04 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
+		5BDC6983DE5E36C7184272AB /* Release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		82CA896098F8D9E56B83F63D /* Pods-RunnerTests.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.profile.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.profile.xcconfig"; sourceTree = "<group>"; };
+		87FFE1668419605A8F78FB37 /* Debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		8863C99227D349027B6769B0 /* RideTrackerAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RideTrackerAttributes.swift; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
 		97C146EE1CF9000F007C117D /* Runner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Runner.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -63,11 +95,15 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A915A251F244B7080DAFDF41 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AAC6C23D61141AAD285E4560 /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		B2053F428B433F3C005DB53E /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		B624BAE533C924BCD7E7FDA8 /* GoogleService-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		BB7E516BBADFA191968B7EC3 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		BD1F82F2E644D11CF6B1B400 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
+		BDFC7A6DAC4EB278B971720A /* RouteFilmEncoderBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteFilmEncoderBridge.swift; sourceTree = "<group>"; };
+		D03F2952AF3684D5FF2AD9AC /* RideTracker.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RideTracker.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D6CB33BC2AFBE02DEFB983FF /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		FL0ENT00000000000000001 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		FL0PRIV0000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -89,9 +125,31 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D1448AC21ECD40ACE42B8695 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C746658D9CBBBC2314837725 /* WidgetKit.framework in Frameworks */,
+				73504AB057D5A7D740281122 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		11E0191A3F1E2DFB5001670E /* RideTracker */ = {
+			isa = PBXGroup;
+			children = (
+				8863C99227D349027B6769B0 /* RideTrackerAttributes.swift */,
+				3A3098E3F7B7CAD26C0FF609 /* RideTrackerLiveActivity.swift */,
+				A915A251F244B7080DAFDF41 /* Info.plist */,
+				87FFE1668419605A8F78FB37 /* Debug.xcconfig */,
+				5BDC6983DE5E36C7184272AB /* Release.xcconfig */,
+			);
+			name = RideTracker;
+			path = RideTracker;
+			sourceTree = "<group>";
+		};
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -100,11 +158,21 @@
 			path = RunnerTests;
 			sourceTree = "<group>";
 		};
+		718C20536800C42E837E61EF /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				D6CB33BC2AFBE02DEFB983FF /* WidgetKit.framework */,
+				22DB89CA8C920292F32629CA /* SwiftUI.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
 		7BF2E2B56577ABB4BD32A436 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
 				B2053F428B433F3C005DB53E /* Pods_Runner.framework */,
 				BB7E516BBADFA191968B7EC3 /* Pods_RunnerTests.framework */,
+				718C20536800C42E837E61EF /* iOS */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -142,6 +210,7 @@
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				96190EC63E0E3215C910BD42 /* Pods */,
 				7BF2E2B56577ABB4BD32A436 /* Frameworks */,
+				11E0191A3F1E2DFB5001670E /* RideTracker */,
 			);
 			sourceTree = "<group>";
 		};
@@ -150,6 +219,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
+				D03F2952AF3684D5FF2AD9AC /* RideTracker.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -168,6 +238,8 @@
 				FL0PRIV0000000000000001 /* PrivacyInfo.xcprivacy */,
 				FL0ENT00000000000000001 /* Runner.entitlements */,
 				B624BAE533C924BCD7E7FDA8 /* GoogleService-Info.plist */,
+				21D59821E4157FC8E1068EA3 /* RideTrackerBridge.swift */,
+				BDFC7A6DAC4EB278B971720A /* RouteFilmEncoderBridge.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -175,6 +247,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		146B0D1BFE33AF54611383CF /* RideTracker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC0EE5796A126059AD72F93A /* Build configuration list for PBXNativeTarget "RideTracker" */;
+			buildPhases = (
+				3A8A105CE1D49A6929DD38FE /* Sources */,
+				D1448AC21ECD40ACE42B8695 /* Frameworks */,
+				5D484E5B4AF711874B657B93 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RideTracker;
+			productName = RideTracker;
+			productReference = D03F2952AF3684D5FF2AD9AC /* RideTracker.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		331C8080294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerTests" */;
@@ -204,6 +293,7 @@
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
+				E874642DEB270C9843A9FEFF /* Embed Foundation Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				3CFCF9B3A35BA74C5A0CB6BB /* [CP] Embed Pods Frameworks */,
 				7E96A248D0AE689F57E41CE7 /* [CP] Copy Pods Resources */,
@@ -211,6 +301,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				0473D6010AAF0F99091E2565 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			productName = Runner;
@@ -255,12 +346,20 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
+				146B0D1BFE33AF54611383CF /* RideTracker */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		331C807F294A63A400263BE5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5D484E5B4AF711874B657B93 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -403,18 +502,36 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		3A8A105CE1D49A6929DD38FE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DAC59589EBC91370C13F94ED /* RideTrackerAttributes.swift in Sources */,
+				B0109254FB98D5E0F0450E27 /* RideTrackerLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97C146EA1CF9000F007C117D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+				1DDB6581733CAFA8E04CBE6D /* RideTrackerAttributes.swift in Sources */,
+				9736A71FCD2ABD7EC671E344 /* RideTrackerBridge.swift in Sources */,
+				3DA8C2706716C00508DF8847 /* RouteFilmEncoderBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		0473D6010AAF0F99091E2565 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = RideTracker;
+			target = 146B0D1BFE33AF54611383CF /* RideTracker */;
+			targetProxy = 1E8C75CEAEFD4BCC5BC50021 /* PBXContainerItemProxy */;
+		};
 		331C8086294A63A400263BE5 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
@@ -566,6 +683,61 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
+			};
+			name = Profile;
+		};
+		46F5C5E136591D3D14CF9FB9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 87FFE1668419605A8F78FB37 /* Debug.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = 75RGXVA5BB;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = RideTracker/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.flettra.app.RideTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7E1014B0F028A1386805D087 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5BDC6983DE5E36C7184272AB /* Release.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = 75RGXVA5BB;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = RideTracker/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.flettra.app.RideTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
 			};
 			name = Profile;
 		};
@@ -730,6 +902,33 @@
 			};
 			name = Release;
 		};
+		AC19987817F57619D5668596 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5BDC6983DE5E36C7184272AB /* Release.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = RideTracker/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.flettra.app.RideTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -759,6 +958,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EC0EE5796A126059AD72F93A /* Build configuration list for PBXNativeTarget "RideTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				46F5C5E136591D3D14CF9FB9 /* Debug */,
+				AC19987817F57619D5668596 /* Release */,
+				7E1014B0F028A1386805D087 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

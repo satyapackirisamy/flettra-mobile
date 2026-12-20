@@ -31,6 +31,14 @@ NotificationIconStyle notificationIconStyle(FlettraColors c, Map<dynamic, dynami
   if (type == 'chat_message') {
     return NotificationIconStyle(Icons.chat_bubble_rounded, c.brand, c.brandWash);
   }
+  // A paper reminder, before the guesses below get to read a bike's name.
+  if (type == 'paper_reminder') {
+    return NotificationIconStyle(Icons.event_note_rounded, c.warn, c.warnWash);
+  }
+  // New passport stamps, before the guesses below get to read a ride's name.
+  if (type == 'passport_stamp') {
+    return NotificationIconStyle(Icons.approval_rounded, c.brand, c.brandWash);
+  }
   // A message from Flettra itself, sent from the admin console.
   if (isFlettraBroadcast(n)) {
     return NotificationIconStyle(Icons.campaign_rounded, c.brand, c.brandWash);
@@ -47,6 +55,8 @@ NotificationIconStyle notificationIconStyle(FlettraColors c, Map<dynamic, dynami
   switch (type) {
     case 'ride_sos':
       return NotificationIconStyle(Icons.sos_rounded, c.bad, c.badWash);
+    case 'ride_hazard':
+      return NotificationIconStyle(Icons.warning_amber_rounded, c.warn, c.warnWash);
     case 'settlement':
       return NotificationIconStyle(Icons.account_balance_wallet_outlined, c.brand, c.brandWash);
     case 'buddy_request':
