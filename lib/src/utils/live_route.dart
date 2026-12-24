@@ -50,6 +50,28 @@ class RouteLine {
   /// ([lat], [lng]) is.
   double progressKm(double lat, double lng) => locate(lat, lng).alongKm;
 
+  /// The line cut in two [km] along it: the part behind and the part ahead.
+  /// Both carry the point of the cut, so the two meet with no gap. Before the
+  /// start everything is ahead; past the end everything is behind.
+  ({List<RoutePoint> behind, List<RoutePoint> ahead}) splitAt(double km) {
+    if (!(km > 0)) return (behind: const [], ahead: points);
+    if (km >= lengthKm) return (behind: points, ahead: const []);
+    var i = 1;
+    while (i < points.length - 1 && _along[i] < km) {
+      i++;
+    }
+    final a = points[i - 1];
+    final b = points[i];
+    final seg = _along[i] - _along[i - 1];
+    final t = seg <= 0 ? 0.0 : ((km - _along[i - 1]) / seg).clamp(0.0, 1.0);
+    final RoutePoint cut =
+        (lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t);
+    return (
+      behind: [...points.sublist(0, i), cut],
+      ahead: [cut, ...points.sublist(i)],
+    );
+  }
+
   /// Where ([lat], [lng]) falls on the line: how far along, and how far off
   /// it, both in kilometres.
   ///

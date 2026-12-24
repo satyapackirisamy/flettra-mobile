@@ -4,6 +4,7 @@ import '../theme/app_typography.dart';
 
 import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
@@ -15,12 +16,14 @@ import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
 import '../services/ride_hazards.dart';
 import '../widgets/avatar.dart';
+import '../widgets/live/film_map.dart';
 import '../widgets/live/hazard_card.dart';
 import '../widgets/live/hazard_pins.dart';
 import '../widgets/live/hazard_report_sheet.dart';
 import '../widgets/live/live_banners.dart';
 import '../widgets/live/live_map_view.dart';
 import '../widgets/live/live_ride_panel.dart';
+import '../widgets/live/map_look_sheet.dart';
 import '../widgets/live/pin_glide.dart';
 import '../widgets/live/poi_pin.dart';
 import '../widgets/live/ride_chat_page.dart';
@@ -159,9 +162,18 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   final GlobalKey _panelKey = GlobalKey();
   double _panelHeight = 240;
 
-  /// Satellite imagery with road and place names over it, in place of the road
-  /// map. Remembered between visits.
-  bool _satellite = false;
+  /// How the map is drawn: the dark map, Google's light one, or satellite
+  /// imagery with road and place names over it. Remembered between visits,
+  /// and shared with the app's other maps.
+  MapLook get _look => mapLook.value;
+
+  /// The zoom the road ahead's dots were last sized for (see
+  /// [filmAheadPattern]).
+  double _dotsZoom = 5;
+
+  /// Where the route starts and ends, labelled, on the dark map.
+  Set<Marker> _placeMarkers = const {};
+  String _placeKey = '';
 
   // ── POI overlay ───────────────────────────────────────────────────────────
   String? _activeCategoryKey;
@@ -250,10 +262,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   Future<void> _loadHazardPins() async {
     if (!GroupLiveMapScreen.showGoogleMap || !mounted) return;
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    final key = '${Theme.of(context).brightness.name}|$ratio';
+    final look = _look;
+    final key = '${Theme.of(context).brightness.name}|${look.name}|$ratio';
     if (key == _hazardPinsKey) return;
     _hazardPinsKey = key;
-    final pins = await HazardPinSet.load(context.c, pixelRatio: ratio);
+    final pins = await HazardPinSet.load(mapColorsFor(context, look),
+        pixelRatio: ratio);
     if (!mounted || key != _hazardPinsKey) return;
     setState(() => _hazardPins = pins);
   }
@@ -520,6 +534,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       for (final m in markers)
         '${m.id}:${m.lat.toStringAsFixed(5)},${m.lng.toStringAsFixed(5)}:${m.alert}:${m.photoUrl}',
       Theme.of(context).brightness.name,
+      _look.name,
     ].join('|');
     if (_mine && key == _markerKey) return;
     _markerKey = key;
@@ -530,10 +545,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       reduced: prefersReducedMotion(context),
     );
     final c = context.c;
+    final film = _look == MapLook.dark;
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final out = <(LiveMapMarker, BitmapDescriptor)>[];
     for (final m in shown) {
-      final icon = await _riderPins.pinFor(m, c: c, pixelRatio: ratio);
+      final icon =
+          await _riderPins.pinFor(m, c: c, pixelRatio: ratio, film: film);
       if (!mounted || gen != _markerGen) return;
       out.add((m, icon));
     }
@@ -938,9 +955,65 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     });
     _lifecycle = AppLifecycleListener(onResume: _onResume);
     _start();
-    loadSatelliteView().then((saved) {
-      if (mounted && saved != _satellite) setState(() => _satellite = saved);
-    });
+    mapLook.addListener(_onLook);
+    loadMapLook();
+  }
+
+  /// The map's look changed, here or from what was saved: everything drawn
+  /// on it is drawn again in that look's colours.
+  void _onLook() {
+    if (!mounted) return;
+    setState(() {});
+    _markerKey = '';
+    _rebuildMarkers();
+    unawaited(_loadHazardPins());
+    unawaited(_syncPlaces());
+  }
+
+  /// The start and the end of the route, named, on the dark map only: the
+  /// other looks carry Google's own place names.
+  Future<void> _syncPlaces() async {
+    if (!GroupLiveMapScreen.showGoogleMap || !mounted) return;
+    final ride = _ride;
+    final line = _route;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    double? n(Object? v) =>
+        v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+    final spots = <FilmSpot>[];
+    if (_look == MapLook.dark && ride != null) {
+      for (final (key, place) in const [
+        ('origin', FilmPlace.start),
+        ('destination', FilmPlace.end),
+      ]) {
+        final onLine = line == null
+            ? null
+            : (place == FilmPlace.start ? line.points.first : line.end);
+        final lat = n(ride['${key}Lat']) ?? onLine?.lat;
+        final lng = n(ride['${key}Lng']) ?? onLine?.lng;
+        if (lat == null || lng == null) continue;
+        spots.add((
+          id: key,
+          place: place,
+          name: rideText(ride, key) ?? '',
+          lat: lat,
+          lng: lng,
+        ));
+      }
+    }
+    final key = [
+      for (final s in spots) '${s.id}:${s.name}:${s.lat},${s.lng}',
+      ratio,
+    ].join('|');
+    if (key == _placeKey) return;
+    _placeKey = key;
+    final markers = await filmPlaceMarkers(spots,
+        route: [
+          if (line != null)
+            for (final p in line.points) LatLng(p.lat, p.lng),
+        ],
+        pixelRatio: ratio);
+    if (!mounted || key != _placeKey) return;
+    setState(() => _placeMarkers = markers);
   }
 
   Future<void> _start() async {
@@ -982,6 +1055,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     if (widget.ride != null) unawaited(_reread());
     unawaited(_watchStatus());
     _rebuildMarkers();
+    unawaited(_syncPlaces());
     _ensureOwnHazards();
     // The session's store lives on after a map closes: read it again on
     // every open, so a report someone made meanwhile shows up now.
@@ -993,13 +1067,17 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// The session does the same for its own; the short gap keeps it to one.
   void _onResume() => unawaited(_hazardStore?.refreshIfStale());
 
-  void _toggleSatellite() {
-    setState(() => _satellite = !_satellite);
-    saveSatelliteView(_satellite);
+  /// The layers button: dark map, light map or satellite.
+  Future<void> _chooseLook() async {
+    final picked = await pickMapLook(context, _look);
+    if (picked == null || picked == _look) return;
+    // Tells [_onLook], which redraws the map.
+    await saveMapLook(picked);
   }
 
   @override
   void dispose() {
+    mapLook.removeListener(_onLook);
     _riderPins.dispose();
     _glider.dispose();
     _hazardFader.dispose();
@@ -1066,8 +1144,42 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
         _mine && hazards != null && !placing ? _session.hazardAhead : null;
     final reduced = prefersReducedMotion(context);
     _measurePanel();
+    final look = _look;
+    // On a live ride of mine the road behind me glows and the road ahead is
+    // dotted. Without my position, the whole route is one line.
+    final me = _mine ? _session.myPosition : null;
+    final cut = route == null || me == null
+        ? null
+        : route.splitAt(route.progressKm(me.lat, me.lng));
+    final routeLines = route == null
+        ? const <Polyline>{}
+        : routeLinesFor(
+            look,
+            points: [
+              for (final p in cut?.behind ?? route.points) LatLng(p.lat, p.lng),
+            ],
+            ahead: [
+              for (final p in cut?.ahead ?? const <LivePoint>[])
+                LatLng(p.lat, p.lng),
+            ],
+            aheadPattern: me == null
+                ? null
+                : filmAheadPattern(
+                    width: 5,
+                    zoom: _dotsZoom,
+                    lat: me.lat,
+                    pixelRatio: MediaQuery.devicePixelRatioOf(context),
+                  ),
+            plain: c.route,
+            width: 5,
+          );
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // The clock and battery sit on the map: light on the dark ones.
+      value: look == MapLook.light
+          ? SystemUiOverlayStyle.dark
+          : SystemUiOverlayStyle.light,
+      child: Scaffold(
       body: Stack(
         children: [
           // ── Map ──────────────────────────────────────────────────────────
@@ -1080,6 +1192,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
               initialCameraPosition: const CameraPosition(
                   target: LatLng(20.5937, 78.9629), zoom: 5),
               markers: {
+                ..._placeMarkers,
                 ..._memberMarkersNow(),
                 ..._poiMarkers,
                 ..._hazardMarkersNow(),
@@ -1097,14 +1210,12 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   setState(() {});
                 }
               },
-              polylines: {
-                if (route != null)
-                  Polyline(
-                    polylineId: const PolylineId('route'),
-                    points: [for (final p in route.points) LatLng(p.lat, p.lng)],
-                    color: c.route,
-                    width: 5,
-                  ),
+              polylines: routeLines,
+              // The dots of the road ahead are sized for the zoom: made
+              // again once the map has settled on a new one.
+              onCameraIdle: () {
+                if (!mounted || (_cameraZoom - _dotsZoom).abs() < 0.2) return;
+                setState(() => _dotsZoom = _cameraZoom);
               },
               onMapCreated: (ctrl) {
                 _mapController = ctrl;
@@ -1138,10 +1249,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
               padding: EdgeInsets.only(bottom: _panelHeight + AppSpacing.sm),
               // Hybrid, not bare satellite: a rider still needs the road and
               // town names over the imagery.
-              mapType: _satellite ? MapType.hybrid : MapType.normal,
-              style: Theme.of(context).brightness == Brightness.dark
-                  ? liveDarkMapStyle
-                  : null,
+              mapType:
+                  look == MapLook.satellite ? MapType.hybrid : MapType.normal,
+              style: mapStyleFor(look),
             ),
           ),
 
@@ -1286,15 +1396,15 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                         ],
                         Semantics(
                           button: true,
-                          toggled: _satellite,
-                          label: 'Satellite view',
+                          label: 'Map view',
+                          value: mapLookName(look),
                           child: Tooltip(
-                            message: _satellite ? 'Show the map' : 'Show satellite',
+                            message: 'Change the map view',
                             excludeFromSemantics: true,
                             child: _mapButton(
+                              key: const Key('map-look-button'),
                               icon: Icons.layers_rounded,
-                              onTap: _toggleSatellite,
-                              active: _satellite,
+                              onTap: _chooseLook,
                             ),
                           ),
                         ),
@@ -1399,7 +1509,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
           ),
         ],
       ),
-    );
+    ));
   }
 
   /// What the panel says while a report's pin is being placed: move the
@@ -1660,6 +1770,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// A round button that floats over the map. [active] fills it dark, for a
   /// switch that is on.
   Widget _mapButton({
+    Key? key,
     required IconData icon,
     required VoidCallback onTap,
     bool active = false,
@@ -1667,6 +1778,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   }) {
     final c = context.c;
     return Pressable(
+      key: key,
       onTap: onTap,
       scale: 0.9,
       child: Container(

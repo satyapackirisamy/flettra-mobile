@@ -4,9 +4,11 @@ import '../../services/live_ride_session.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
+import '../../utils/map_view_pref.dart';
 import '../../utils/live_route.dart';
 import '../motion.dart';
 import 'live_banners.dart';
+import 'film_map.dart';
 import 'live_map_view.dart';
 
 /// "4 of 5 sharing".
@@ -139,7 +141,10 @@ class LiveRidePanel extends StatelessWidget {
                 // card grows into the page.
                 ExcludeSemantics(
                   child: AfterRouteTransition(
-                    placeholder: ColoredBox(color: c.surfaceSunken),
+                    placeholder: ColoredBox(
+                        color: mapLook.value.withoutSatellite == MapLook.dark
+                            ? filmMapGround
+                            : c.surfaceSunken),
                     child: map,
                   ),
                 ),

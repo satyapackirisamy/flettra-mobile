@@ -9,14 +9,12 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../services/live_ride_session.dart';
 import '../../theme/flettra_colors.dart';
+import '../../utils/map_view_pref.dart';
 import '../avatar.dart';
 import '../motion.dart' show prefersReducedMotion;
+import 'film_map.dart';
 import 'live_photo_pin.dart';
 import 'pin_glide.dart';
-
-/// Google Maps JSON style for dark mode, in the greys and greens of
-/// [FlettraColors.dark], so the map reads as part of the same surface.
-const String liveDarkMapStyle = r'''[{"elementType":"geometry","stylers":[{"color":"#1c1f19"}]},{"elementType":"labels.icon","stylers":[{"visibility":"off"}]},{"elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"elementType":"labels.text.stroke","stylers":[{"color":"#0b0d0a"}]},{"featureType":"administrative","elementType":"geometry","stylers":[{"color":"#3a4034"}]},{"featureType":"administrative.country","elementType":"labels.text.fill","stylers":[{"color":"#b4c0aa"}]},{"featureType":"administrative.locality","elementType":"labels.text.fill","stylers":[{"color":"#c9d4bf"}]},{"featureType":"poi","elementType":"labels.text.fill","stylers":[{"color":"#8d9a85"}]},{"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#20301a"}]},{"featureType":"poi.park","elementType":"labels.text.fill","stylers":[{"color":"#6f8a5e"}]},{"featureType":"road","elementType":"geometry","stylers":[{"color":"#2a2e26"}]},{"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#1c1f19"}]},{"featureType":"road","elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#3d4436"}]},{"featureType":"road.highway","elementType":"geometry.stroke","stylers":[{"color":"#22261d"}]},{"featureType":"road.highway","elementType":"labels.text.fill","stylers":[{"color":"#d7e3c9"}]},{"featureType":"transit","elementType":"geometry","stylers":[{"color":"#2a2e26"}]},{"featureType":"transit.station","elementType":"labels.text.fill","stylers":[{"color":"#9aa692"}]},{"featureType":"water","elementType":"geometry","stylers":[{"color":"#0e1417"}]},{"featureType":"water","elementType":"labels.text.fill","stylers":[{"color":"#4a5a63"}]}]''';
 
 /// A rider's colour on the live maps: mine is the brand colour, the others
 /// take turns through the route, warn, ok and quiet ink tones in a fixed
@@ -38,6 +36,7 @@ class LiveMapMarker {
     required this.lng,
     required this.label,
     required this.color,
+    this.filmColor,
     this.isMe = false,
     this.alert = false,
     this.photoUrl,
@@ -51,6 +50,10 @@ class LiveMapMarker {
   /// Initials, or "You".
   final String label;
   final Color color;
+
+  /// The same rider's colour on the dark map, where the app's own tones are
+  /// too deep to read. [color] when not given.
+  final Color? filmColor;
   final bool isMe;
 
   /// Drawn larger with a warning ring, for someone who has fallen behind or
@@ -125,6 +128,8 @@ class LiveMapView {
               ? 'You'
               : (Avatar.initialsOf(session.nameOf(m.userId)) ?? '•'),
           color: liveColorFor(c, m.userId, ids, isMe: m.userId == session.myId),
+          filmColor: liveColorFor(filmMapColors, m.userId, ids,
+              isMe: m.userId == session.myId),
           alert: alerts.contains(m.userId),
           photoUrl: Avatar.resolveUrl(session.photoOf(m.userId)),
           onTap: onTap == null ? null : () => onTap(m.userId),
@@ -145,19 +150,22 @@ Future<BitmapDescriptor> livePin({
   required Color text,
   double size = 30,
   Color? alertRing,
+  Color? halo,
   double pixelRatio = 2,
 }) {
+  // An alert's ring takes the halo's place: one soft edge at a time.
+  final soft = alertRing ?? halo;
   final key = '$label|${fill.toARGB32()}|${ring.toARGB32()}|${text.toARGB32()}|$size|'
-      '${alertRing?.toARGB32()}|$pixelRatio';
+      '${soft?.toARGB32()}|${alertRing == null}|$pixelRatio';
   return _pinCache.putIfAbsent(key, () async {
-    final outer = alertRing == null ? size : size + 8;
+    final outer = soft == null ? size : size + (alertRing == null ? 12 : 8);
     final px = outer * pixelRatio;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, px, px));
     canvas.scale(pixelRatio);
     final centre = Offset(outer / 2, outer / 2);
-    if (alertRing != null) {
-      canvas.drawCircle(centre, outer / 2, Paint()..color = alertRing);
+    if (soft != null) {
+      canvas.drawCircle(centre, outer / 2, Paint()..color = soft);
     }
     canvas.drawCircle(centre, size / 2, Paint()..color = ring);
     canvas.drawCircle(centre, size / 2 - 2, Paint()..color = fill);
@@ -191,10 +199,39 @@ Future<BitmapDescriptor> livePinFor(BuildContext context, LiveMapMarker m,
         pixelRatio: MediaQuery.devicePixelRatioOf(context),
         compact: compact);
 
+/// The fill of another rider's pin on the dark map: their colour is the ring.
+Color get _filmPinFill => filmMapColors.surface;
+
+/// The ring round a rider who has fallen behind or sent an SOS, on the dark
+/// map: the app's own wash is as dark as the ground there.
+Color get _filmAlertRing => filmMapColors.warn.withValues(alpha: 0.5);
+
 /// [m]'s initials (or "You") on their colour; a small unlabeled dot when
 /// [compact].
+///
+/// With [film], the pin for the dark map: I am a lime dot with a soft halo,
+/// the others are dark dots ringed in their colour, and [c] is not read.
 Future<BitmapDescriptor> liveInitialsPin(LiveMapMarker m,
-    {required FlettraColors c, required double pixelRatio, bool compact = false}) {
+    {required FlettraColors c,
+    required double pixelRatio,
+    bool compact = false,
+    bool film = false}) {
+  if (film) {
+    const f = filmMapColors;
+    final color = m.filmColor ?? m.color;
+    // The small dots carry no initials: their colour has to be the dot.
+    final solid = m.isMe || compact;
+    return livePin(
+      label: compact ? '' : m.label,
+      fill: solid ? color : _filmPinFill,
+      ring: solid ? filmMapGround : color,
+      text: m.isMe ? f.onBrand : f.ink,
+      size: compact ? 16 : (m.isMe ? 30 : 26),
+      alertRing: m.alert ? _filmAlertRing : null,
+      halo: m.isMe && !compact ? color.withValues(alpha: 0.18) : null,
+      pixelRatio: pixelRatio,
+    );
+  }
   return livePin(
     label: compact ? '' : m.label,
     fill: m.color,
@@ -209,15 +246,18 @@ Future<BitmapDescriptor> liveInitialsPin(LiveMapMarker m,
 /// The look of [m]'s photo pin, or null when there is no photo to show:
 /// none set, or the compact window, which keeps its small dots.
 LivePhotoPinSpec? livePhotoSpecFor(LiveMapMarker m,
-    {required FlettraColors c, required double pixelRatio, bool compact = false}) {
+    {required FlettraColors c,
+    required double pixelRatio,
+    bool compact = false,
+    bool film = false}) {
   final url = m.photoUrl;
   if (compact || url == null || url.isEmpty) return null;
   return LivePhotoPinSpec(
     url: url,
     // A touch larger than the initials, so a face can be made out.
     size: m.isMe ? 40 : 36,
-    ring: m.color,
-    alertRing: m.alert ? c.warnWash : null,
+    ring: film ? (m.filmColor ?? m.color) : m.color,
+    alertRing: !m.alert ? null : (film ? _filmAlertRing : c.warnWash),
     pixelRatio: pixelRatio,
   );
 }
@@ -238,9 +278,12 @@ class LiveRiderPins {
 
   /// The pin to draw for [m] now.
   Future<BitmapDescriptor> pinFor(LiveMapMarker m,
-      {required FlettraColors c, required double pixelRatio, bool compact = false}) {
-    final spec =
-        livePhotoSpecFor(m, c: c, pixelRatio: pixelRatio, compact: compact);
+      {required FlettraColors c,
+      required double pixelRatio,
+      bool compact = false,
+      bool film = false}) {
+    final spec = livePhotoSpecFor(m,
+        c: c, pixelRatio: pixelRatio, compact: compact, film: film);
     if (spec != null) {
       final ready = LivePhotoPins.ready(spec);
       if (ready != null) return Future.value(ready);
@@ -251,7 +294,8 @@ class LiveRiderPins {
         }));
       }
     }
-    return liveInitialsPin(m, c: c, pixelRatio: pixelRatio, compact: compact);
+    return liveInitialsPin(m,
+        c: c, pixelRatio: pixelRatio, compact: compact, film: film);
   }
 
   void dispose() => _disposed = true;
@@ -316,6 +360,24 @@ class _LiveStillMapState extends State<LiveStillMap>
   int _markerGen = 0;
   String _framed = '';
 
+  /// The small maps have no satellite view: they draw the dark map then.
+  MapLook get _look => mapLook.value.withoutSatellite;
+
+  @override
+  void initState() {
+    super.initState();
+    mapLook.addListener(_onLook);
+    loadMapLook();
+  }
+
+  /// The look was changed on the live map: new pins, and a new map under
+  /// them.
+  void _onLook() {
+    if (!mounted) return;
+    setState(() {});
+    _buildMarkers();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -331,6 +393,7 @@ class _LiveStillMapState extends State<LiveStillMap>
 
   @override
   void dispose() {
+    mapLook.removeListener(_onLook);
     _riderPins.dispose();
     _glider.dispose();
     _map?.dispose();
@@ -347,11 +410,12 @@ class _LiveStillMapState extends State<LiveStillMap>
       reduced: prefersReducedMotion(context) || _lite,
     );
     final c = context.c;
+    final film = _look == MapLook.dark;
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final out = <(LiveMapMarker, BitmapDescriptor)>[];
     for (final m in data.markers) {
       final icon = await _riderPins.pinFor(m,
-          c: c, pixelRatio: ratio, compact: data.compact);
+          c: c, pixelRatio: ratio, compact: data.compact, film: film);
       if (!mounted || gen != _markerGen) return;
       out.add((m, icon));
     }
@@ -410,14 +474,14 @@ class _LiveStillMapState extends State<LiveStillMap>
   Widget build(BuildContext context) {
     final c = context.c;
     final data = widget.data;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final look = _look;
     return LayoutBuilder(builder: (context, box) {
       final size = box.biggest.isFinite ? box.biggest : const Size(160, 160);
       final camera = liveCameraFor(_pointsOf(data), size,
               padding: data.compact ? 16 : 28) ??
           // Nothing at all to show yet: the country, until there is.
           const CameraPosition(target: LatLng(20.5937, 78.9629), zoom: 4);
-      return _googleMap(context, c, data, dark, camera);
+      return _googleMap(context, c, data, look, camera);
     });
   }
 
@@ -428,8 +492,9 @@ class _LiveStillMapState extends State<LiveStillMap>
         if (data.end != null) data.end!,
       ];
 
-  Widget _googleMap(BuildContext context, FlettraColors c, LiveMapData data, bool dark,
-      CameraPosition camera) {
+  Widget _googleMap(BuildContext context, FlettraColors c, LiveMapData data,
+      MapLook look, CameraPosition camera) {
+    final film = look == MapLook.dark;
     return IgnorePointer(
       child: ListenableBuilder(
         listenable: _glider,
@@ -456,27 +521,24 @@ class _LiveStillMapState extends State<LiveStillMap>
           buildingsEnabled: false,
           trafficEnabled: false,
           markers: _markersNow(),
-          polylines: {
-            if (data.route.length >= 2)
-              Polyline(
-                polylineId: const PolylineId('route'),
-                points: [for (final p in data.route) LatLng(p.lat, p.lng)],
-                color: c.route,
-                width: data.compact ? 3 : 4,
-              ),
-          },
+          polylines: routeLinesFor(
+            look,
+            points: [for (final p in data.route) LatLng(p.lat, p.lng)],
+            plain: c.route,
+            width: data.compact ? 3 : 4,
+          ),
           circles: {
             if (data.end != null)
               Circle(
                 circleId: const CircleId('end'),
                 center: LatLng(data.end!.lat, data.end!.lng),
                 radius: 400,
-                fillColor: c.ink,
-                strokeColor: c.surfaceRaised,
+                fillColor: film ? filmRouteColor : c.ink,
+                strokeColor: film ? filmMapGround : c.surfaceRaised,
                 strokeWidth: 2,
               ),
           },
-          style: dark ? liveDarkMapStyle : null,
+          style: mapStyleFor(look),
         ),
       ),
     );

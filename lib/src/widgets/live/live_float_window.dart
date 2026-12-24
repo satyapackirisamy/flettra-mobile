@@ -4,10 +4,12 @@ import '../../services/live_ride_session.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
+import '../../utils/map_view_pref.dart';
 import '../../utils/live_route.dart';
 import '../../utils/ride_schedule.dart';
 import '../main_dock.dart';
 import '../motion.dart';
+import 'film_map.dart';
 import 'live_map_view.dart';
 
 /// Puts the floating live-map window over every screen of the app.
@@ -323,10 +325,13 @@ class _WindowBody extends StatelessWidget {
     );
     final next = s.upNext;
     // Where the map goes when there is none, and while it waits.
+    // In the map's own ground, so the map does not flash in over a light box.
+    final darkMap = mapLook.value.withoutSatellite == MapLook.dark;
     final stand = ColoredBox(
-      color: c.surfaceSunken,
+      color: darkMap ? filmMapGround : c.surfaceSunken,
       child: Center(
-        child: Icon(Icons.route_rounded, size: 28, color: c.route),
+        child: Icon(Icons.route_rounded,
+            size: 28, color: darkMap ? filmMapColors.ink3 : c.route),
       ),
     );
 

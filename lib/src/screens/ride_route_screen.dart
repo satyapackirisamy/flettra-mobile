@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../services/api_hazards.dart';
@@ -6,9 +9,11 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/live_route.dart';
+import '../utils/map_view_pref.dart';
 import '../utils/polyline.dart';
 import '../utils/ride_schedule.dart';
 import '../utils/road_hazard.dart';
+import '../widgets/live/film_map.dart';
 import '../widgets/live/hazard_pins.dart';
 import '../widgets/ride/ride_page_parts.dart';
 
@@ -71,6 +76,63 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
   List<RoadHazard> _hazards = const [];
   HazardPinSet? _hazardPins;
 
+  /// This map has no satellite view: it draws the dark map then.
+  MapLook get _look => mapLook.value.withoutSatellite;
+
+  /// The start, the stops and the end, labelled, on the dark map.
+  Set<Marker> _placeMarkers = const {};
+
+  /// The look was read from the store, or changed: the pins are drawn again
+  /// in its colours.
+  void _onLook() {
+    if (!mounted) return;
+    setState(() {});
+    unawaited(_loadPins());
+  }
+
+  Future<void> _loadPins() async {
+    final look = _look;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final palette = mapColorsFor(context, look);
+    final ride = widget.ride;
+    final places = look != MapLook.dark
+        ? const <Marker>{}
+        : await filmPlaceMarkers([
+            if (_start case final start?)
+              (
+                id: 'start',
+                place: FilmPlace.start,
+                name: rideText(ride, 'origin') ?? 'Start',
+                lat: start.latitude,
+                lng: start.longitude,
+              ),
+            for (var i = 0; i < _stops.length; i++)
+              (
+                id: 'stop-$i',
+                place: FilmPlace.stop,
+                name: _stops[i].name,
+                lat: _stops[i].lat,
+                lng: _stops[i].lng,
+              ),
+            if (_end case final end?)
+              (
+                id: 'end',
+                place: FilmPlace.end,
+                name: rideText(ride, 'destination') ?? 'End',
+                lat: end.latitude,
+                lng: end.longitude,
+              ),
+          ], route: _line, pixelRatio: ratio);
+    final hazardPins = _hazards.isEmpty
+        ? null
+        : await HazardPinSet.load(palette, pixelRatio: ratio);
+    if (!mounted || look != _look) return;
+    setState(() {
+      _placeMarkers = places;
+      _hazardPins = hazardPins;
+    });
+  }
+
   /// Reads the route's hazards once. Anyone not on the ride gets none, and
   /// so does a ride that is over; offline shows the route without them.
   Future<void> _loadHazards() async {
@@ -91,15 +153,20 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
         RouteLine.decode(ride['routePolyline']?.toString()), DateTime.now());
     if (!mounted || list.isEmpty) return;
     setState(() => _hazards = list);
-    final pins = await HazardPinSet.load(context.c,
-        pixelRatio: MediaQuery.devicePixelRatioOf(context));
-    if (mounted) setState(() => _hazardPins = pins);
+    await _loadPins();
   }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadHazards());
+    mapLook.addListener(_onLook);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadHazards();
+      // The saved look first, so the pins are drawn once, in the right one.
+      loadMapLook().whenComplete(() {
+        if (mounted) _loadPins();
+      });
+    });
     final ride = widget.ride;
     _line = [
       for (final p in decodePolyline(ride['routePolyline']?.toString()))
@@ -114,6 +181,7 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
 
   @override
   void dispose() {
+    mapLook.removeListener(_onLook);
     _map?.dispose();
     super.dispose();
   }
@@ -157,7 +225,9 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
         if (bounds.southwest == bounds.northeast) {
           await map.moveCamera(CameraUpdate.newLatLngZoom(bounds.southwest, 11));
         } else {
-          await map.moveCamera(CameraUpdate.newLatLngBounds(bounds, 56));
+          // A little more room on the dark map, for the names by the ends.
+          await map.moveCamera(CameraUpdate.newLatLngBounds(
+              bounds, _look == MapLook.dark ? 72 : 56));
         }
         return;
       } catch (_) {
@@ -179,7 +249,13 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
       if (rideDriveTimeLabel(ride) case final t?) t,
     ].join(' · ');
 
+    final look = _look;
+    final film = look == MapLook.dark;
     final markers = <Marker>{
+      // The dark map names its places itself; the light one keeps Google's
+      // pins, which open a name when tapped.
+      if (film) ..._placeMarkers,
+      if (!film)
       if (_start case final start?)
         Marker(
           markerId: const MarkerId('start'),
@@ -187,6 +263,7 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
           infoWindow: InfoWindow(title: origin),
           icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
         ),
+      if (!film)
       if (_end case final end?)
         Marker(
           markerId: const MarkerId('end'),
@@ -194,6 +271,7 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
           infoWindow: InfoWindow(title: destination),
           icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
         ),
+      if (!film)
       for (var i = 0; i < _stops.length; i++)
         Marker(
           markerId: MarkerId('stop-$i'),
@@ -225,8 +303,11 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
             (bounds.southwest.latitude + bounds.northeast.latitude) / 2,
             (bounds.southwest.longitude + bounds.northeast.longitude) / 2);
 
-    return Scaffold(
-      backgroundColor: c.surface,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // The clock and battery sit on the map: light on the dark one.
+      value: film ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Scaffold(
+      backgroundColor: film ? filmMapGround : c.surface,
       body: LayoutBuilder(builder: (context, box) {
         final cardRoom = (box.maxHeight * 0.36).clamp(160.0, 320.0);
         return Stack(
@@ -239,16 +320,10 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
                   _map = map;
                   _fit();
                 },
-                polylines: {
-                  if (_line.length > 1)
-                    Polyline(
-                      polylineId: const PolylineId('route'),
-                      points: _line,
-                      color: c.route,
-                      width: 5,
-                    ),
-                },
+                polylines: routeLinesFor(look,
+                    points: _line, plain: c.route, width: 5),
                 markers: markers,
+                style: mapStyleFor(look),
                 // The plan, not the live map: no location, no prompt for it.
                 myLocationEnabled: false,
                 myLocationButtonEnabled: false,
@@ -333,7 +408,7 @@ class _RideRouteScreenState extends State<RideRouteScreen> {
           ],
         );
       }),
-    );
+    ));
   }
 }
 
