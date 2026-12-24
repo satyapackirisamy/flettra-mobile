@@ -82,6 +82,85 @@ class TalkFloor {
   String get line => name == null ? 'Another rider is talking' : '$name is talking';
 }
 
+/// Who is on air on this phone right now: whose photo wears the talking ring.
+///
+/// Two riders can be, and no others: the one whose clip is playing here,
+/// and this rider while their own microphone is live. A rider who only holds
+/// the floor is not, until their clip plays: nothing of theirs can be heard
+/// yet. Every surface that draws the ring asks this, so the map, the riders
+/// strip and the ride talk screen can never disagree.
+class TalkOnAir {
+  const TalkOnAir({this.heardId, this.heardName, this.me = false, this.myId});
+
+  /// Nobody is talking: no ring anywhere.
+  static const TalkOnAir nobody = TalkOnAir();
+
+  /// The rider whose clip is playing here now, or null.
+  final String? heardId;
+
+  /// Their first name as the server sent it.
+  final String? heardName;
+
+  /// This rider is talking: their microphone is live.
+  final bool me;
+
+  /// This rider's own id, when it is known.
+  final String? myId;
+
+  bool get nobodyTalking => heardId == null && !me;
+
+  /// Whether [userId]'s photo wears the ring.
+  bool rings(String? userId) {
+    if (userId == null || userId.isEmpty) return false;
+    return userId == heardId || (me && userId == myId);
+  }
+
+  /// "Kabir is talking" for the rider being heard, in [TalkFloor.line]'s
+  /// words; "You are talking" for this rider; null for anyone else.
+  String? lineFor(String? userId) {
+    if (!rings(userId)) return null;
+    if (userId == myId) return 'You are talking';
+    return TalkFloor(userId: heardId, name: heardName).line;
+  }
+
+  /// The words on the small tag above [userId]'s pin on the map, or null for
+  /// no tag: this rider's own pin has the ring and no tag.
+  String? tagFor(String? userId) =>
+      userId != null && userId == myId ? null : lineFor(userId);
+
+  @override
+  bool operator ==(Object other) =>
+      other is TalkOnAir &&
+      other.heardId == heardId &&
+      other.heardName == heardName &&
+      other.me == me &&
+      other.myId == myId;
+
+  @override
+  int get hashCode => Object.hash(heardId, heardName, me, myId);
+
+  @override
+  String toString() =>
+      'TalkOnAir(heard: $heardId "$heardName", me: $me, myId: $myId)';
+}
+
+/// The one rule for the talking ring. [playing] is the clip playing on this
+/// phone, [micLive] whether this rider's microphone is live (held or locked
+/// on), [myId] who this rider is.
+TalkOnAir talkOnAir({
+  required TalkClip? playing,
+  required bool micLive,
+  required String? myId,
+}) {
+  if (playing == null && !micLive) return TalkOnAir.nobody;
+  return TalkOnAir(
+    heardId: playing?.userId,
+    heardName: playing?.name,
+    me: micLive,
+    myId: myId,
+  );
+}
+
 /// A first name as the server sent it, or "A rider".
 String talkName(Object? raw) {
   final s = '${raw ?? ''}'.trim();

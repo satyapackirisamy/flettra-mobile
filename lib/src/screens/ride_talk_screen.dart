@@ -11,6 +11,7 @@ import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/ride_talk/talk_button.dart';
 import '../widgets/ride_talk/talk_level_bars.dart';
+import '../widgets/ride_talk/talking_ring.dart';
 
 /// Ride talk: push-to-talk between the riders of a ride in progress.
 ///
@@ -596,8 +597,10 @@ class _MissedRow extends StatelessWidget {
   }
 }
 
-/// Who is talking, on the dark card: a name, a face with a lime ring, and
-/// bars that move with the voice.
+/// Who is talking, on the dark card: a name, a face, and bars that move with
+/// the voice. The face wears the talking ring only for a rider who is on air
+/// (see [RideTalk.onAir]): one who holds the floor and has not been heard
+/// yet gets a quiet outline.
 class _NowCard extends StatelessWidget {
   const _NowCard({required this.talk});
 
@@ -610,6 +613,7 @@ class _NowCard extends StatelessWidget {
     final playing = talk.playing;
     final floor = talk.floor;
     final others = talk.others.length;
+    final air = talk.onAir;
 
     final String title;
     final String caption;
@@ -621,14 +625,25 @@ class _NowCard extends StatelessWidget {
       title = 'You are talking';
       caption = 'The group hears it when you send';
       level = () => talk.micLevel.value;
+      final myId = talk.myId;
       face = _Face(
-        child: Container(
-          width: 64,
-          height: 64,
-          decoration:
-              BoxDecoration(shape: BoxShape.circle, color: c.highlight),
-          child: Icon(Icons.mic_rounded, size: 30, color: c.onHighlight),
-        ),
+        onAir: air.me,
+        // This rider's own photo, ringed like anyone else's who is on air.
+        // The microphone glyph only when the app does not know who they are.
+        child: myId == null
+            ? Container(
+                width: 64,
+                height: 64,
+                decoration:
+                    BoxDecoration(shape: BoxShape.circle, color: c.highlight),
+                child: Icon(Icons.mic_rounded, size: 30, color: c.onHighlight),
+              )
+            : Avatar(
+                key: const Key('talk-now-me'),
+                name: talk.nameOf(myId),
+                imageUrl: talk.photoOf(myId),
+                size: 64,
+              ),
       );
     } else if (playing != null) {
       title = '${playing.name} is talking';
@@ -642,6 +657,7 @@ class _NowCard extends StatelessWidget {
           .join(' · ');
       level = talk.playingLevel;
       face = _Face(
+        onAir: air.rings(playing.userId),
         child: Avatar(
           name: playing.name,
           imageUrl: talk.photoOf(playing.userId),
@@ -653,6 +669,8 @@ class _NowCard extends StatelessWidget {
       caption = 'You will hear it when they let go';
       final id = floor.userId;
       face = _Face(
+        // Has the floor, not heard yet: no ring.
+        onAir: air.rings(id),
         child: Avatar(
           name: floor.name,
           imageUrl: id == null ? null : talk.photoOf(id),
@@ -754,26 +772,56 @@ class _NowCard extends StatelessWidget {
   }
 }
 
-/// A face with the lime ring of whoever has the floor.
+/// A face on the dark card. On air it wears the talking ring, lime here
+/// because the card is dark, with the halo beating behind it; otherwise a
+/// quiet outline of the same size, so the face never shifts.
 class _Face extends StatelessWidget {
-  const _Face({required this.child});
+  const _Face({required this.onAir, required this.child});
 
+  final bool onAir;
   final Widget child;
+
+  static const double _size = 64;
+  static const double _gap = 3;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: context.c.highlight, width: 3),
+    final c = context.c;
+    const box = _size + 2 * (_gap + TalkRingLook.width);
+    if (!onAir) {
+      return Container(
+        key: const Key('talk-now-face-quiet'),
+        width: box,
+        height: box,
+        padding: const EdgeInsets.all(_gap),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+              color: c.onInk.withValues(alpha: 0.24),
+              width: TalkRingLook.width),
+        ),
+        child: child,
+      );
+    }
+    return SizedBox(
+      width: box,
+      height: box,
+      child: Center(
+        child: TalkingRing(
+          key: const Key('talk-now-face-ring'),
+          size: _size,
+          gap: _gap,
+          ringColor: c.highlight,
+          gapColor: c.ink,
+          child: child,
+        ),
       ),
-      child: child,
     );
   }
 }
 
 /// The other riders with ride talk on: faces, "+2" past five, and a count.
+/// The one being heard wears the talking ring.
 class _Riders extends StatelessWidget {
   const _Riders({required this.talk});
 
@@ -792,9 +840,15 @@ class _Riders extends StatelessWidget {
       1 => '${riders.first.name} has ride talk on',
       _ => '${riders.length} riders have ride talk on',
     };
+    final air = talk.onAir;
+    // Said with the row, once, for the face that wears the ring.
+    String? talking;
+    for (final r in shown) {
+      talking ??= air.lineFor(r.userId);
+    }
     return Semantics(
       container: true,
-      label: line,
+      label: talking == null ? line : '$line. $talking',
       excludeSemantics: true,
       child: Column(
         key: const Key('talk-riders'),
@@ -806,10 +860,16 @@ class _Riders extends StatelessWidget {
               runSpacing: AppSpacing.xs,
               children: [
                 for (final r in shown)
-                  Avatar(
-                    name: r.name,
-                    imageUrl: talk.photoOf(r.userId),
+                  TalkingRing(
+                    key: ValueKey('talk-rider-${r.userId}'),
+                    on: air.rings(r.userId),
                     size: 40,
+                    gapColor: c.surface,
+                    child: Avatar(
+                      name: r.name,
+                      imageUrl: talk.photoOf(r.userId),
+                      size: 40,
+                    ),
                   ),
                 if (extra > 0)
                   Container(

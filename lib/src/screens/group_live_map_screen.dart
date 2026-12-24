@@ -15,6 +15,7 @@ import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
 import '../services/ride_hazards.dart';
+import '../services/ride_talk.dart';
 import '../widgets/avatar.dart';
 import '../widgets/live/film_map.dart';
 import '../widgets/live/hazard_card.dart';
@@ -28,10 +29,13 @@ import '../widgets/live/pin_glide.dart';
 import '../widgets/live/poi_pin.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/sos_sheet.dart';
+import '../widgets/live/talk_ring_pin.dart';
 import '../widgets/ride_talk/ride_talk_pill.dart';
+import '../widgets/ride_talk/talking_ring.dart';
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
 import '../utils/ride_schedule.dart';
+import '../utils/ride_talk_models.dart';
 import '../utils/road_hazard.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
@@ -68,6 +72,9 @@ class GroupLiveMapScreen extends StatefulWidget {
   /// For tests; the session's road hazard calls otherwise.
   final HazardApi? hazardApi;
 
+  /// For tests; the app's ride talk otherwise.
+  final RideTalk? talk;
+
   const GroupLiveMapScreen({
     super.key,
     required this.rideId,
@@ -80,6 +87,7 @@ class GroupLiveMapScreen extends StatefulWidget {
     this.session,
     this.sosActions,
     this.hazardApi,
+    this.talk,
   });
 
   /// Off in widget tests, where Google's map cannot be drawn: a plain
@@ -149,6 +157,21 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   });
   int _markerGen = 0;
   String _markerKey = '';
+
+  // ── Ride talk on the map ───────────────────────────────────────────────────
+  /// Who is on air comes from here, and from nowhere else (see
+  /// [RideTalk.onAir]).
+  late final RideTalk _talk = widget.talk ?? RideTalk.instance;
+
+  /// The rings round the pins of riders who are on air, with their tags.
+  /// Markers of their own under and over the pins: a pin's bitmap is not
+  /// drawn again when its rider talks.
+  List<TalkRingPin> _talkPins = const [];
+  String _talkKey = '';
+  int _talkGen = 0;
+
+  /// Steps the halo through its kept frames while a ring is showing.
+  late final TalkRingPulse _talkPulse = TalkRingPulse(vsync: this);
   String? _selectedMemberId;
   bool _mapReady = false;
   bool _framedOnce = false;
@@ -556,6 +579,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     }
     if (!mounted || gen != _markerGen) return;
     setState(() => _memberPins = out);
+    // A pin that came, went, or changed size takes its ring with it.
+    unawaited(_syncTalkPins());
     if (!_framedOnce && _members.isNotEmpty) {
       _framedOnce = true;
       _fitCamera();
@@ -578,6 +603,68 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
             onTap: m.onTap,
           ),
       };
+
+  /// Ride talk said something changed. Only the rings follow it from here;
+  /// the pill and the riders strip listen for themselves.
+  void _onTalk() {
+    if (mounted) unawaited(_syncTalkPins());
+  }
+
+  /// Puts the talking ring round the pins of the riders who are on air, and
+  /// takes it off the moment they are not.
+  ///
+  /// The ring alone goes up first, since it is one small picture; the halo's
+  /// frames follow and the beat starts. Under reduced motion it stays the
+  /// ring alone.
+  Future<void> _syncTalkPins() async {
+    if (!mounted || !GroupLiveMapScreen.showGoogleMap) return;
+    final air = _talk.onAirFor(widget.rideId);
+    final pins = [for (final (m, _) in _memberPins) m];
+    final c = context.c;
+    final film = _look == MapLook.dark;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final beat = !prefersReducedMotion(context);
+    final key = talkRingKey(pins, air,
+        c: c, pixelRatio: ratio, film: film, beat: beat);
+    if (key == _talkKey) return;
+    _talkKey = key;
+    final gen = ++_talkGen;
+    // Off at once for anyone who has stopped, before anything is loaded.
+    final still = [
+      for (final p in _talkPins)
+        if (air.rings(p.marker.id)) p,
+    ];
+    if (still.length != _talkPins.length) setState(() => _talkPins = still);
+    if (key.isEmpty) {
+      _talkPulse.run(false);
+      return;
+    }
+    final steady = await loadTalkRingPins(pins, air,
+        c: c, pixelRatio: ratio, film: film, beat: false);
+    if (!mounted || gen != _talkGen) return;
+    setState(() => _talkPins = steady);
+    if (!beat) {
+      _talkPulse.run(false);
+      return;
+    }
+    final beating = await loadTalkRingPins(pins, air,
+        c: c, pixelRatio: ratio, film: film, beat: true);
+    if (!mounted || gen != _talkGen) return;
+    setState(() => _talkPins = beating);
+    _talkPulse.run(true);
+  }
+
+  /// The rings and tags where their pins are drawn this frame.
+  Set<Marker> _talkMarkersNow() => _talkPins.isEmpty
+      ? const {}
+      : talkRingMarkers(
+          _talkPins,
+          frame: _talkPulse.frame,
+          at: (m) {
+            final p = _glider.positionOf(m.id, (lat: m.lat, lng: m.lng));
+            return LatLng(p.lat, p.lng);
+          },
+        );
 
   void _onSession() {
     if (!mounted) return;
@@ -943,6 +1030,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     // Only one map at a time: the floating window stays away while this is up.
     _session.blockFloat(this);
     _session.addListener(_onSession);
+    _talk.addListener(_onTalk);
     _focusPending = widget.focusUserId;
     if (!GroupLiveMapScreen.showGoogleMap) _mapReady = true;
     _ride = widget.ride;
@@ -1078,6 +1166,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   @override
   void dispose() {
     mapLook.removeListener(_onLook);
+    _talk.removeListener(_onTalk);
+    _talkPulse.dispose();
     _riderPins.dispose();
     _glider.dispose();
     _hazardFader.dispose();
@@ -1187,13 +1277,17 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
             const SizedBox.expand(key: Key('full-map-stand-in'))
           else
           ListenableBuilder(
-            listenable: Listenable.merge([_glider, _hazardFader]),
+            // The talking ring's beat steps here too: a new picture for one
+            // marker about fifteen times a second, and only while someone
+            // is talking.
+            listenable: Listenable.merge([_glider, _hazardFader, _talkPulse]),
             builder: (context, _) => GoogleMap(
               initialCameraPosition: const CameraPosition(
                   target: LatLng(20.5937, 78.9629), zoom: 5),
               markers: {
                 ..._placeMarkers,
                 ..._memberMarkersNow(),
+                ..._talkMarkersNow(),
                 ..._poiMarkers,
                 ..._hazardMarkersNow(),
               },
@@ -1334,7 +1428,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                     const SizedBox(height: AppSpacing.xs),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: RideTalkPill(rideId: widget.rideId, ride: _ride),
+                      child: RideTalkPill(
+                          rideId: widget.rideId, ride: _ride, talk: widget.talk),
                     ),
                   ],
                   if (sos.isNotEmpty) ...[
@@ -2002,20 +2097,34 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
 
   // ── Member strip ──────────────────────────────────────────────────────────
 
+  /// Everyone on the ride, each a face in their map colour. A rider who is
+  /// on air in ride talk wears the talking ring in place of that colour, as
+  /// their pin does on the map; the strip listens to ride talk itself, so
+  /// the ring coming and going rebuilds this row and nothing else.
   Widget _buildMemberStrip() {
+    return ListenableBuilder(
+      key: const ValueKey('members'),
+      listenable: _talk,
+      builder: (context, _) =>
+          _memberStrip(context, _talk.onAirFor(widget.rideId)),
+    );
+  }
+
+  Widget _memberStrip(BuildContext context, TalkOnAir air) {
     final c = context.c;
     final me = _mine ? _session.myPosition : null;
     return Column(
-      key: const ValueKey('members'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: AppSpacing.xs),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
+          // The room above the faces is inside the scrolling part, so the
+          // talking ring's halo has faded before it reaches the edge that
+          // clips it.
           padding: const EdgeInsets.fromLTRB(
-              AppSpacing.sm, 0, AppSpacing.sm, AppSpacing.md),
+              AppSpacing.sm, AppSpacing.xs, AppSpacing.sm, AppSpacing.md),
           child: Row(
             children: _participants.map((p) {
               final uid = '${p['id']}';
@@ -2029,6 +2138,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   _session.sharing == LiveSharing.asleep;
               final color = _colorFor(uid);
               final isSelected = _selectedMemberId == uid;
+              // "Kabir is talking", or "You are talking"; null for everyone
+              // who is not on air.
+              final talking = air.lineFor(uid);
 
               double? dist;
               if (hasLoc && me != null && !isMe) {
@@ -2038,7 +2150,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
               return Semantics(
                 button: hasLoc,
                 label: [
-                  isMe ? 'You' : name,
+                  talking ?? (isMe ? 'You' : name),
                   if (dist != null) '${_formatDist(dist)} away',
                   if (stopped) 'stopped' else if (!hasLoc) 'not sharing',
                 ].join(', '),
@@ -2066,7 +2178,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Stack(clipBehavior: Clip.none, children: [
                         // Their photo, or initials, ringed in their map
-                        // colour; dimmed while they are not sharing.
+                        // colour; dimmed while they are not sharing. On
+                        // air, the talking ring takes the colour's place in
+                        // the same 5 pt round the face, so nothing shifts.
                         Opacity(
                           key: ValueKey('live-strip-avatar-$uid'),
                           opacity: hasLoc ? 1 : 0.5,
@@ -2076,18 +2190,28 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                             padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: color, width: 2),
+                              border: Border.all(
+                                  color: talking != null
+                                      ? Colors.transparent
+                                      : color,
+                                  width: 2),
                             ),
-                            // No photo, or it fails: initials on their
-                            // own colour, as their pin on the map.
-                            child: Avatar(
-                              key: ValueKey('live-strip-face-$uid'),
+                            child: TalkingRing(
+                              key: ValueKey('live-strip-ring-$uid'),
+                              on: talking != null,
                               size: 34,
-                              name: name,
-                              imageUrl: p['profilePicture']?.toString(),
-                              fallbackFill: color,
-                              fallbackText: isMe ? c.onBrand : c.onInk,
-                              fallbackLabel: isMe ? 'You' : null,
+                              gapColor: c.surfaceRaised,
+                              // No photo, or it fails: initials on their
+                              // own colour, as their pin on the map.
+                              child: Avatar(
+                                key: ValueKey('live-strip-face-$uid'),
+                                size: 34,
+                                name: name,
+                                imageUrl: p['profilePicture']?.toString(),
+                                fallbackFill: color,
+                                fallbackText: isMe ? c.onBrand : c.onInk,
+                                fallbackLabel: isMe ? 'You' : null,
+                              ),
                             ),
                           ),
                         ),

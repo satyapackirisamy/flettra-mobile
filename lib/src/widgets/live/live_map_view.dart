@@ -206,6 +206,11 @@ Color get _filmPinFill => filmMapColors.surface;
 /// map: the app's own wash is as dark as the ground there.
 Color get _filmAlertRing => filmMapColors.warn.withValues(alpha: 0.5);
 
+/// The diameter of [m]'s initials pin: mine a little larger, and a small dot
+/// when [compact].
+double liveInitialsSize(LiveMapMarker m, {bool compact = false}) =>
+    compact ? 16 : (m.isMe ? 30 : 26);
+
 /// [m]'s initials (or "You") on their colour; a small unlabeled dot when
 /// [compact].
 ///
@@ -226,7 +231,7 @@ Future<BitmapDescriptor> liveInitialsPin(LiveMapMarker m,
       fill: solid ? color : _filmPinFill,
       ring: solid ? filmMapGround : color,
       text: m.isMe ? f.onBrand : f.ink,
-      size: compact ? 16 : (m.isMe ? 30 : 26),
+      size: liveInitialsSize(m, compact: compact),
       alertRing: m.alert ? _filmAlertRing : null,
       halo: m.isMe && !compact ? color.withValues(alpha: 0.18) : null,
       pixelRatio: pixelRatio,
@@ -237,7 +242,7 @@ Future<BitmapDescriptor> liveInitialsPin(LiveMapMarker m,
     fill: m.color,
     ring: c.surfaceRaised,
     text: m.isMe ? c.onBrand : c.onInk,
-    size: compact ? 16 : (m.isMe ? 30 : 26),
+    size: liveInitialsSize(m, compact: compact),
     alertRing: m.alert ? c.warnWash : null,
     pixelRatio: pixelRatio,
   );
@@ -260,6 +265,23 @@ LivePhotoPinSpec? livePhotoSpecFor(LiveMapMarker m,
     alertRing: !m.alert ? null : (film ? _filmAlertRing : c.warnWash),
     pixelRatio: pixelRatio,
   );
+}
+
+/// How wide [m]'s pin is on the map right now, its alert ring included: the
+/// photo pin's size once the photo is there, the initials pin's until then.
+/// What goes round a pin (the talking ring) is sized from this.
+double livePinDiameter(LiveMapMarker m,
+    {required FlettraColors c,
+    required double pixelRatio,
+    bool compact = false,
+    bool film = false}) {
+  final spec = livePhotoSpecFor(m,
+      c: c, pixelRatio: pixelRatio, compact: compact, film: film);
+  final size = spec != null && LivePhotoPins.ready(spec) != null
+      ? spec.size
+      : liveInitialsSize(m, compact: compact);
+  // Both pins grow by the same 8 for the alert ring.
+  return m.alert ? size + 8 : size;
 }
 
 /// Riders' pins for one map. Every pin shows at once with initials; a rider

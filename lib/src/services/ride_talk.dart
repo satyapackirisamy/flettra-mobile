@@ -399,6 +399,17 @@ class RideTalk extends ChangeNotifier with WidgetsBindingObserver {
   /// Clips waiting their turn.
   int get queued => _queue.length;
 
+  /// Whose photo wears the talking ring right now: the rider whose clip is
+  /// playing here, and this rider while the microphone is live. The rule is
+  /// [talkOnAir]'s; the ring is drawn from nothing else.
+  TalkOnAir get onAir =>
+      talkOnAir(playing: _playing, micLive: micLive, myId: _myId);
+
+  /// [onAir] for a surface showing [rideId]: nobody, when ride talk is on
+  /// for another ride.
+  TalkOnAir onAirFor(String rideId) =>
+      _rideId == rideId ? onAir : TalkOnAir.nobody;
+
   /// How loud the clip being played is right now, 0 to 1.
   double playingLevel() {
     final clip = _playing;
