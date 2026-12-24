@@ -58,8 +58,12 @@ android {
         }
         release {
             signingConfig   = signingConfigs.getByName("release")
-            isMinifyEnabled = false   // set true + add proguard rules when ready
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 }
