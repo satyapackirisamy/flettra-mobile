@@ -16,6 +16,8 @@ import '../services/api_live.dart';
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
+import '../services/my_gender.dart';
+import '../services/ride_talk.dart';
 import '../services/rides_changed.dart';
 import '../services/session.dart';
 import '../theme/app_spacing.dart';
@@ -32,6 +34,9 @@ import 'group_live_map_screen.dart';
 import 'ride_route_screen.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/avatar.dart';
+import '../widgets/confirm_action_sheet.dart';
+import '../widgets/gender_question_sheet.dart';
+import '../widgets/settle/pill_button.dart';
 import '../widgets/garage/vehicle_card.dart' show RiderVehicleLine;
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
@@ -49,6 +54,7 @@ import '../utils/itinerary_titles.dart';
 import '../utils/ride_schedule.dart';
 import '../utils/ride_rest.dart';
 import '../utils/ride_status.dart';
+import '../utils/rider_gender.dart';
 import '../utils/user_display.dart';
 import '../utils/deep_links.dart';
 import 'chat_screen.dart';
@@ -177,6 +183,17 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   int _chatRetries = 0;
   Timer? _chatRetry;
 
+  /// "Withdraw request" is on its way: the button shows it and takes no tap.
+  bool _withdrawing = false;
+
+  /// "Leave ride" went through and the page is closing: what the socket says
+  /// about it meanwhile needs no reload.
+  bool _leaving = false;
+
+  /// The viewer was the host or a rider at the last load. When a later load
+  /// says otherwise they left, or the host removed them.
+  bool _wasInRide = false;
+
   String _displayName(Map<String, dynamic>? user, [String fallback = 'User']) =>
       userName(user, fallback: fallback);
 
@@ -192,7 +209,20 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     // Opening the ride's page brings back a floating window closed earlier.
     _live.restoreFloat(widget.rideId);
     WidgetsBinding.instance.addObserver(this);
+    myGender.addListener(_onMyGenderChanged);
     _loadInitialData();
+  }
+
+  /// My answer changed somewhere else (another ride page, Edit profile, the
+  /// rides list): a women-only or men-only ride I am not on is read again, so
+  /// its bar never asks a question already answered.
+  void _onMyGenderChanged() {
+    if (!mounted || _answering) return;
+    final ride = _ride;
+    if (ride == null || rideOnlyForOf(ride) == null) return;
+    // Signed out or session ended: nothing to read the ride with.
+    if (!myGender.value.known) return;
+    _reloadRide();
   }
 
   @override
@@ -210,6 +240,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   void dispose() {
     _chatRetry?.cancel();
     _live.removeListener(_tieToLive);
+    myGender.removeListener(_onMyGenderChanged);
     WidgetsBinding.instance.removeObserver(this);
     _live.unblockFloat(this);
     _chatSocket?.socket.emit('leaveRideLive', widget.rideId);
@@ -270,6 +301,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     live.socket.on('connect', (_) => live.socket.emit('joinRideLive', widget.rideId));
     live.socket.on('rideMessage', _onChatMessage);
     live.socket.on('rideStatus', _onRideStatus);
+    live.socket.on('rideMembersChanged', _onMembersChanged);
     // Back from the background: the ride may have been paused or resumed,
     // and what came meanwhile is in the server's count.
     live.leaveWhileAway();
@@ -293,6 +325,24 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       _live.noteStatus(widget.rideId, status, pauseReason: data['pauseReason']);
     }
     _reloadRide();
+  }
+
+  /// Someone left the ride or the host removed a rider: who is coming, the
+  /// seats and the bar all follow. When the rider removed is the viewer, the
+  /// load that follows shows the page as someone not on the ride sees it.
+  void _onMembersChanged(dynamic data) {
+    if (!mounted || _leaving || data is! Map) return;
+    if ('${data['rideId'] ?? ''}' != widget.rideId) return;
+    _reloadRide();
+  }
+
+  /// The viewer was on this ride and no longer is: ride talk for it stops
+  /// with the live ride (see [LiveRideSession.considerRide], which the load
+  /// that noticed calls next), and every list of rides reads again.
+  void _noLongerOnRide() {
+    final talk = RideTalk.instance;
+    if (talk.rideId == widget.rideId) talk.leave();
+    notifyRidesChanged();
   }
 
   /// The morning "moved" check (see [LiveRideSession.wakeIfMoved]): reads
@@ -354,6 +404,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     try {
       final user = await _authService.getUser();
       _userId = user['id']?.toString();
+      noteMyProfile(user);
     } catch (_) {
       // Offline or the profile call failed: who is signed in is still known.
       _userId = _live.myId;
@@ -411,6 +462,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       loaded = true;
 
       final inRide = _isHost || _isMember;
+      if (_wasInRide && !inRide && _userId != null) _noLongerOnRide();
+      _wasInRide = inRide;
       // Without knowing who I am, "not a member" means nothing: say nothing
       // rather than drop a ride the session is running.
       if (ride is Map<String, dynamic> && _userId != null) {
@@ -598,6 +651,95 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         SnackBar(content: Text('Action failed: $e')),
       );
     }
+  }
+
+  /// Takes back the viewer's own request while the host has not answered.
+  /// The bar goes back to "Request to join".
+  Future<void> _withdrawRequest() async {
+    if (_withdrawing) return;
+    setState(() => _withdrawing = true);
+    try {
+      await _apiService.withdrawJoinRequest(widget.rideId);
+      notifyRidesChanged();
+      if (!mounted) return;
+      setState(() {
+        _withdrawing = false;
+        _userRequest = null;
+        // The ride as last read still says "pending": it no longer is.
+        final ride = _ride;
+        if (ride != null) _ride = {...ride, 'myRequestStatus': null};
+      });
+      showSuccess(context, 'Request withdrawn');
+      unawaited(_reloadRide());
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _withdrawing = false);
+      showError(context,
+          serverMessage(e, fallback: "Couldn't withdraw the request. Try again."));
+    }
+  }
+
+  /// "Leave ride", for a rider who is not the host: asks first, and on a yes
+  /// that went through stops the live ride and ride talk for this ride, goes
+  /// back to where the rider came from, and says so there.
+  Future<void> _leaveRide() async {
+    final ride = _ride;
+    if (ride == null || _leaving) return;
+    final host = _firstName(_driver);
+    final name = rideTitle(ride, fallback: 'the ride');
+    final left = await showConfirmActionSheet(
+      context,
+      title: 'Leave this ride?',
+      lines: [
+        'Your seat opens up for another rider and $host is told you left.',
+        // Whether the ride has expenses is not known on this page, so the
+        // line is always there.
+        'Expenses you already share stay in Settle up.',
+        if (rideIsOnRoad(ride))
+          'Your location stops being shared with the group.',
+      ],
+      confirmLabel: 'Leave ride',
+      cancelLabel: 'Stay on the ride',
+      failure: "Couldn't leave the ride. Try again.",
+      onConfirm: () async {
+        await _apiService.leaveRide(widget.rideId);
+        // From here the rider is off the ride whatever the page does next.
+        _leaving = true;
+        _wasInRide = false;
+        // The same path a finished or cancelled ride takes: the session lets
+        // go of it, so the position stops going out and the socket leaves.
+        _live.considerRide(ride, member: false);
+        _noLongerOnRide();
+      },
+    );
+    if (!left || !mounted) return;
+    // As after a delete: back to where the rider came from, and said there.
+    Navigator.pop(context);
+    showSuccess(context, 'You left $name');
+  }
+
+  /// "Remove from ride", for the host, on one rider: asks first. The rider
+  /// is told by the server; no reason is asked for or shown.
+  Future<void> _removeRider(Map<String, dynamic> rider) async {
+    final id = rider['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    final first = _firstName(rider);
+    final removed = await showConfirmActionSheet(
+      context,
+      title: 'Remove $first from this ride?',
+      lines: [
+        "$first is told they were removed. No reason is shown, and they can't ask to join this ride again.",
+      ],
+      confirmLabel: 'Remove from ride',
+      cancelLabel: 'Keep on the ride',
+      failure: "Couldn't remove $first. Try again.",
+      onConfirm: () => _apiService.removeRider(widget.rideId, id),
+    );
+    if (!removed) return;
+    notifyRidesChanged();
+    if (!mounted) return;
+    showSuccess(context, '$first removed');
+    unawaited(_reloadRide());
   }
 
   /// Completing sits in a menu beside Edit, so a slip of the thumb must not
@@ -839,7 +981,17 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                   ? const SizedBox.shrink(key: ValueKey('no-bar'))
                   : KeyedSubtree(
                       key: const ValueKey('bar'),
-                      child: _buildBottomBar(isHost, isMember)),
+                      // The bar changes height when a request is sent or
+                      // taken back: it glides rather than jumps.
+                      child: prefersReducedMotion(context)
+                          ? _buildBottomBar(isHost, isMember)
+                          : AnimatedSize(
+                              duration: AppDuration.base,
+                              curve: Curves.easeOut,
+                              alignment: Alignment.topCenter,
+                              child: _buildBottomBar(isHost, isMember),
+                            ),
+                    ),
             ),
           ],
         ),
@@ -923,8 +1075,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   }
 
   /// Back on the left; share and "…" on the right. "…" is the host's menu for
-  /// the host and the report sheet for everyone else. With [title], the
-  /// ride's name sits between them.
+  /// the host, a rider's menu (report, leave) for someone on the ride, and
+  /// the report sheet for everyone else. With [title], the ride's name sits
+  /// between them.
   Widget _heroButtons(bool isHost, {bool quiet = false, String? title}) {
     final c = context.c;
     return Row(
@@ -961,36 +1114,76 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           ),
         if (isHost)
           _hostMenu(quiet: quiet)
+        else if (_canLeave)
+          _memberMenu(quiet: quiet)
         else
           RideRoundButton(
             icon: Icons.more_horiz_rounded,
             quiet: quiet,
             tooltip: 'Report or block',
-            onTap: () => showModerationSheet(
-              context,
-              targetUserId: '${_driver['id']}',
-              targetName: _displayName(_driver),
-              onActionDone: _fetchRideDetails,
-            ),
+            onTap: _reportHost,
           ),
       ],
+    );
+  }
+
+  void _reportHost() => showModerationSheet(
+        context,
+        targetUserId: '${_driver['id']}',
+        targetName: _displayName(_driver),
+        onActionDone: _fetchRideDetails,
+      );
+
+  /// A rider who is not the host may leave until the ride is completed or
+  /// cancelled, on the road included.
+  bool get _canLeave {
+    final ride = _ride;
+    return ride != null && _isMember && !_isHost && !rideIsOver(ride);
+  }
+
+  /// A row of a "…" menu. [tone] colours the one that cannot be undone.
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label,
+      {Color? tone}) {
+    final c = context.c;
+    return PopupMenuItem(
+      value: value,
+      child: Row(children: [
+        Icon(icon, size: 18, color: tone ?? c.ink2),
+        const SizedBox(width: AppSpacing.sm - 2),
+        Text(label, style: AppTypography.body.copyWith(color: tone ?? c.ink)),
+      ]),
+    );
+  }
+
+  /// "…" for a rider on the ride: what everyone else gets (report or block
+  /// the host), and the way off the ride.
+  Widget _memberMenu({bool quiet = false}) {
+    final c = context.c;
+    return PopupMenuButton<String>(
+      tooltip: 'Ride options',
+      padding: EdgeInsets.zero,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+      color: c.surfaceRaised,
+      onSelected: (value) {
+        if (value == 'leave') {
+          _leaveRide();
+        } else {
+          _reportHost();
+        }
+      },
+      itemBuilder: (_) => [
+        _menuItem('report', Icons.flag_outlined, 'Report or block'),
+        _menuItem('leave', Icons.logout_rounded, 'Leave ride', tone: c.bad),
+      ],
+      // The menu's own button handles the tap; this only draws it.
+      child: RideRoundButton(
+          icon: Icons.more_horiz_rounded, tooltip: 'Ride options', quiet: quiet),
     );
   }
 
   Widget _hostMenu({bool quiet = false}) {
     final c = context.c;
     final status = (_ride ?? _preview)?['status'];
-    PopupMenuItem<String> item(String value, IconData icon, String label,
-            {Color? tone}) =>
-        PopupMenuItem(
-          value: value,
-          child: Row(children: [
-            Icon(icon, size: 18, color: tone ?? c.ink2),
-            const SizedBox(width: AppSpacing.sm - 2),
-            Text(label,
-                style: AppTypography.body.copyWith(color: tone ?? c.ink)),
-          ]),
-        );
     return PopupMenuButton<String>(
       tooltip: 'Ride options',
       padding: EdgeInsets.zero,
@@ -1014,13 +1207,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         // Ending the ride lives here, not on a button under the thumb all
         // day: it is used once, at the end.
         if (status == 'ongoing')
-          item('complete', Icons.check_circle_outline_rounded, 'Complete ride'),
-        item('edit', Icons.edit_outlined, 'Edit ride'),
+          _menuItem('complete', Icons.check_circle_outline_rounded, 'Complete ride'),
+        _menuItem('edit', Icons.edit_outlined, 'Edit ride'),
         if (status == 'ongoing' || status == 'paused')
-          item('reset', Icons.restart_alt_rounded, 'Reset ride'),
+          _menuItem('reset', Icons.restart_alt_rounded, 'Reset ride'),
         if (status != 'cancelled' && status != 'completed')
-          item('cancel', Icons.cancel_outlined, 'Cancel ride', tone: c.warn),
-        item('delete', Icons.delete_outline_rounded, 'Delete ride', tone: c.bad),
+          _menuItem('cancel', Icons.cancel_outlined, 'Cancel ride', tone: c.warn),
+        _menuItem('delete', Icons.delete_outline_rounded, 'Delete ride', tone: c.bad),
       ],
       // The menu's own button handles the tap; this only draws it.
       child: RideRoundButton(
@@ -1083,6 +1276,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                         const SizedBox(height: AppSpacing.xs),
                         _recapRow(),
                       ],
+                    ] else if (rideYouLeft(ride)) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _leftRideRow(),
                     ],
                     // Hidden until it has a forecast; loads after first paint.
                     RideWeatherEntry(
@@ -1235,6 +1431,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             meetingPoint: rideText(ride, 'meetingPoint'),
             leaveTime: rideLeaveTime(ride),
           ),
+          // A women-only or men-only ride this viewer cannot see into: the
+          // server sends no meeting point and no route, and the page says why
+          // rather than leave a gap.
+          if (!isHost && !isMember && rideJoinGateOf(ride) != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            const RideMeetingPointHidden(),
+          ],
         ],
       ),
     );
@@ -1340,7 +1543,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   /// Transport, who can join, gender, and for people on the ride the price.
   Widget _factChips(Map<String, dynamic> ride, {required bool inRide}) {
     final mode = (ride['transportMode'] ?? '').toString().toLowerCase();
-    final gender = (ride['genderPreference'] ?? '').toString().toLowerCase();
+    final only = rideOnlyForOf(ride);
     final visibility = rideVisibilityOf(ride);
     final circle = visibility == RideVisibility.circle;
     return Wrap(
@@ -1359,15 +1562,21 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             icon: Icons.lock_outline_rounded,
             label: 'Just me',
           )
-        else
+        // On a women-only or men-only ride "Anyone can ask to join" would be
+        // untrue, and the strong chip below already says who can.
+        else if (circle || only == null)
           RideQuietChip(
             icon: circle ? Icons.lock_outline_rounded : Icons.public_rounded,
             label: circle ? 'Buddies and groups only' : 'Anyone can ask to join',
           ),
-        if (gender == 'male_only')
-          const RideQuietChip(label: 'Men only'),
-        if (gender == 'female_only')
-          const RideQuietChip(label: 'Women only'),
+        // The strong chip, not the quiet one: who a ride is for decides
+        // whether the rest of the page is for the reader at all.
+        if (only != null)
+          RideHeroChip(
+            key: const ValueKey('ride-only-chip'),
+            label: rideOnlyChipLabel(only),
+            tone: RideChipTone.dark,
+          ),
         if (inRide)
           RideQuietChip(
             label: '${_priceText(ride)}${_priceTag(ride).isEmpty ? '' : ' ${_priceTag(ride)}'}',
@@ -1398,16 +1607,64 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       child: RideActionButtons(
         unreadChat: _unreadChat,
         onChat: _openRideChat,
-        onExpenses: () => Navigator.push(
-          context,
-          fadeThroughRoute(ExpensesScreen(
-            ride: _ride!,
-            rideId: widget.rideId,
-            myId: '$_userId',
-            canEdit: _isHost || _isMember,
-          )),
-        ),
+        onExpenses: () => _openExpenses(onRide: _isHost || _isMember),
         onRiders: _showRiders,
+      ),
+    );
+  }
+
+  void _openExpenses({required bool onRide}) {
+    Navigator.push(
+      context,
+      fadeThroughRoute(ExpensesScreen(
+        ride: _ride!,
+        rideId: widget.rideId,
+        myId: '$_userId',
+        canEdit: onRide,
+        // Someone who left adds nothing more, and can still settle.
+        canSettle: true,
+      )),
+    );
+  }
+
+  /// For a rider who left with expenses still in the ride's sums: the same
+  /// Expenses page the riders have, to look and to settle, and why it is
+  /// still here.
+  Widget _leftRideRow() {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      child: Pressable(
+        onTap: () => _openExpenses(onRide: false),
+        child: Container(
+          key: const ValueKey('ride-left-expenses'),
+          constraints: const BoxConstraints(minHeight: AppTouch.min),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: c.surfaceSunken,
+            borderRadius: AppRadius.cardR,
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.receipt_long_outlined, color: c.ink, size: 22),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Expenses and Settle up',
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    Text(
+                        'You left this ride. Your expenses are still here to settle.',
+                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: c.ink3),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1669,6 +1926,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   List<Widget> _whoIsComing({required bool isHost}) {
     // A ride just for you: nobody is coming, and nobody to ask.
     if (_isSolo) return const [];
+    // Held back from this viewer (see [rideJoinGateOf]): the server sends no
+    // riders, and an empty "Who's coming" would say something untrue.
+    if (!_isHost && !_isMember && rideJoinGateOf(_ride ?? _preview) != null) {
+      return const [];
+    }
     final c = context.c;
     final passengers = _passengers;
     final n = passengers.length;
@@ -1778,6 +2040,12 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final isMe = id.isNotEmpty && id == _userId;
     final isHostRow = id.isNotEmpty && id == '${_driver['id']}';
     final role = [if (isHostRow) 'Host', if (isMe) 'You'].join(' · ');
+    void report() => showModerationSheet(
+          context,
+          targetUserId: id,
+          targetName: name,
+          onActionDone: _fetchRideDetails,
+        );
     return Row(
       children: [
         Expanded(
@@ -1816,18 +2084,43 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             ),
           ),
         ),
-        if (!isMe && id.isNotEmpty)
+        // The host, on a rider's row, while the ride can still change: the
+        // same "…" opens a small menu, with removing the rider under what was
+        // there before.
+        if (!isMe && id.isNotEmpty && _isHost && !isHostRow && !rideIsOver(_ride))
+          PopupMenuButton<String>(
+            tooltip: 'Options for $name',
+            padding: EdgeInsets.zero,
+            shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+            color: c.surfaceRaised,
+            constraints: const BoxConstraints(minWidth: 200),
+            onSelected: (value) {
+              if (value == 'remove') {
+                // The riders list is about to change: close it first.
+                Navigator.pop(sheet);
+                _removeRider(p);
+              } else {
+                report();
+              }
+            },
+            itemBuilder: (_) => [
+              _menuItem('report', Icons.flag_outlined, 'Report or block'),
+              _menuItem('remove', Icons.person_remove_outlined,
+                  'Remove from ride', tone: c.bad),
+            ],
+            child: SizedBox(
+              width: AppTouch.min,
+              height: AppTouch.min,
+              child: Icon(Icons.more_horiz_rounded, color: c.ink3, size: 20),
+            ),
+          )
+        else if (!isMe && id.isNotEmpty)
           IconButton(
             tooltip: 'Report or block $name',
             constraints: const BoxConstraints(
                 minWidth: AppTouch.min, minHeight: AppTouch.min),
             icon: Icon(Icons.more_horiz_rounded, color: c.ink3, size: 20),
-            onPressed: () => showModerationSheet(
-              context,
-              targetUserId: id,
-              targetName: name,
-              onActionDone: _fetchRideDetails,
-            ),
+            onPressed: report,
           ),
       ],
     );
@@ -2326,12 +2619,111 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 style: AppTypography.callout.copyWith(color: context.c.ink2)),
           ),
         );
-      case RideBarKind.request:
+      case RideBarKind.removed:
+        return _barShell(
+          const RideBarInfo(
+            key: ValueKey('ride-bar-removed'),
+            title: 'The host removed you from this ride',
+            detail: "You can't ask to join it again.",
+          ),
+        );
+      case RideBarKind.notForYou:
+        return _barShell(
+          RideBarInfo(
+            key: const ValueKey('ride-bar-not-for-you'),
+            title: rideForRidersLine(rideOnlyForOf(ride)),
+            detail: "You can't ask to join it.",
+          ),
+        );
+      case RideBarKind.askGender:
+        return _askGenderBar(ride);
       case RideBarKind.requestSent:
+        return _pendingBar();
+      case RideBarKind.request:
       case RideBarKind.full:
         return _joinBar(ride, kind);
       case RideBarKind.none:
         return const SizedBox.shrink();
+    }
+  }
+
+  /// A request the host has not answered: says so, and offers the way back.
+  Widget _pendingBar() {
+    final c = context.c;
+    return _barShell(
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RideBarInfo(
+            key: const ValueKey('ride-bar-pending'),
+            icon: Icons.schedule_rounded,
+            iconColor: c.warn,
+            title: 'Request sent',
+            detail: "${_firstName(_driver)} hasn't answered yet",
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          PillButton(
+            key: const ValueKey('withdraw-request'),
+            label: 'Withdraw request',
+            style: PillStyle.outline,
+            busy: _withdrawing,
+            onTap: _withdrawing ? null : _withdrawRequest,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A women-only or men-only ride, and the viewer was never asked which
+  /// fits them: who the ride is for, and the way to answer. The ride is read
+  /// again after an answer; the server then opens it, or says it is not for
+  /// this rider.
+  Widget _askGenderBar(Map<String, dynamic> ride) {
+    final c = context.c;
+    return _barShell(
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RideBarInfo(
+            key: const ValueKey('ride-bar-ask-gender'),
+            title: rideForRidersLine(rideOnlyForOf(ride)),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Semantics(
+            button: true,
+            label: GenderQuestionText.ask,
+            excludeSemantics: true,
+            child: Pressable(
+              onTap: _answerGender,
+              borderRadius: AppRadius.pillR,
+              child: Container(
+                height: AppTouch.min + 4,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    color: c.brand, borderRadius: AppRadius.pillR),
+                child: Text(GenderQuestionText.ask,
+                    style: AppTypography.bodyStrong
+                        .copyWith(color: c.onBrand, fontSize: 16)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _answering = false;
+
+  Future<void> _answerGender() async {
+    if (_answering) return;
+    _answering = true;
+    try {
+      final saved = await showGenderQuestionSheet(context);
+      if (saved != null && mounted) await _reloadRide();
+    } finally {
+      _answering = false;
     }
   }
 
@@ -2359,17 +2751,15 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         : '$seats ${seats == 1 ? 'seat' : 'seats'} left · Free to join';
 
     final Widget button;
-    if (kind == RideBarKind.request || kind == RideBarKind.requestSent) {
+    if (kind == RideBarKind.request) {
       // The one place ink carries lime text: the single action that matters
-      // to a stranger on this page. The same button stays when the request
-      // goes through, so it can show its tick before it settles into the
-      // quiet "Request sent" pill.
+      // to a stranger on this page. Once the request goes through the bar
+      // becomes [_pendingBar], under the sheet that says it was sent.
       button = AnswerButton(
         key: const ValueKey('join-request'),
         label: 'Request to join',
         doneLabel: 'Request sent',
-        disabledLabel: 'Request sent',
-        onPressed: kind == RideBarKind.request ? _requestToJoin : null,
+        onPressed: _requestToJoin,
         trailingIcon: Icons.arrow_forward_rounded,
         iconSize: 16,
         expand: false,

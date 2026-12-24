@@ -21,8 +21,11 @@ enum MyRidesTab { onRoad, upcoming, past }
 
 /// Sorts one of the rider's rides by the rules Home uses: on the road is
 /// [rideIsOnRoad]; upcoming is [rideIsUpcoming] (not finished, leaving today
-/// or later) and not taken down by an admin; everything else is past.
+/// or later) and not taken down by an admin; everything else is past. A ride
+/// the rider left (kept in the list for its expenses) is past for them,
+/// whatever the ride itself is doing.
 MyRidesTab myRidesTabOf(Object? ride, {DateTime? now}) {
+  if (rideYouLeft(ride)) return MyRidesTab.past;
   if (rideIsOnRoad(ride)) return MyRidesTab.onRoad;
   final rejected =
       ride is Map && '${ride['adminStatus'] ?? 'active'}' == 'rejected';

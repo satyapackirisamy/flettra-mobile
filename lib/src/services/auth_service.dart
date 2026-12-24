@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_service.dart';
 import 'live_ride_session.dart';
+import 'my_gender.dart';
 import 'push_service.dart';
 import 'ride_talk.dart';
 import 'ride_tracker.dart';
@@ -76,6 +77,8 @@ class AuthService {
     // else happens.
     RideTalk.instance.stop();
     LiveRideSession.instance.stop();
+    // The next rider on this phone starts with nothing of this one's.
+    forgetMyGender();
     // Then, while the session can still authorise it: stop this phone
     // receiving the account's notifications.
     await PushService.instance.stop();

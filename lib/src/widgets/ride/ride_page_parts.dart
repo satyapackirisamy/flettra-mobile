@@ -350,6 +350,89 @@ class _DashPainter extends CustomPainter {
   bool shouldRepaint(_DashPainter old) => old.color != color;
 }
 
+/// Where the meeting point would be, on a women-only or men-only ride the
+/// reader cannot see into: a sunken line that says who it is shown to.
+class RideMeetingPointHidden extends StatelessWidget {
+  const RideMeetingPointHidden({super.key});
+
+  static const String line = 'Meeting point shown to riders on this ride';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
+      decoration:
+          BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: Icon(Icons.location_off_outlined, size: 16, color: c.ink3),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(line,
+                style: AppTypography.footnote.copyWith(color: c.ink2)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── The bottom bar ───────────────────────────────────────────────────────────
+
+/// A line in the ride page's bottom bar that explains rather than offers: an
+/// icon, what is so, and a supporting line under it.
+class RideBarInfo extends StatelessWidget {
+  const RideBarInfo({
+    super.key,
+    required this.title,
+    this.detail,
+    this.icon = Icons.info_outline_rounded,
+    this.iconColor,
+  });
+
+  final String title;
+  final String? detail;
+  final IconData icon;
+
+  /// Null draws the icon in the secondary ink.
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final second = detail;
+    return MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: Icon(icon, size: 20, color: iconColor ?? c.ink2),
+          ),
+          const SizedBox(width: AppSpacing.sm - 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title,
+                    style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                if (second != null)
+                  Text(second,
+                      style: AppTypography.callout.copyWith(color: c.ink2)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ── Chips and tiles ──────────────────────────────────────────────────────────
 
 /// A quiet fact about the ride: "Bike", "Anyone can ask to join".

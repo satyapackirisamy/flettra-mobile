@@ -17,6 +17,8 @@ import '../widgets/places_autocomplete_field.dart';
 import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
 import '../utils/ride_plan.dart';
+import '../utils/rider_gender.dart';
+import '../widgets/gender_question_sheet.dart';
 import '../widgets/plan_ride_box.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
@@ -37,8 +39,8 @@ enum TransportMode {
 
 enum GenderPreference {
   any('any', 'Any'),
-  maleOnly('male_only', 'Male Only'),
-  femaleOnly('female_only', 'Female Only');
+  maleOnly('male_only', 'Men only'),
+  femaleOnly('female_only', 'Women only');
 
   final String value;
   final String label;
@@ -100,6 +102,22 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
 
+  /// Who the ride is only for, when the host picked Women only or Men only.
+  RiderGender? get _onlyFor => rideOnlyFor(_genderPreference.value);
+
+  /// The riders the form was opened with, set aside while the ride is
+  /// women-only or men-only: the server refuses riders added up front to
+  /// such a ride, so they ask to join themselves. They come back if the host
+  /// goes back to "Any".
+  List<dynamic> _membersSetAside = [];
+
+  /// Why the last pick of Women only or Men only was not taken, shown under
+  /// the control until the next pick.
+  String? _genderRefusal;
+
+  /// A pick is being checked: one at a time.
+  bool _checkingGender = false;
+
   /// The plan the rider chose with "Use this plan", kept so it can be saved
   /// as the ride's itinerary once the ride exists.
   RidePlan? _plan;
@@ -125,7 +143,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     _currentSelectedMembers = widget.selectedMembers != null ? List.from(widget.selectedMembers!) : [];
     if (_currentSelectedMembers.isNotEmpty) {
       _seats = (4 - _currentSelectedMembers.length).clamp(1, 4);
-      _descriptionController.text = "Group ride for: ${_currentSelectedMembers.map((m) => m['name']).join(', ')}";
+      _descriptionController.text = _groupRideLine(_currentSelectedMembers);
     }
   }
 
@@ -335,7 +353,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         // a second one.
         'generateItinerary': false,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
-        if (_currentSelectedMembers.isNotEmpty)
+        // Never on a women-only or men-only ride: the server refuses it.
+        if (_currentSelectedMembers.isNotEmpty && _onlyFor == null)
           'passengerIds': _currentSelectedMembers.map((m) => m['id']).toList(),
         if (_meetingPointController.text.trim().isNotEmpty)
           'meetingPoint': _meetingPointController.text.trim(),
@@ -508,7 +527,9 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                             ? '${_currentSelectedMembers.first['name']}'
                             : '${_currentSelectedMembers.length} riders',
                         onTap: _openMembersSheet,
-                      ),
+                      )
+                    else if (_onlyFor != null && _membersSetAside.isNotEmpty)
+                      _ridersOffRow(_onlyFor!),
                     OptionRow(
                       icon: Icons.image_outlined,
                       title: 'Cover photo',
@@ -1117,8 +1138,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       builder: (_) => StatefulBuilder(
         builder: (sheetContext, setSheet) {
           void set(VoidCallback change) {
+            if (!mounted) return;
             setState(change);
-            setSheet(() {});
+            // A pick is checked first, and the sheet may be gone by then.
+            if (sheetContext.mounted) setSheet(() {});
           }
 
           return Column(
@@ -1147,16 +1170,142 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                 _sheetLabel('Riders'),
                 SegmentedChoice<GenderPreference>(
                   value: _genderPreference,
-                  onChanged: (pref) => set(() => _genderPreference = pref),
+                  onChanged: (pref) => _pickGender(pref, sheetContext, set),
                   options: [
                     for (final pref in GenderPreference.values)
                       SegmentOption(value: pref, label: _genderLabels[pref]!),
                   ],
                 ),
+                if (_genderRefusal != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _genderRefusal!,
+                      key: const ValueKey('gender-refusal'),
+                      style: AppTypography.callout
+                          .copyWith(color: sheetContext.c.bad),
+                    ),
+                  ),
+                ],
+                if (_onlyFor != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  FormNote(
+                    key: const ValueKey('restricted-ride-note'),
+                    text: restrictedRideNote(_onlyFor!),
+                  ),
+                ],
               ],
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// The description the form writes for a ride opened with riders chosen.
+  static String _groupRideLine(List<dynamic> members) =>
+      "Group ride for: ${members.map((m) => m['name']).join(', ')}";
+
+  /// The host picked who may ride. Women only and Men only are only for a
+  /// host they fit: a host who was never asked is asked first, and a pick
+  /// that does not fit leaves the choice as it was and says why. While the
+  /// ride is restricted nobody can be added up front.
+  Future<void> _pickGender(
+    GenderPreference pref,
+    BuildContext sheetContext,
+    void Function(VoidCallback change) set,
+  ) async {
+    if (_checkingGender) return;
+    if (pref == _genderPreference) {
+      if (_genderRefusal != null) set(() => _genderRefusal = null);
+      return;
+    }
+    final only = rideOnlyFor(pref.value);
+    if (only != null) {
+      _checkingGender = true;
+      final ({bool allowed, String? message}) answer;
+      try {
+        answer = await askHostMayPick(sheetContext, only);
+      } finally {
+        _checkingGender = false;
+      }
+      if (!answer.allowed) {
+        set(() => _genderRefusal = answer.message);
+        return;
+      }
+    }
+    set(() {
+      _genderRefusal = null;
+      _genderPreference = pref;
+      if (only != null) {
+        if (_currentSelectedMembers.isNotEmpty) {
+          // The description the form wrote names them: it goes with them,
+          // unless the host has since made it their own.
+          final written = _groupRideLine(_currentSelectedMembers);
+          if (_descriptionController.text == written) {
+            _descriptionController.clear();
+          }
+          _membersSetAside = _currentSelectedMembers;
+          _currentSelectedMembers = [];
+        }
+      } else if (_membersSetAside.isNotEmpty) {
+        _currentSelectedMembers = _membersSetAside;
+        _membersSetAside = [];
+        if (_descriptionController.text.trim().isEmpty) {
+          _descriptionController.text = _groupRideLine(_currentSelectedMembers);
+        }
+      }
+    });
+  }
+
+  /// Where "Riding with" was, while the ride is women-only or men-only: the
+  /// riders the form came with are set aside and the row takes no tap.
+  Widget _ridersOffRow(RiderGender only) {
+    final c = context.c;
+    final hint = ridersAskThemselvesHint(only);
+    return Semantics(
+      label: 'Riding with',
+      value: hint,
+      enabled: false,
+      child: Container(
+        key: const ValueKey('riders-off-row'),
+        constraints: const BoxConstraints(minHeight: AppTouch.min),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: c.surfaceRaised,
+          border: Border(bottom: BorderSide(color: c.ruleSoft)),
+        ),
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              Icon(Icons.group_off_rounded, size: 20, color: c.ink3),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Riding with',
+                      style: AppTypography.callout.copyWith(
+                        color: c.ink3,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      hint,
+                      style: AppTypography.footnote.copyWith(color: c.ink3),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

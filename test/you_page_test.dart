@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flettra_mobile/src/screens/profile_screen.dart';
 import 'package:flettra_mobile/src/screens/your_stats_screen.dart';
+import 'package:flettra_mobile/src/services/my_gender.dart';
+import 'package:flettra_mobile/src/utils/rider_gender.dart';
+import 'package:flettra_mobile/src/widgets/gender_question_sheet.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/widgets/garage/papers_section.dart';
@@ -24,6 +27,9 @@ class _FakeServer implements HttpClientAdapter {
   List<Map<String, dynamic>> rides;
   final List<String> calls = [];
 
+  /// What each request that changes something was sent.
+  final Map<String, Object?> bodies = {};
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -32,6 +38,13 @@ class _FakeServer implements HttpClientAdapter {
   ) async {
     final path = options.uri.path;
     calls.add('${options.method} $path');
+    if (options.method != 'GET') {
+      bodies['${options.method} $path'] = options.data;
+      final data = options.data;
+      if (path == '/users/profile' && data is Map) {
+        user = {...user, ...data.cast<String, dynamic>()};
+      }
+    }
     if (path == '/users/profile') return _ok(user);
     if (path == '/analytics/me') {
       return _ok({
@@ -85,6 +98,7 @@ void main() {
   tearDown(() {
     ApiService.debugAdapter = null;
     ApiService.wakeRetryPause = const Duration(seconds: 2);
+    forgetMyGender();
   });
 
   Future<void> show(WidgetTester tester, _FakeServer server,
@@ -99,6 +113,85 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  group('Gender, in Edit profile', () {
+    Future<void> openEdit(WidgetTester tester) async {
+      await tester.tap(find.text('Edit profile'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('profile-gender-row')));
+      await tester.pumpAndSettle();
+    }
+
+    Finder inRow(String text) => find.descendant(
+        of: find.byKey(const Key('profile-gender-row')),
+        matching: find.text(text));
+
+    testWidgets('not set yet: the sheet saves it, and only it', (tester) async {
+      final server = _FakeServer(user: {..._user(), 'gender': null});
+      await show(tester, server);
+      await openEdit(tester);
+      expect(tester.takeException(), isNull);
+      expect(inRow('Gender'), findsOneWidget);
+      expect(inRow('Not set'), findsOneWidget);
+      expect(
+          find.text('Private. Used only for women-only and men-only rides.'),
+          findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('profile-gender-row')));
+      await tester.pumpAndSettle();
+      expect(find.text('Which fits you?'), findsOneWidget);
+      // The longer explanation belongs to the first ask, not to this one.
+      expect(find.text('One question first'), findsNothing);
+      expect(
+          find.text('Never shown on your profile. Used only for these rides.'),
+          findsOneWidget);
+      await tester.tap(find.text("I'd rather not say"));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('gender-save')));
+      await tester.pumpAndSettle();
+
+      expect(server.bodies['PATCH /users/profile'], {'gender': 'undisclosed'});
+      expect(find.byType(GenderQuestionSheet), findsNothing);
+      expect(inRow('Rather not say'), findsOneWidget);
+      expect(myGender.value.gender, RiderGender.undisclosed);
+    });
+
+    testWidgets('an answer already given shows, ticked in the sheet',
+        (tester) async {
+      await show(tester, _FakeServer(user: {..._user(), 'gender': 'female'}));
+      // Never on the page itself.
+      expect(find.text('Woman'), findsNothing);
+      await openEdit(tester);
+      expect(inRow('Woman'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('profile-gender-row')));
+      await tester.pumpAndSettle();
+      double tick(String option) => tester
+          .widget<AnimatedOpacity>(find
+              .ancestor(
+                  of: find.descendant(
+                      of: find.byKey(Key('gender-option-$option')),
+                      matching: find.byIcon(Icons.check_rounded)),
+                  matching: find.byType(AnimatedOpacity))
+              .first)
+          .opacity;
+      expect(tick('female'), 1);
+      expect(tick('male'), 0);
+    });
+
+    testWidgets('saving the rest of the profile does not send it',
+        (tester) async {
+      final server = _FakeServer(user: {..._user(), 'gender': 'male'});
+      await show(tester, server);
+      await openEdit(tester);
+      await tester.ensureVisible(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      final sent = server.bodies['PATCH /users/profile'];
+      expect(sent, isA<Map>());
+      expect((sent as Map).containsKey('gender'), isFalse);
+    });
+  });
 
   testWidgets('shows the real profile: city, start date, bio, level, numbers',
       (tester) async {

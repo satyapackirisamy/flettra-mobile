@@ -234,6 +234,17 @@ void main() {
       expect(_inMenu('3 new'), findsOneWidget);
     });
 
+    testWidgets('a ride the rider left is not counted as on the road',
+        (tester) async {
+      server.myRides = [
+        _ride('a', 'Out now', status: 'ongoing', inDays: 0),
+        {..._ride('b', 'Left at lunch', status: 'ongoing', inDays: 0), 'youLeft': true},
+      ];
+      await _pump(tester, _home());
+      await _openMenu(tester);
+      expect(_inMenu('1 on'), findsOneWidget);
+    });
+
     testWidgets('count pills hide when there is nothing to count',
         (tester) async {
       server.myRides = [_ride('c', 'Next week')];

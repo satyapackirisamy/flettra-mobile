@@ -45,6 +45,39 @@ void main() {
       expect(session.myPosition, (lat: 12.9, lng: 77.6));
     });
 
+    test('a ride I left never runs it, though it is still in my rides',
+        () async {
+      myRides = [
+        {...fakeRide(), 'youLeft': true},
+      ];
+      await session.start();
+      await settle();
+      expect(session.rideId, isNull);
+      expect(channels, isEmpty);
+      expect(location.listening, isFalse);
+    });
+
+    test('leaving the ride I am sharing on stops it, GPS and room', () async {
+      await session.start();
+      await settle();
+      expect(session.rideId, 'ride-1');
+
+      // What the ride page does once the server has taken me off.
+      session.considerRide(fakeRide(), member: false);
+      await settle();
+      expect(session.rideId, isNull);
+      expect(location.listening, isFalse);
+
+      // The list still has it, now marked as left: it stays off.
+      myRides = [
+        {...fakeRide(), 'youLeft': true},
+      ];
+      await session.refresh();
+      await settle();
+      expect(session.rideId, isNull);
+      expect(location.listening, isFalse);
+    });
+
     test('stays idle with no moving ride, and with a paused or scheduled one',
         () async {
       myRides = [

@@ -61,6 +61,8 @@ class RideRow extends StatelessWidget {
     // the line, so the title takes both lines instead and loses nothing.
     final namedAfterRoute = title.toLowerCase() == route.toLowerCase();
     final onRoad = rideIsOnRoad(ride);
+    // A ride the rider left, still listed because their expenses are in it.
+    final left = rideYouLeft(ride);
     final days = rideLengthDays(ride);
     final price = ridePrice(ride);
 
@@ -85,6 +87,7 @@ class RideRow extends StatelessWidget {
         if (!namedAfterRoute) route,
         if (distance != null) distance,
         facts,
+        if (left) 'You left',
       ].join(', '),
       child: Opacity(
         opacity: rejected ? 0.55 : 1,
@@ -179,11 +182,23 @@ class RideRow extends StatelessWidget {
                                     ],
                                   ],
                                 ),
+                                if (left) ...[
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Container(
+                                    key: const ValueKey('ride-row-you-left'),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.xs, vertical: 2),
+                                    decoration: BoxDecoration(
+                                        color: c.surfaceSunken, borderRadius: AppRadius.pillR),
+                                    child: Text('You left',
+                                        style: AppTypography.caption.copyWith(color: c.ink2)),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
                           const SizedBox(width: AppSpacing.xs),
-                          if (onRoad)
+                          if (onRoad && !left)
                             OnRoadPill(text: rideOnRoadLabel(ride))
                           else
                             Column(

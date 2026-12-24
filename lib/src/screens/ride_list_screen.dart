@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
+import '../services/my_gender.dart';
 import '../services/notification_service.dart';
 import '../services/ride_locator.dart';
 import '../services/rides_changed.dart';
@@ -19,6 +20,7 @@ import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/gender_ask_card.dart';
 import '../widgets/menu/side_menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
@@ -185,6 +187,7 @@ class RideListScreenState extends State<RideListScreen> {
     unawaited(profileFuture.then((res) {
       if (!mounted) return;
       final profile = res.data is Map ? res.data as Map : <String, dynamic>{};
+      noteMyProfile(profile);
       setState(() {
         _profile = Map<String, dynamic>.from(profile);
         _userName = _getName(profile).split(' ').first;
@@ -434,6 +437,10 @@ class RideListScreenState extends State<RideListScreen> {
                   if (_isLoading)
                     _buildLoading()
                   else ...[
+                    // For a rider who was never asked which fits them; takes
+                    // no room otherwise.
+                    GenderAskCard(
+                        onAnswered: () => _fetchRides(showSkeleton: false)),
                     PlaceNudge(place: _place, onTurnOn: _turnOnLocation),
                     // Sections fade up in sequence so the screen assembles
                     // rather than appearing all at once.

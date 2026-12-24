@@ -8,11 +8,14 @@ import '../services/api_account.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/cloudinary_service.dart';
+import '../services/my_gender.dart';
 import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/blocked_riders.dart';
 import '../utils/post_format.dart';
+import '../utils/rider_gender.dart';
 import '../utils/rider_stats.dart';
 import '../utils/share_sheet.dart';
 import '../utils/social_handles.dart';
@@ -22,6 +25,7 @@ import '../widgets/avatar.dart';
 import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
 import '../widgets/garage/papers_source.dart';
+import '../widgets/gender_question_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/network_image_widget.dart';
@@ -32,6 +36,7 @@ import '../widgets/post_options.dart';
 import '../widgets/profile/profile_link_fields.dart';
 import '../widgets/profile/profile_links.dart';
 import '../widgets/you_page_parts.dart';
+import 'blocked_riders_screen.dart';
 import 'buddies_screen.dart';
 import 'login_screen.dart';
 import 'plans_screen.dart';
@@ -111,6 +116,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     });
     try {
       final u = await _authService.getUser();
+      noteMyProfile(u);
       if (mounted) {
         setState(() {
           _user = u;
@@ -781,6 +787,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 _field(bioCtrl, 'Bio', Icons.info_outline_rounded, maxLines: 3),
+                const SizedBox(height: AppSpacing.sm),
+                // Saved by its own sheet, at once: it is not part of "Save
+                // changes", and no other request carries it.
+                _genderRow(ctx, onSaved: () => setSheet(() {})),
                 const SizedBox(height: AppSpacing.lg),
                 ProfileLinkFields(
                   instagram: igCtrl,
@@ -825,6 +835,68 @@ class _ProfileScreenState extends State<ProfileScreen>
           );
         },
       ),
+    );
+  }
+
+  /// The rider's own answer for women-only and men-only rides: the one place
+  /// in the app it is shown. Opens the question sheet, which saves it.
+  Widget _genderRow(BuildContext sheet, {required VoidCallback onSaved}) {
+    final c = sheet.c;
+    // The answer may have been given elsewhere (a ride page, the rides list)
+    // since this page read the profile, so what the app holds comes first.
+    final held = myGender.value;
+    final gender = held.known ? held.gender : RiderGender.fromApi(_user?['gender']);
+    final value = riderGenderLabel(gender);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          button: true,
+          label: 'Gender',
+          value: value,
+          excludeSemantics: true,
+          child: Pressable(
+            onTap: () async {
+              final saved = await showGenderQuestionSheet(
+                sheet,
+                title: GenderQuestionText.profileTitle,
+                body: null,
+                current: gender,
+              );
+              if (saved == null || !mounted) return;
+              setState(() => _user = {...?_user, 'gender': saved.apiValue});
+              if (sheet.mounted) onSaved();
+            },
+            scale: 0.99,
+            child: Container(
+              key: const Key('profile-gender-row'),
+              constraints: const BoxConstraints(minHeight: AppTouch.min),
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              decoration: BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+              child: Row(
+                children: [
+                  // Where a text field's own icon sits, so the rows line up.
+                  SizedBox(
+                    width: AppTouch.min,
+                    child: Icon(Icons.lock_outline_rounded, color: c.ink3, size: 18),
+                  ),
+                  Expanded(
+                    child: Text('Gender', style: AppTypography.body.copyWith(color: c.ink)),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(value, style: AppTypography.body.copyWith(color: gender == null ? c.ink3 : c.ink2)),
+                  Icon(Icons.chevron_right_rounded, color: c.ink3, size: 20),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.xxs, AppSpacing.xxs + 2, AppSpacing.xxs, 0),
+          child: Text(GenderQuestionText.profileHelper, style: AppTypography.footnote.copyWith(color: c.ink3)),
+        ),
+      ],
     );
   }
 
@@ -1157,8 +1229,8 @@ class YouSettingsSheet extends StatelessWidget {
   }
 }
 
-/// Settings > Account: the emergency contact an SOS texts, and Delete account, last and one step away from the
-/// everyday rows so it is not tapped by accident.
+/// Settings > Account: the emergency contact an SOS texts, the riders this person has blocked, and Delete account,
+/// last and one step away from the everyday rows so it is not tapped by accident.
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key, required this.onDeleteAccount, this.source});
 
@@ -1182,10 +1254,33 @@ class _AccountScreenState extends State<AccountScreen> {
   bool _loading = true;
   bool _failed = false;
 
+  /// How many riders are blocked. Null until it is known, and when it could
+  /// not be read: the row then says nothing rather than something wrong.
+  int? _blocked;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _loadBlocked();
+  }
+
+  Future<void> _loadBlocked() async {
+    final source = _source.blockedRiders;
+    if (source == null) return;
+    try {
+      final riders = await source.load();
+      if (mounted) setState(() => _blocked = riders.length);
+    } catch (_) {
+      if (mounted) setState(() => _blocked = null);
+    }
+  }
+
+  /// The list may have changed on its screen: count again on the way back.
+  Future<void> _openBlocked() async {
+    await Navigator.push(context,
+        fadeThroughRoute(BlockedRidersScreen(source: _source.blockedRiders)));
+    if (mounted) _loadBlocked();
   }
 
   Future<void> _load() async {
@@ -1269,6 +1364,13 @@ class _AccountScreenState extends State<AccountScreen> {
             subtitle: _unknown ??
                 (contact == null ? 'Told by SMS when you send an SOS' : '${contact.name} · ${contact.phone}'),
             onTap: () => _whenLoaded(_editContact),
+          ),
+          SettingsRow(
+            key: const Key('account-blocked-riders'),
+            icon: Icons.block_outlined,
+            title: 'Blocked riders',
+            subtitle: _blocked == null ? null : blockedCountLabel(_blocked!),
+            onTap: _openBlocked,
           ),
           const Divider(height: AppElevation.hairline, indent: AppSpacing.md, endIndent: AppSpacing.md),
           SettingsRow(

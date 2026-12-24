@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:flettra_mobile/src/screens/blocked_riders_screen.dart';
 import 'package:flettra_mobile/src/screens/profile_screen.dart';
 import 'package:flettra_mobile/src/services/api_account.dart';
+import 'package:flettra_mobile/src/services/moderation_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
+import 'package:flettra_mobile/src/utils/blocked_riders.dart';
 import 'package:flettra_mobile/src/widgets/account/account_checks.dart';
 import 'package:flettra_mobile/src/widgets/account/account_sheets.dart';
 import 'package:flettra_mobile/src/widgets/you_page_parts.dart';
@@ -38,17 +41,77 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Emergency contact, then Delete account last', (tester) async {
+  testWidgets('Emergency contact, Blocked riders, then Delete account last', (tester) async {
     var asked = 0;
     await show(tester, _FakeAccount(), onDelete: () => asked++);
     final contact = tester.getCenter(find.text('Emergency contact')).dy;
+    final blocked = tester.getCenter(find.text('Blocked riders')).dy;
     final delete = tester.getCenter(find.text('Delete account')).dy;
-    expect(find.byType(SettingsRow), findsNWidgets(2));
-    expect(contact, lessThan(delete));
+    expect(find.byType(SettingsRow), findsNWidgets(3));
+    expect(contact, lessThan(blocked));
+    expect(blocked, lessThan(delete));
     expect(find.text('Told by SMS when you send an SOS'), findsOneWidget);
     expect(find.text('Removes your account and data for good'), findsOneWidget);
     await tester.tap(find.text('Delete account'));
     expect(asked, 1);
+  });
+
+  testWidgets('Blocked riders says how many, opens the list, and counts again', (tester) async {
+    var riders = [
+      const BlockedRider(id: 'u1', name: 'Rohan Iyer'),
+      const BlockedRider(id: 'u2', name: 'Divya Nair'),
+    ];
+    Future<void> open(BlockedRidersSource? blocks) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: AccountScreen(
+          key: UniqueKey(),
+          onDeleteAccount: (_) {},
+          source: AccountDetailsSource(
+            load: () async => const AccountInfo(),
+            saveEmergencyContact: (_) async => const AccountInfo(),
+            blockedRiders: blocks,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await open(BlockedRidersSource(
+      load: () async => List.of(riders),
+      unblock: (id) async => riders = [for (final r in riders) if (r.id != id) r],
+      block: (_) async {},
+    ));
+    expect(find.text('2 riders'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('account-blocked-riders')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BlockedRidersScreen), findsOneWidget);
+    await tester.tap(find.text('Unblock').first);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('1 rider'), findsOneWidget);
+
+    // A count that cannot be read shows nothing rather than a wrong number.
+    await open(BlockedRidersSource(
+      load: () async => throw Exception('offline'),
+      unblock: (_) async {},
+      block: (_) async {},
+    ));
+    expect(find.text('Blocked riders'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'\d+ riders?$')), findsNothing);
+    expect(find.text('Nobody blocked'), findsNothing);
+
+    await open(BlockedRidersSource(
+      load: () async => const [],
+      unblock: (_) async {},
+      block: (_) async {},
+    ));
+    expect(find.text('Nobody blocked'), findsOneWidget);
   });
 
   testWidgets('shows what is saved', (tester) async {

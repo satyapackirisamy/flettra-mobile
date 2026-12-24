@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flettra_mobile/src/screens/ride_details_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
+import 'package:flettra_mobile/src/services/my_gender.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
+import 'package:flettra_mobile/src/widgets/gender_question_sheet.dart';
 import 'package:flettra_mobile/src/widgets/live/ride_chat_page.dart';
 import 'package:flettra_mobile/src/widgets/ride/ride_bar_kind.dart';
 
@@ -25,7 +27,21 @@ class _FakeServer implements HttpClientAdapter {
     this.joinMessage,
     this.signedOut = false,
     this.failRideLoads = 0,
+    this.refuse,
   });
+
+  /// When set, withdrawing, leaving and removing are refused with this.
+  String? refuse;
+
+  /// My own answer on the profile, as the server holds it.
+  String? myGender;
+
+  /// What the ride reads as once my gender is saved, when set.
+  Map<String, dynamic>? rideOnceAnswered;
+
+  /// Every request that changes something, as `METHOD path`.
+  final List<String> writes = [];
+  final List<Object?> bodies = [];
 
   Map<String, dynamic> ride;
   Map<String, dynamic>? myRequest;
@@ -49,9 +65,45 @@ class _FakeServer implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final path = options.uri.path;
+    if (options.method != 'GET') {
+      writes.add('${options.method} $path');
+      bodies.add(options.data);
+    }
+    if (path == '/users/profile' && options.method == 'PATCH') {
+      final data = options.data;
+      myGender = data is Map ? data['gender']?.toString() : null;
+      final next = rideOnceAnswered;
+      if (next != null) ride = next;
+      return _ok({'id': _meId, 'name': 'Me', 'gender': myGender});
+    }
     if (path == '/users/profile') {
       if (signedOut) return _json(401, {'message': 'Unauthorized'});
-      return _ok({'id': _meId, 'name': 'Me'});
+      return _ok({
+        'id': _meId,
+        'name': 'Me',
+        'gender': myGender,
+      });
+    }
+    final change = (options.method == 'DELETE' && path == '/rides/$_rideId/request') ||
+        (options.method == 'POST' && path == '/rides/$_rideId/leave') ||
+        (options.method == 'DELETE' && path.startsWith('/rides/$_rideId/riders/'));
+    if (change) {
+      if (refuse != null) return _json(400, {'message': refuse});
+      if (path.endsWith('/request')) {
+        myRequest = null;
+        ride = {...ride, 'myRequestStatus': null};
+      } else {
+        // Leaving takes me off; removing takes that rider off.
+        final gone = path.endsWith('/leave') ? _meId : path.split('/').last;
+        ride = {
+          ...ride,
+          'passengers': [
+            for (final p in ride['passengers'] as List)
+              if (p['id'] != gone) p,
+          ],
+        };
+      }
+      return _ok({'ok': true});
     }
     if (options.method == 'POST' && path == '/rides/$_rideId/request') {
       if (joinStatus != 200) {
@@ -125,6 +177,7 @@ void main() {
         const FakeAccessibilityFeatures(disableAnimations: true);
     FlutterSecureStorage.setMockInitialValues({});
     ApiService.wakeRetryPause = Duration.zero;
+    forgetMyGender();
   });
 
   tearDown(() {
@@ -497,7 +550,337 @@ void main() {
     });
   });
 
+  /// Opens the ride from a page underneath, so leaving has somewhere to go.
+  Future<void> openFromHome(WidgetTester tester, _FakeServer server) async {
+    ApiService.debugAdapter = server;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                    builder: (_) => const RideDetailsScreen(rideId: _rideId)),
+              ),
+              child: const Text('Open ride'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Open ride'));
+    await tester.pumpAndSettle();
+  }
+
+  group('a request that is waiting', () {
+    _FakeServer waiting({String? refuse}) => _FakeServer(
+        ride: _ride(),
+        myRequest: {'id': 'req-1', 'status': 'pending'},
+        refuse: refuse);
+
+    testWidgets('says who has not answered and offers to withdraw',
+        (tester) async {
+      await show(tester, waiting());
+      expect(find.text('Request sent'), findsOneWidget);
+      expect(find.text("Vikram hasn't answered yet"), findsOneWidget);
+      expect(find.text('Withdraw request'), findsOneWidget);
+    });
+
+    testWidgets('withdrawing brings back Request to join', (tester) async {
+      final server = waiting();
+      await show(tester, server);
+      await tester.tap(find.text('Withdraw request'));
+      await tester.pumpAndSettle();
+      expect(server.writes, ['DELETE /rides/$_rideId/request']);
+      expect(find.text('Request withdrawn'), findsOneWidget);
+      expect(find.text('Request to join'), findsOneWidget);
+      expect(find.text('Withdraw request'), findsNothing);
+    });
+
+    testWidgets('a refusal is shown and the request stays', (tester) async {
+      await show(tester, waiting(refuse: 'The host has already answered'));
+      await tester.tap(find.text('Withdraw request'));
+      await tester.pumpAndSettle();
+      expect(find.text('The host has already answered'), findsOneWidget);
+      expect(find.text('Withdraw request'), findsOneWidget);
+      expect(find.text('Request to join'), findsNothing);
+    });
+  });
+
+  group('leaving a ride', () {
+    final riders = [
+      {'id': _meId, 'name': 'Me Rider'},
+      {'id': 'rider-2', 'name': 'Asha Rao'},
+    ];
+
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a rider can leave: asked first, then back with a note',
+        (tester) async {
+      final server = _FakeServer(ride: _ride(passengers: riders));
+      await openFromHome(tester, server);
+      await openMenu(tester);
+      expect(find.text('Report or block'), findsOneWidget);
+      await tester.tap(find.text('Leave ride'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Leave this ride?'), findsOneWidget);
+      expect(
+          find.text(
+              'Your seat opens up for another rider and Vikram is told you left.'),
+          findsOneWidget);
+      expect(find.text('Expenses you already share stay in Settle up.'),
+          findsOneWidget);
+      // Not on the road: nothing about location.
+      expect(find.text('Your location stops being shared with the group.'),
+          findsNothing);
+      expect(find.text('Stay on the ride'), findsOneWidget);
+
+      await tester.tap(find.text('Leave ride'));
+      await tester.pumpAndSettle();
+      expect(server.writes, ['POST /rides/$_rideId/leave']);
+      expect(find.byType(RideDetailsScreen), findsNothing);
+      expect(find.text('Open ride'), findsOneWidget);
+      expect(find.text('You left Winter desert run'), findsOneWidget);
+    });
+
+    testWidgets('on the road, the sheet says location sharing stops',
+        (tester) async {
+      await openFromHome(tester,
+          _FakeServer(ride: _ride(status: 'paused', passengers: riders)));
+      await openMenu(tester);
+      await tester.tap(find.text('Leave ride'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your location stops being shared with the group.'),
+          findsOneWidget);
+      await tester.tap(find.text('Stay on the ride'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RideDetailsScreen), findsOneWidget);
+    });
+
+    testWidgets('a refusal stays on the sheet and the rider stays on',
+        (tester) async {
+      final server = _FakeServer(
+          ride: _ride(passengers: riders),
+          refuse: 'Settle your expenses before leaving');
+      await openFromHome(tester, server);
+      await openMenu(tester);
+      await tester.tap(find.text('Leave ride'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Leave ride'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settle your expenses before leaving'), findsOneWidget);
+      expect(find.text('Leave this ride?'), findsOneWidget);
+      expect(find.byType(RideDetailsScreen), findsOneWidget);
+    });
+
+    testWidgets('a finished ride offers no way to leave', (tester) async {
+      await show(tester,
+          _FakeServer(ride: _ride(status: 'completed', passengers: riders)));
+      expect(find.byType(PopupMenuButton<String>), findsNothing);
+    });
+
+    testWidgets('someone not on the ride gets no menu', (tester) async {
+      await show(tester, _FakeServer(ride: _ride()));
+      expect(find.byType(PopupMenuButton<String>), findsNothing);
+    });
+  });
+
+  group('the host removes a rider', () {
+    final riders = [
+      {'id': 'rider-2', 'name': 'Asha Rao'},
+      {'id': 'rider-3', 'name': 'Kiran Mehta'},
+    ];
+
+    Future<void> openRiderMenu(WidgetTester tester) async {
+      await tester.tap(find.text('Riders'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Options for Asha Rao'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('asked first, then the rider is gone and it says so',
+        (tester) async {
+      final server =
+          _FakeServer(ride: _ride(hostId: _meId, passengers: riders));
+      await show(tester, server);
+      await openRiderMenu(tester);
+      // What was on the row before is still there.
+      expect(find.text('Report or block'), findsOneWidget);
+      await tester.tap(find.text('Remove from ride'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove Asha from this ride?'), findsOneWidget);
+      expect(
+          find.text(
+              "Asha is told they were removed. No reason is shown, and they can't ask to join this ride again."),
+          findsOneWidget);
+      expect(find.text('Keep on the ride'), findsOneWidget);
+
+      await tester.tap(find.text('Remove from ride'));
+      await tester.pumpAndSettle();
+      expect(server.writes, ['DELETE /rides/$_rideId/riders/rider-2']);
+      expect(find.text('Asha removed'), findsOneWidget);
+      expect(find.text('Remove Asha from this ride?'), findsNothing);
+    });
+
+    testWidgets('the host has no such menu on their own row', (tester) async {
+      await show(tester,
+          _FakeServer(ride: _ride(hostId: _meId, passengers: riders)));
+      await tester.tap(find.text('Riders'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Options for Asha Rao'), findsOneWidget);
+      expect(find.byTooltip('Options for Kiran Mehta'), findsOneWidget);
+      expect(find.byTooltip('Options for Vikram S'), findsNothing);
+    });
+
+    testWidgets('a rider sees no Remove on anyone', (tester) async {
+      await show(
+          tester,
+          _FakeServer(
+              ride: _ride(passengers: [
+            {'id': _meId, 'name': 'Me Rider'},
+            ...riders,
+          ])));
+      await tester.tap(find.text('Riders'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Options for Asha Rao'), findsNothing);
+      expect(find.byTooltip('Report or block Asha Rao'), findsOneWidget);
+    });
+  });
+
+  group('removed, or left with money in the ride', () {
+    testWidgets('someone the host removed cannot ask again', (tester) async {
+      await show(tester,
+          _FakeServer(ride: _ride(extra: {'removedFromRide': true})));
+      expect(find.text('The host removed you from this ride'), findsOneWidget);
+      expect(find.text("You can't ask to join it again."), findsOneWidget);
+      expect(find.text('Request to join'), findsNothing);
+    });
+
+    testWidgets('someone who left still reaches the expenses', (tester) async {
+      await show(tester, _FakeServer(ride: _ride(extra: {'youLeft': true})));
+      expect(find.text('Expenses and Settle up'), findsOneWidget);
+      expect(
+          find.text(
+              'You left this ride. Your expenses are still here to settle.'),
+          findsOneWidget);
+      // The ride's own tiles stay with the people on it.
+      expect(find.text('Chat'), findsNothing);
+    });
+
+    testWidgets('neither shows on an ordinary ride', (tester) async {
+      await show(tester, _FakeServer(ride: _ride()));
+      expect(find.text('Expenses and Settle up'), findsNothing);
+      expect(find.text('The host removed you from this ride'), findsNothing);
+    });
+  });
+
+  group('women-only and men-only rides', () {
+    Map<String, dynamic> gated(String gate, {String only = 'female_only'}) =>
+        _ride(extra: {
+          'genderPreference': only,
+          'joinGate': gate,
+          'meetingPoint': null,
+        });
+
+    testWidgets('not for this rider: says who it is for, and holds back',
+        (tester) async {
+      await show(tester, _FakeServer(ride: gated('not_for_you')));
+      expect(find.text('This ride is for women riders'), findsOneWidget);
+      expect(find.text("You can't ask to join it."), findsOneWidget);
+      expect(find.text('Request to join'), findsNothing);
+      expect(find.text('Meeting point shown to riders on this ride'),
+          findsOneWidget);
+      // No empty riders list.
+      expect(find.text("Who's coming"), findsNothing);
+      expect(find.text('Women only'), findsOneWidget);
+    });
+
+    testWidgets('a men-only ride says so', (tester) async {
+      await show(tester,
+          _FakeServer(ride: gated('not_for_you', only: 'male_only')));
+      expect(find.text('This ride is for men riders'), findsOneWidget);
+      expect(find.text('Men only'), findsOneWidget);
+    });
+
+    testWidgets('never asked: answering reads the ride again', (tester) async {
+      final server = _FakeServer(ride: gated('ask_gender'))
+        ..rideOnceAnswered = _ride(extra: {'genderPreference': 'female_only'});
+      await show(tester, server);
+      expect(find.text('This ride is for women riders'), findsOneWidget);
+      expect(find.text('Request to join'), findsNothing);
+
+      await tester.tap(find.text('Tell us which fits you'));
+      await tester.pumpAndSettle();
+      expect(find.text('One question first'), findsOneWidget);
+      await tester.tap(find.text('Woman'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('gender-save')));
+      await tester.pumpAndSettle();
+
+      expect(server.writes, ['PATCH /users/profile']);
+      expect(server.bodies.single, {'gender': 'female'});
+      expect(find.byType(GenderQuestionSheet), findsNothing);
+      expect(find.text('Request to join'), findsOneWidget);
+      expect(find.text('Meeting point shown to riders on this ride'),
+          findsNothing);
+      expect(find.text("Who's coming"), findsOneWidget);
+    });
+
+    testWidgets('a ride open to this rider shows the strong chip and the rest',
+        (tester) async {
+      await show(tester,
+          _FakeServer(ride: _ride(extra: {'genderPreference': 'female_only'})));
+      expect(find.byKey(const ValueKey('ride-only-chip')), findsOneWidget);
+      expect(find.text('Request to join'), findsOneWidget);
+      expect(find.text("Who's coming"), findsOneWidget);
+    });
+  });
+
   group('rideBarKind', () {
+    test('removed comes first, then closed, then the gate', () {
+      expect(
+          rideBarKind({'status': 'completed', 'removedFromRide': true},
+              isHost: false, isMember: false),
+          RideBarKind.removed);
+      expect(
+          rideBarKind({'status': 'ongoing', 'joinGate': 'not_for_you'},
+              isHost: false, isMember: false),
+          RideBarKind.closed);
+      expect(
+          rideBarKind(
+              {'status': 'scheduled', 'seatsAvailable': 2, 'joinGate': 'not_for_you'},
+              isHost: false, isMember: false),
+          RideBarKind.notForYou);
+      expect(
+          rideBarKind(
+              {'status': 'scheduled', 'seatsAvailable': 2, 'joinGate': 'ask_gender'},
+              isHost: false, isMember: false),
+          RideBarKind.askGender);
+    });
+
+    test('an older server sends none of the new fields', () {
+      expect(
+          rideBarKind({'status': 'scheduled', 'seatsAvailable': 2},
+              isHost: false, isMember: false),
+          RideBarKind.request);
+      // The host and riders never see a gate or a removal on their own ride.
+      expect(
+          rideBarKind(
+              {'status': 'scheduled', 'joinGate': 'not_for_you', 'removedFromRide': true},
+              isHost: false, isMember: true),
+          RideBarKind.none);
+    });
+
     test('strangers on a ride that started see it closed', () {
       expect(
           rideBarKind({'status': 'ongoing', 'seatsAvailable': 2},

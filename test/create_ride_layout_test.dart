@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flettra_mobile/src/screens/create_ride_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
+import 'package:flettra_mobile/src/services/my_gender.dart';
 import 'package:flettra_mobile/src/services/places_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/utils/ride_plan.dart';
@@ -139,7 +140,10 @@ void main() {
       ..httpClientAdapter = _FakeServer();
   });
 
-  tearDown(() => ApiService.debugAdapter = null);
+  tearDown(() {
+    ApiService.debugAdapter = null;
+    forgetMyGender();
+  });
 
   /// Opens the form the way the app does: pushed over another screen, on a
   /// phone with a notch and a home indicator.
@@ -352,6 +356,118 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('My circle · Women only'), findsOneWidget);
+    });
+  });
+
+  group('women-only and men-only rides', () {
+    Future<void> pick(WidgetTester tester, String label) async {
+      await tester.tap(find.text('Who can join'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a host it fits gets the note about who will see it',
+        (tester) async {
+      noteMyProfile({'gender': 'female'});
+      await open(tester);
+      await pick(tester, 'Women only');
+      expect(
+          find.text(
+              'Only women riders will see this ride and be able to ask to join. '
+              'Riders tell us this themselves. Flettra does not check ID.'),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('gender-refusal')), findsNothing);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Anyone · Women only'), findsOneWidget);
+    });
+
+    testWidgets('a host it does not fit keeps the old choice and is told why',
+        (tester) async {
+      noteMyProfile({'gender': 'male'});
+      await open(tester);
+      await pick(tester, 'Women only');
+      expect(find.text('Only a woman can host a women-only ride.'),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('restricted-ride-note')), findsNothing);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Anyone'), findsOneWidget);
+      expect(find.textContaining('Women only'), findsNothing);
+    });
+
+    testWidgets('a host never asked is asked first, and the answer decides',
+        (tester) async {
+      noteMyProfile({'gender': null});
+      await open(tester);
+      await pick(tester, 'Men only');
+      expect(find.text('One question first'), findsOneWidget);
+      await tester.tap(find.text('Man'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('gender-save')));
+      await tester.pumpAndSettle();
+      expect(server.bodies['PATCH /users/profile'], {'gender': 'male'});
+      expect(find.text('One question first'), findsNothing);
+      expect(find.byKey(const ValueKey('restricted-ride-note')), findsOneWidget);
+      expect(find.textContaining('Only men riders will see this ride'),
+          findsOneWidget);
+    });
+
+    testWidgets('riders added up front are set aside, and never sent',
+        (tester) async {
+      noteMyProfile({'gender': 'female'});
+      await open(tester, members: [
+        {'id': 'u1', 'name': 'Gowtham'},
+        {'id': 'u2', 'name': 'Meera'},
+      ]);
+      expect(find.text('2 riders'), findsOneWidget);
+      await pick(tester, 'Women only');
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('2 riders'), findsNothing);
+      expect(find.text('Riders ask to join a women-only ride themselves.'),
+          findsOneWidget);
+
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+      // The description the form wrote named them, so it went with them.
+      expect(find.text('Please describe the trip'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(
+            TextField, "What's this trip about? Who should join?"),
+        'Slow hairpins and tea country',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['description'], 'Slow hairpins and tea country');
+      expect(sent['genderPreference'], 'female_only');
+      expect(sent.containsKey('passengerIds'), isFalse);
+      // The host's own answer goes nowhere but their profile.
+      expect(sent.containsKey('gender'), isFalse);
+    });
+
+    testWidgets('going back to Any brings the riders back', (tester) async {
+      noteMyProfile({'gender': 'female'});
+      await open(tester, members: [
+        {'id': 'u1', 'name': 'Gowtham'},
+        {'id': 'u2', 'name': 'Meera'},
+      ]);
+      await pick(tester, 'Women only');
+      await tester.tap(find.text('Any'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 riders'), findsOneWidget);
+      expect(find.byKey(const ValueKey('riders-off-row')), findsNothing);
     });
   });
 

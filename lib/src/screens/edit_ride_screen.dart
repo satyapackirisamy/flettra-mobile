@@ -12,6 +12,9 @@ import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
 import '../services/rides_changed.dart';
+import '../utils/rider_gender.dart';
+import '../utils/snackbar_helper.dart';
+import '../widgets/gender_question_sheet.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
@@ -211,6 +214,41 @@ class _EditRideScreenState extends State<EditRideScreen> {
         _arrivalDate = _arrivalDate.add(const Duration(days: 1));
       }
     });
+  }
+
+  /// Bumped to put the gender dropdown back on the choice it had.
+  int _genderResets = 0;
+  bool _checkingGender = false;
+
+  /// Women only and Men only are only for a host they fit: a host who was
+  /// never asked is asked first, and a pick that does not fit leaves the
+  /// choice as it was and says why. The server still has the last word when
+  /// the ride is saved (it also refuses once riders or requests exist).
+  Future<void> _pickGender(GenderPreference pref) async {
+    if (pref == _genderPreference) return;
+    final only = rideOnlyFor(pref.value);
+    if (only != null) {
+      if (_checkingGender) {
+        setState(() => _genderResets++);
+        return;
+      }
+      _checkingGender = true;
+      final ({bool allowed, String? message}) answer;
+      try {
+        answer = await askHostMayPick(context, only);
+      } finally {
+        _checkingGender = false;
+      }
+      if (!mounted) return;
+      if (!answer.allowed) {
+        // The dropdown already shows the pick: put it back.
+        setState(() => _genderResets++);
+        final message = answer.message;
+        if (message != null) showError(context, message);
+        return;
+      }
+    }
+    setState(() => _genderPreference = pref);
   }
 
   /// The bar's Save: saves, then closes at once.
@@ -560,13 +598,22 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
               // Gender preference
               _buildDropdown<GenderPreference>(
+                // Rebuilt from the saved choice when a pick is not taken.
+                key: ValueKey('gender-preference-$_genderResets'),
                 value: _genderPreference,
                 label: 'Gender Preference',
                 icon: Icons.people_alt_rounded,
                 items: GenderPreference.values.map((p) =>
                   DropdownMenuItem(value: p, child: Text(p.label))).toList(),
-                onChanged: (v) => setState(() => _genderPreference = v!),
+                onChanged: (v) => _pickGender(v!),
               ),
+              if (rideOnlyFor(_genderPreference.value) case final only?) ...[
+                const SizedBox(height: 8),
+                FormNote(
+                  key: const ValueKey('restricted-ride-note'),
+                  text: restrictedRideNote(only),
+                ),
+              ],
               const SizedBox(height: 24),
 
               // ── Details ──────────────────────────────────────────────────
@@ -768,6 +815,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   }
 
   Widget _buildDropdown<T>({
+    Key? key,
     required T value,
     required String label,
     required IconData icon,
@@ -775,6 +823,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     required void Function(T?) onChanged,
   }) {
     return DropdownButtonFormField<T>(
+      key: key,
       value: value,
       style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(

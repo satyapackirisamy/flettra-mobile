@@ -32,6 +32,15 @@ String rideOnRoadLabel(dynamic ride) {
 bool rideIsOver(dynamic ride) =>
     const {'completed', 'cancelled', 'canceled'}.contains(_statusOf(ride));
 
+/// The host took the viewer off this ride (`removedFromRide`). A server that
+/// predates the field sends none: false.
+bool rideRemovedMe(dynamic ride) =>
+    ride is Map && ride['removedFromRide'] == true;
+
+/// The viewer left this ride and still has expenses in its sums (`youLeft`):
+/// it stays in their rides so they can settle. Missing counts as false.
+bool rideYouLeft(dynamic ride) => ride is Map && ride['youLeft'] == true;
+
 /// Joining is open only until a ride sets off.
 bool rideTakesRequests(dynamic ride) => !rideIsOnRoad(ride) && !rideIsOver(ride);
 

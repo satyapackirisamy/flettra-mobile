@@ -22,6 +22,7 @@ class ExpensesScreen extends StatefulWidget {
     required this.rideId,
     required this.myId,
     required this.canEdit,
+    this.canSettle,
   });
 
   final Map<String, dynamic> ride;
@@ -32,6 +33,11 @@ class ExpensesScreen extends StatefulWidget {
 
   /// False once the rider can only look: they are not on the trip.
   final bool canEdit;
+
+  /// Whether Settle up is offered. Null follows [canEdit]. True with
+  /// [canEdit] false is a rider who left the trip with expenses still in its
+  /// sums: they add nothing more, and can still see and pay what they owe.
+  final bool? canSettle;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -49,6 +55,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   SettleUp? _settle;
 
   late final List<TripMember> _members = tripMembersOf(widget.ride);
+
+  bool get _canSettle => widget.canSettle ?? widget.canEdit;
 
   @override
   void initState() {
@@ -166,8 +174,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         expenses: _expenses,
         balances: _balances ?? const {},
         members: _members,
-        onSettleUp: widget.canEdit ? _openSettleUp : null,
-        loadSettleUp: widget.canEdit ? _freshSettleUp : null,
+        onSettleUp: _canSettle ? _openSettleUp : null,
+        loadSettleUp: _canSettle ? _freshSettleUp : null,
       )),
     );
   }
@@ -327,7 +335,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   /// One way into the settle-up screen, which is where who-owes-whom lives:
   /// what each rider pays, what has been paid, and the buttons to pay.
   List<Widget> _settleUp(BuildContext context) {
-    if (_expenses.isEmpty || !widget.canEdit) return const [];
+    if (_expenses.isEmpty || !_canSettle) return const [];
     return [
       const SizedBox(height: AppSpacing.md),
       SettleUpEntry(settle: _settle, onTap: _openSettleUp),

@@ -457,6 +457,45 @@ class SameDayCheck extends StatelessWidget {
   }
 }
 
+/// A quiet note under a control: a shield and a few lines that say what the
+/// choice above it means, as under "Women only".
+class FormNote extends StatelessWidget {
+  const FormNote({
+    super.key,
+    required this.text,
+    this.icon = Icons.verified_user_outlined,
+  });
+
+  final String text;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: c.surfaceSunken,
+        borderRadius: AppRadius.cardR,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(child: Icon(icon, size: 18, color: c.ink2)),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              text,
+              style: AppTypography.footnote.copyWith(color: c.ink2),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Opens one of the form's sheets: a title, the sheet's own content, and a
 /// "Done" button. Grows with its content and stays above the keyboard.
 Future<void> showFormSheet(

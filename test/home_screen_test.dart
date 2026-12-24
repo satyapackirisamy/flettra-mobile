@@ -5,7 +5,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flettra_mobile/src/screens/ride_list_screen.dart';
+import 'package:flettra_mobile/src/services/my_gender.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 
 /// Renders the Home screen from fixed rides and checks the cases that are easy
@@ -132,6 +134,37 @@ void main() {
       expect(find.text('Where to'), findsOneWidget);
     });
   }
+
+  for (final entry in {'Daylight': AppTheme.light, 'Nightshift': AppTheme.dark}
+      .entries) {
+    testWidgets(
+        'a rider never asked which fits them sees the card once, in ${entry.key}',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      addTearDown(forgetMyGender);
+      noteMyProfile({'gender': null});
+      await _pumpHome(tester, entry.value);
+      expect(tester.takeException(), isNull);
+      final card = find.byKey(const Key('gender-ask-card'));
+      expect(card, findsOneWidget);
+      expect(find.text('Some rides are women-only or men-only.'),
+          findsOneWidget);
+
+      // Answered: gone, and the page is as it was.
+      noteMyProfile({'gender': 'female'});
+      await _settle(tester);
+      expect(card, findsNothing);
+      expect(find.text('Leaving soon'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a rider who has answered never sees the card', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(forgetMyGender);
+    noteMyProfile({'gender': 'undisclosed'});
+    await _pumpHome(tester, AppTheme.light);
+    expect(find.byKey(const Key('gender-ask-card')), findsNothing);
+  });
 
   testWidgets('long place names both show in full on the photo card',
       (tester) async {

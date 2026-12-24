@@ -103,7 +103,10 @@ class _SideMenuState extends State<SideMenu> {
   Future<void> _loadOnRoad() async {
     try {
       final res = await _api.getMyRides();
-      final n = _listOf(res.data).where(rideIsOnRoad).length;
+      // A ride the rider left is not one they are on the road with.
+      final n = _listOf(res.data)
+          .where((r) => rideIsOnRoad(r) && !rideYouLeft(r))
+          .length;
       if (mounted) setState(() => _onRoad = n);
     } catch (_) {}
   }

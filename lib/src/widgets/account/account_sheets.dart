@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/api_account.dart';
 import '../../services/api_service.dart';
+import '../../services/moderation_service.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
@@ -15,6 +16,7 @@ class AccountDetailsSource {
   const AccountDetailsSource({
     required this.load,
     required this.saveEmergencyContact,
+    this.blockedRiders,
   });
 
   factory AccountDetailsSource.api([ApiService? api]) {
@@ -22,8 +24,13 @@ class AccountDetailsSource {
     return AccountDetailsSource(
       load: service.getAccount,
       saveEmergencyContact: service.saveEmergencyContact,
+      blockedRiders: BlockedRidersSource.api(),
     );
   }
+
+  /// Who this rider has blocked, for the Blocked riders row and its screen.
+  /// Null leaves the row without a count.
+  final BlockedRidersSource? blockedRiders;
 
   final Future<AccountInfo> Function() load;
 

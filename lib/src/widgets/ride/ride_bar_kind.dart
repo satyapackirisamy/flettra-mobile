@@ -1,3 +1,4 @@
+import '../../utils/rider_gender.dart';
 import '../../utils/ride_status.dart';
 
 /// What the bar at the foot of the ride page offers, by who is looking.
@@ -5,8 +6,20 @@ enum RideBarKind {
   /// A stranger who can still ask: price on the left, "Request to join".
   request,
 
-  /// A stranger whose request is waiting: the same bar, button disabled.
+  /// A stranger whose request is waiting: "Request sent", who has not
+  /// answered yet, and the way to take it back.
   requestSent,
+
+  /// Someone the host took off this ride: one line saying so, no button.
+  removed,
+
+  /// A women-only or men-only ride the viewer's own answer does not fit: one
+  /// line saying who the ride is for, no button.
+  notForYou,
+
+  /// A women-only or men-only ride, and the viewer was never asked which fits
+  /// them: who the ride is for, and the way to answer.
+  askGender,
 
   /// A stranger the host said no to: one quiet line, no button.
   declined,
@@ -81,7 +94,17 @@ RideBarKind rideBarKind(
         : RideBarKind.none;
   }
 
+  // Removed first: it is about the viewer, and stays true when the ride ends.
+  if (rideRemovedMe(ride)) return RideBarKind.removed;
   if (rideJoinClosed(ride) != null) return RideBarKind.closed;
+  switch (rideJoinGateOf(ride)) {
+    case RideJoinGate.notForYou:
+      return RideBarKind.notForYou;
+    case RideJoinGate.askGender:
+      return RideBarKind.askGender;
+    case null:
+      break;
+  }
   if (requestStatus == 'rejected' || requestStatus == 'declined') {
     return RideBarKind.declined;
   }

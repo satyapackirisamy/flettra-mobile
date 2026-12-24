@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/my_gender.dart';
 import '../services/ride_locator.dart';
 import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
@@ -13,6 +14,7 @@ import '../theme/flettra_colors.dart';
 import '../utils/money.dart';
 import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
+import '../widgets/gender_ask_card.dart';
 import '../widgets/main_dock.dart';
 import '../widgets/motion.dart';
 import '../widgets/place_nudge.dart';
@@ -104,6 +106,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
       if (user is Map) {
         _myUserId = user['id']?.toString();
         _homeCity = user['location']?.toString();
+        noteMyProfile(user);
       }
       // Rides to go on: finished and called-off ones are left out. Your own
       // past rides are under My rides and History.
@@ -508,6 +511,10 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         padding: EdgeInsets.only(bottom: bottom),
         children: [
+          // For a rider who was never asked, over the rides to join: takes
+          // no room otherwise.
+          if (_scope == _Scope.all)
+            GenderAskCard(onAnswered: () => _fetch(showSkeleton: false)),
           if (byPlace)
             PlaceNudge(
               place: _place,

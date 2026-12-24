@@ -880,6 +880,12 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       return; // Offline: keep what is known.
     }
+    // A ride I left stays in my rides while I have expenses in it. I am not
+    // on it: it must never run the session or send my position again.
+    rides = [
+      for (final r in rides)
+        if (r['youLeft'] != true) r,
+    ];
     if (!_started || account != _account) return;
     _resting.clear();
     for (final r in rides) {
@@ -959,7 +965,12 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
       _statuses[id] = status;
       _notePause(id, status, ride['pauseReason']);
     }
-    if (member) _mine.add(id);
+    if (member) {
+      _mine.add(id);
+    } else {
+      // I left it, or the host removed me: it is no longer one of mine.
+      _mine.remove(id);
+    }
     _noteResting(id, mine: member);
     final moving = member && _isMoving(ride);
     if (moving) {
