@@ -1,11 +1,9 @@
-Flettra has grown a lot since the last App Store release.
+Safer group rides, and a new map.
 
-• Ride tracker on your lock screen: follow the ride without unlocking your phone while you share your location
-• Road hazard reports: flag waterlogging, a closed road or animals on the road, and see what riders ahead of you reported
-• SOS: send your position to everyone on the ride and to your emergency contact
-• Ride passport: collect stamps for the places you reach and the distance you cover
-• Route film: turn a finished ride into a short video to share
-• Garage: keep your bikes and cars in one place, with reminders before insurance and pollution papers run out
-• Circles now open as a chat list with unread counts
-• Trip expenses: settle up, spending breakdown, and add an expense by speaking
-• A brighter look, a new icon, and many fixes
+• Women-only and men-only rides: only the riders they are for can see them and ask to join. Tell us once which fits you; it is never shown on your profile
+• Leave a ride: plans changed? Leave any time before the ride ends. Expenses you already share stay in Settle up
+• Hosts can remove a rider from their ride
+• Take back a join request the host has not answered yet
+• Blocked riders: see who you blocked and unblock them, under Account
+• Ride reminders the evening before and an hour before you set off
+• A dark map with a glowing route, and a switch for Dark, Light or Satellite

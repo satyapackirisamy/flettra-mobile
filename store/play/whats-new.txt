@@ -1,0 +1,8 @@
+Safer group rides, and a new map.
+• Women-only and men-only rides: only the riders they are for can see them and ask to join
+• Leave a ride any time before it ends; shared expenses stay in Settle up
+• Hosts can remove a rider
+• Take back a join request
+• Blocked riders: see and unblock them under Account
+• Ride reminders before you set off
+• A dark map with a glowing route
