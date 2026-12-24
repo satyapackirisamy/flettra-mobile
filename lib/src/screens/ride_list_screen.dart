@@ -3,7 +3,6 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api_service.dart';
@@ -29,6 +28,7 @@ import '../widgets/place_nudge.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/sliding_segments.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
 import 'destination_detail_screen.dart';
@@ -721,30 +721,36 @@ class RideListScreenState extends State<RideListScreen> {
     );
   }
 
-  // ─── Filter chips ────────────────────────────────────────────────────────────
+  // ─── Filters ─────────────────────────────────────────────────────────────────
 
-  /// Chips show the active state and the result count inline, so you can see
-  /// what a filter did without opening anything.
+  /// One track with the three filters on it, each with its result count, so
+  /// you can see what a filter did without opening anything. The list below
+  /// changes on the tap; only the thumb takes its time getting there.
   Widget _buildFilterPills() {
     final c = context.c;
-    final counts = <String, int>{
-      'All': _rides.length,
-      'My Rides': _countFor('My Rides'),
-      'Ongoing': _countFor('Ongoing'),
-    };
+    final ongoing = _countFor('Ongoing');
+    // A count of nothing is left off, as it is while the rides load.
+    int? shown(int n) => n > 0 ? n : null;
 
-    return SizedBox(
-      height: AppTouch.iosMin + AppSpacing.xs,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
-        physics: const BouncingScrollPhysics(),
-        children: [
-          for (final entry in counts.entries) ...[
-            _filterChip(entry.key, entry.value, c),
-            const SizedBox(width: AppSpacing.xs),
-          ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+      child: SlidingSegments<String>(
+        selected: _filter,
+        onChanged: (filter) => setState(() => _filter = filter),
+        segments: [
+          SlidingSegment(
+              value: 'All', label: 'All', count: shown(_rides.length)),
+          SlidingSegment(
+              value: 'My Rides',
+              label: 'My rides',
+              count: shown(_countFor('My Rides'))),
+          SlidingSegment(
+              value: 'Ongoing',
+              label: 'Ongoing',
+              count: shown(ongoing),
+              // Lit only while a ride is on the road.
+              dot: ongoing > 0 ? c.ok : null),
         ],
       ),
     );
@@ -756,62 +762,6 @@ class RideListScreenState extends State<RideListScreen> {
     final n = _filteredRides.length;
     _filter = previous;
     return n;
-  }
-
-  Widget _filterChip(String label, int count, FlettraColors c) {
-    final selected = _filter == label;
-    final live = label == 'Ongoing' && count > 0;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _filter = label);
-        },
-        // 36 pt of chip inside a 44 pt tap target.
-        child: Center(
-          child: AnimatedContainer(
-            duration: AppDuration.base,
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
-            decoration: BoxDecoration(
-              color: selected ? c.ink : c.surfaceRaised,
-              borderRadius: AppRadius.pillR,
-              border: Border.all(color: selected ? c.ink : c.rule),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (live) ...[
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration:
-                        BoxDecoration(color: c.ok, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: AppSpacing.xxs + 2),
-                ],
-                Text(label == 'My Rides' ? 'My rides' : label,
-                    style: AppTypography.callout.copyWith(
-                      color: selected ? c.onInk : c.ink2,
-                      fontWeight: FontWeight.w600,
-                    )),
-                if (count > 0) ...[
-                  const SizedBox(width: AppSpacing.xxs + 2),
-                  Text('$count',
-                      style: AppTypography.callout.copyWith(
-                        color: (selected ? c.onInk : c.ink3)
-                            .withValues(alpha: selected ? 0.65 : 1),
-                      )),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   // ─── Loading and empty ───────────────────────────────────────────────────────
