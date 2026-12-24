@@ -297,6 +297,34 @@ platform :ios do
     UI.success("#{name} (#{build}) uploaded to TestFlight")
   end
 
+  # Sends a build that is already on TestFlight to external groups, through
+  # Beta App Review. Builds and uploads nothing, so it suits a build first
+  # shared with internal testers only. Review contact details are left as set.
+  desc "Send an uploaded build to external testers. Options: version:\"1.0.15\" build:26 groups:\"Group\" notes:\"What to test\""
+  lane :distribute do |options|
+    key = asc_key
+    name = options[:version].to_s
+    build = options[:build].to_s
+    groups = split_list(options[:groups])
+    UI.user_error!("distribute needs version:, build:, groups: and notes:") if name.empty? || build.empty? || groups.empty? || options[:notes].to_s.empty?
+    confirm_outward!("This sends #{name} (#{build}) to #{groups.join(', ')} after Beta App Review", options)
+
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: APP_ID,
+      app_platform: "ios",
+      distribute_only: true,
+      app_version: name,
+      build_number: build,
+      changelog: options[:notes],
+      groups: groups,
+      distribute_external: true,
+      submit_beta_review: true,
+      notify_external_testers: true
+    )
+    UI.success("#{name} (#{build}) submitted for Beta App Review for #{groups.join(', ')}")
+  end
+
   desc "Replace the App Store screenshots with the PNGs in store/screenshots/ios-6.9. Submits nothing"
   lane :screenshots do |options|
     key = asc_key

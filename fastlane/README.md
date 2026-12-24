@@ -58,6 +58,14 @@ Build a signed App Store IPA. Uploads nothing. Pass archive:true when you will u
 
 Build and upload to TestFlight. Options: groups:"QA,Friends" notes:"What to test" external:true
 
+### ios distribute
+
+```sh
+[bundle exec] fastlane ios distribute
+```
+
+Send an uploaded build to external testers. Options: version:"1.0.15" build:26 groups:"Group" notes:"What to test"
+
 ### ios screenshots
 
 ```sh

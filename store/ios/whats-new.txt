@@ -1,0 +1,11 @@
+Flettra has grown a lot since the last App Store release.
+
+• Ride tracker on your lock screen: follow the ride without unlocking your phone while you share your location
+• Road hazard reports: flag waterlogging, a closed road or animals on the road, and see what riders ahead of you reported
+• SOS: send your position to everyone on the ride and to your emergency contact
+• Ride passport: collect stamps for the places you reach and the distance you cover
+• Route film: turn a finished ride into a short video to share
+• Garage: keep your bikes and cars in one place, with reminders before insurance and pollution papers run out
+• Circles now open as a chat list with unread counts
+• Trip expenses: settle up, spending breakdown, and add an expense by speaking
+• A brighter look, a new icon, and many fixes

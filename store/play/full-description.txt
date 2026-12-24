@@ -1,11 +1,11 @@
 Don't let another weekend fade into the couch.
 
-Flettra is where riders and road-trippers connect. Post the route you're already driving, or claim a seat in someone else's crew — then handle the messy parts (who's paying, where everyone is, what's the plan) without a single group chat spiraling out of control.
+Flettra is where riders and road-trippers find each other. Post the route you're already driving, or claim a seat in someone else's crew — then handle the messy parts (who's paying, where everyone is, what's the plan) without a single group chat spiralling out of control.
 
 FIND YOUR CREW
 • Publish a ride on a bike or in a car, set your seats and a per-seat cost to share fuel and tolls
 • Browse departures leaving soon, and request a seat — hosts approve who joins
-• Set a traveler preference for your ride, including female-only crews
+• Set a traveller preference for your ride, including female-only crews
 • Build a buddy network and form Circles for the people you ride with regularly
 
 NEVER LOSE THE GROUP
@@ -13,14 +13,23 @@ NEVER LOSE THE GROUP
 • Share your location only for the trip, only with your group
 • Find what a road trip actually needs along the way — fuel, stays, mechanics and bike shops
 
+LOOK OUT FOR EACH OTHER
+• Report a road hazard in two taps — waterlogging, a closed road, animals on the road — and riders behind you see it on the map
+• Confirm a hazard is still there, or clear it once the road is fine
+• Send an SOS with your position to everyone on the ride and to your emergency contact
+
 MONEY WITHOUT THE AWKWARDNESS
 • Log a shared expense once and Flettra splits it across the crew
-• See exactly who owes whom, and what your own share is
+• See exactly who owes whom, and settle up when the trip is done
 • No spreadsheet, no chasing people after the trip
 
 A PLAN, WITHOUT THE PLANNING
 • Generate a day-by-day itinerary for your route, with timings and stops
 • Edit it as the trip changes shape
+
+YOUR RIDES, REMEMBERED
+• A ride passport that collects stamps for the places you reach and the distance you cover
+• A garage for your bikes and cars, with reminders before insurance and pollution papers run out
 
 STAY IN ONE PLACE
 • Chat with your whole crew, or message any rider directly
@@ -29,6 +38,6 @@ STAY IN ONE PLACE
 
 Built for Indian roads and the people who actually use them — weekend runs to Pondy, coastal loops, and the long haul south to Kanniyakumari.
 
-Flettra is free to use. An optional premium plan is available.
+Flettra is free to use.
 
 The best stories are found between the destinations.
