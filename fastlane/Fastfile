@@ -360,6 +360,40 @@ platform :ios do
     UI.success("#{shots.length} screenshots uploaded for #{name}")
   end
 
+  # `submit` below leaves the listing text alone, and a new App Store version
+  # starts with the previous version's What's New. This sets it from the file
+  # and reads it back, because a lost save once sent the old notes to review.
+  desc "Set the App Store What's New text of the current pubspec version from store/ios/whats-new.txt. Creates the version if there is none to edit. Submits nothing"
+  lane :notes do |options|
+    key = asc_key
+    name, _build = pubspec_version
+    text = read_text(File.join(ROOT, "store", "ios", "whats-new.txt")).strip
+    UI.user_error!("store/ios/whats-new.txt is empty") if text.empty?
+    UI.user_error!("What's New is #{text.length} characters; the App Store allows 4000") if text.length > 4000
+    confirm_outward!("This sets the What's New text of #{name} on App Store Connect, creating the version if needed", options)
+
+    require "spaceship"
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.from(hash: key)
+    app = Spaceship::ConnectAPI::App.find(APP_ID)
+    UI.user_error!("#{APP_ID} was not found on App Store Connect") unless app
+    platform = Spaceship::ConnectAPI::Platform::IOS
+    app.ensure_version!(name, platform: platform)
+    version = app.get_edit_app_store_version(platform: platform)
+    UI.user_error!("No App Store version of #{name} is open for editing") unless version && version.version_string == name
+    version.get_app_store_version_localizations.each do |localization|
+      localization.update(attributes: { "whats_new" => text })
+    end
+
+    saved = app.get_edit_app_store_version(platform: platform).get_app_store_version_localizations
+    saved.each do |localization|
+      unless localization.whats_new.to_s.strip == text
+        UI.user_error!("What's New for #{localization.locale} did not save")
+      end
+      UI.message("#{localization.locale}: What's New saved, #{text.length} characters")
+    end
+    UI.success("What's New set for #{name} (#{saved.length} language#{saved.length == 1 ? '' : 's'})")
+  end
+
   desc "Submit the uploaded build of the current pubspec version for App Store review. Listing text and screenshots are left as they are. Pass release:true to go live as soon as Apple approves"
   lane :submit do |options|
     key = asc_key

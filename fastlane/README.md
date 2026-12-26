@@ -74,6 +74,14 @@ Send an uploaded build to external testers. Options: version:"1.0.15" build:26 g
 
 Replace the App Store screenshots with the PNGs in store/screenshots/ios-6.9. Submits nothing
 
+### ios notes
+
+```sh
+[bundle exec] fastlane ios notes
+```
+
+Set the App Store What's New text of the current pubspec version from store/ios/whats-new.txt. Creates the version if there is none to edit. Submits nothing
+
 ### ios submit
 
 ```sh
