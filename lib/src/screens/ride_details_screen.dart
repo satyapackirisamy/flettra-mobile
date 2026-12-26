@@ -13,6 +13,7 @@ import 'package:dio/dio.dart' show Options;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../services/api_live.dart';
+import '../services/api_medical_card.dart';
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
@@ -60,6 +61,9 @@ import '../utils/deep_links.dart';
 import 'chat_screen.dart';
 import 'expenses_screen.dart';
 import 'ride_recap_screen.dart';
+import 'medical_card_screen.dart';
+import '../widgets/medical/rider_medical_card_sheet.dart';
+import '../widgets/packing/packing_entry.dart';
 
 class RideDetailsScreen extends StatefulWidget {
   final String rideId;
@@ -138,6 +142,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   bool _isLoading = true;
   bool _isGenerating = false;
   String? _userId;
+
+  /// Whose medical card I can open on this ride right now. Asked once the
+  /// page knows I am on the ride; closed until the server says otherwise.
+  RideMedicalCards _medicalCards = const RideMedicalCards();
+  bool _medicalCardsAsked = false;
 
   /// Who the viewer has rated on this ride (ratee id to stars, 0 when the
   /// stars are not known), once the ride is completed. Null until loaded, or
@@ -473,6 +482,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       }
       _tieToLive();
       if (inRide) _watchChat();
+      if (inRide && !_medicalCardsAsked) unawaited(_loadMedicalCards());
 
       if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') {
         await _fetchMyRatings();
@@ -1285,6 +1295,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                         const SizedBox(height: AppSpacing.xs),
                         _recapRow(),
                       ],
+                      // Hidden until the list answers; loads after first paint.
+                      _packingEntry(ride),
                     ] else if (rideYouLeft(ride)) ...[
                       const SizedBox(height: AppSpacing.sm),
                       _leftRideRow(),
@@ -1932,6 +1944,74 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return '${names[0]}, ${names[1]} and ${names.length - 2} more';
   }
 
+  /// One call for the whole ride: which riders' medical cards open for me
+  /// now. Any failure leaves them closed without a word.
+  Future<void> _loadMedicalCards() async {
+    _medicalCardsAsked = true;
+    try {
+      final cards = await _apiService.rideMedicalCards(widget.rideId);
+      if (mounted) setState(() => _medicalCards = cards);
+    } catch (_) {
+      // Medical cards are an extra on this page.
+    }
+  }
+
+  /// The ride's cards are open and mine is not among them: sharing is off,
+  /// or nothing is written on it yet.
+  bool get _myMedicalCardIsHidden {
+    final me = _userId;
+    return me != null &&
+        (_isHost || _isMember) &&
+        _medicalCards.open &&
+        !_medicalCards.riderIds.contains(me);
+  }
+
+  Future<void> _openMyMedicalCard() async {
+    await Navigator.push(context, fadeThroughRoute(const MedicalCardScreen()));
+    // Sharing may have been turned on in there.
+    if (mounted) await _loadMedicalCards();
+  }
+
+  /// One quiet line under the riders, only while my card would be of use to
+  /// them and they cannot open it.
+  Widget _medicalCardLine() {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Show your medical card to this group',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const ValueKey('medical-card-line'),
+        onTap: _openMyMedicalCard,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppTouch.min),
+          child: Row(
+            children: [
+              Icon(Icons.medical_services_outlined, color: c.ink3, size: 18),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text('Show your medical card to this group',
+                    style: AppTypography.footnote.copyWith(color: c.ink2)),
+              ),
+              Icon(Icons.chevron_right_rounded, color: c.ink3, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The packing list's row, for riders on a ride that is still ahead or on
+  /// the road. A ride for one has no group to share a list with.
+  Widget _packingEntry(Map<String, dynamic> ride) {
+    if (_isSolo || rideIsOver(ride)) return const SizedBox.shrink();
+    return PackingEntry(
+      key: const ValueKey('ride-packing'),
+      rideId: widget.rideId,
+      rideName: rideTitle(ride, fallback: ''),
+    );
+  }
+
   List<Widget> _whoIsComing({required bool isHost}) {
     // A ride just for you: nobody is coming, and nobody to ask.
     if (_isSolo) return const [];
@@ -1975,8 +2055,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             ],
           ),
         )
-      else
+      else ...[
         _ridersRow(passengers, _namesLine(passengers)),
+        if (_myMedicalCardIsHidden) _medicalCardLine(),
+      ],
     ];
   }
 
@@ -2093,6 +2175,25 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             ),
           ),
         ),
+        // Their medical card, while the ride lets me open it.
+        if (_medicalCards.has(id))
+          IconButton(
+            key: ValueKey('medical-card-$id'),
+            tooltip: isMe ? 'Your medical card, as riders see it' : "$name's medical card",
+            constraints: const BoxConstraints(
+                minWidth: AppTouch.min, minHeight: AppTouch.min),
+            icon: Icon(Icons.medical_services_outlined, color: c.bad, size: 20),
+            onPressed: () {
+              Navigator.pop(sheet);
+              showRiderMedicalCard(
+                context,
+                rideId: widget.rideId,
+                userId: id,
+                name: name,
+                profilePicture: p['profilePicture']?.toString(),
+              );
+            },
+          ),
         // The host, on a rider's row, while the ride can still change: the
         // same "…" opens a small menu, with removing the rider under what was
         // there before.
@@ -2381,6 +2482,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     _tiles(),
+                    if (isHost || _isMember) _packingEntry(ride),
                     RideWeatherEntry(
                         key: const ValueKey('ride-weather'),
                         rideId: widget.rideId,
@@ -2428,6 +2530,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                     ),
                     _ridersRow(everyone,
                         isHost ? 'You are the host' : '$hostName is the host'),
+                    if (everyone.length > 1 && _myMedicalCardIsHidden)
+                      _medicalCardLine(),
                   ],
                 ),
               ),

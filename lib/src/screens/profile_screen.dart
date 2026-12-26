@@ -41,6 +41,7 @@ import '../widgets/you_page_parts.dart';
 import 'blocked_riders_screen.dart';
 import 'buddies_screen.dart';
 import 'login_screen.dart';
+import 'medical_card_screen.dart';
 import 'plans_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
@@ -955,6 +956,10 @@ void showYouSettings(BuildContext context) {
         Navigator.pop(sheet);
         WhatsNew.openAppearance(context);
       },
+      onMedicalCard: () {
+        Navigator.pop(sheet);
+        Navigator.push(context, fadeThroughRoute(const MedicalCardScreen()));
+      },
       onWhatsNew: () {
         Navigator.pop(sheet);
         WhatsNew.open(context);
@@ -1166,6 +1171,7 @@ class YouSettingsSheet extends StatelessWidget {
     required this.onAccount,
     required this.onSignOut,
     this.onAppearance,
+    this.onMedicalCard,
     this.onWhatsNew,
     this.plans = plansEnabled,
     this.version,
@@ -1180,6 +1186,9 @@ class YouSettingsSheet extends StatelessWidget {
 
   /// Opens the theme picker. The row is left out when this is null.
   final VoidCallback? onAppearance;
+
+  /// Opens the Medical card screen. The row is left out when this is null.
+  final VoidCallback? onMedicalCard;
 
   /// Opens the "What's new" guide. The row is left out when this is null.
   final VoidCallback? onWhatsNew;
@@ -1224,6 +1233,13 @@ class YouSettingsSheet extends StatelessWidget {
                   subtitle: ThemeController.label(mode),
                   onTap: onAppearance!,
                 ),
+              ),
+            if (onMedicalCard != null)
+              SettingsRow(
+                icon: Icons.medical_services_outlined,
+                title: 'Medical card',
+                subtitle: 'For the riders with you in an emergency',
+                onTap: onMedicalCard!,
               ),
             ...plansSettingsRows(context, enabled: plans, onOpen: onPlans),
             SettingsRow(
