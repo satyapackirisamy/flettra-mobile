@@ -74,6 +74,22 @@ Send an uploaded build to external testers. Options: version:"1.0.15" build:26 g
 
 Replace the App Store screenshots with the PNGs in store/screenshots/ios-6.9. Submits nothing
 
+### ios review
+
+```sh
+[bundle exec] fastlane ios review
+```
+
+Read-only: where each recent App Store version stands (live, waiting for review, being edited)
+
+### ios withdraw
+
+```sh
+[bundle exec] fastlane ios withdraw
+```
+
+Take the version that is waiting for App Store review out of review, so a newer one can be submitted. Changes nothing that is live
+
 ### ios notes
 
 ```sh
