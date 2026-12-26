@@ -211,7 +211,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
             _buildHeader(c),
             Divider(height: 1, color: c.rule),
             Expanded(
-              child: RefreshIndicator(
+              child: RouteRefresh(
                 onRefresh: () => _loadData(showSkeleton: false),
                 color: c.brand,
                 backgroundColor: c.surfaceRaised,
@@ -348,8 +348,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
       selected: active,
       label: scope,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: Pressable(
         onTap: () => _selectScope(scope),
         child: AnimatedContainer(
           duration:

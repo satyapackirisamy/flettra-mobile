@@ -2,4 +2,7 @@
 <resources>
     <!-- The near-black behind the launcher icon's badge. -->
     <color name="ic_launcher_background">#081201</color>
+    <!-- Launch screen canvas; matches the first frame of the launch animation
+         (lib/src/widgets/launch/launch_colors.dart). -->
+    <color name="launch_background">#FBFBF8</color>
 </resources>

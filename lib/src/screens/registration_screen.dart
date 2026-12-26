@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
@@ -73,11 +75,13 @@ class _RegistrationScreenState extends State<RegistrationScreen>
     }
   }
 
-  Future<void> _handleRegister() async {
-    if (!_formKey.currentState!.validate()) return;
+  /// The primary button's call. Never true: on success the whole stack is
+  /// replaced, so the dots carry until this screen has gone.
+  Future<bool> _handleRegister() async {
+    if (!_formKey.currentState!.validate()) return false;
     if (!_agreedToTerms) {
       _showSnack('Please agree to the Terms & Privacy Policy');
-      return;
+      return false;
     }
 
     setState(() => _isLoading = true);
@@ -106,12 +110,14 @@ class _RegistrationScreenState extends State<RegistrationScreen>
           (route) => false,
         );
       }
+      return Completer<bool>().future;
     } catch (e) {
       if (mounted) {
         _showSnack(isServerUnreachable(e)
             ? serverUnreachableMessage
             : 'Registration failed. Please try again.');
       }
+      return false;
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -125,7 +131,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
           style: AppTypography.dmSans(
               fontSize: 13, fontWeight: FontWeight.w600),
         ),
-        backgroundColor: context.c.ink,
+        backgroundColor: context.c.strong,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         margin: const EdgeInsets.all(16),
@@ -644,70 +650,18 @@ class _RegistrationScreenState extends State<RegistrationScreen>
 
   // ─── Primary Button ───────────────────────────────────────────────────────────
   Widget _buildPrimaryButton() {
-    return SizedBox(
-      width: double.infinity,
+    return AnswerButton(
+      label: 'Join Flettra',
+      trailingIcon: Icons.arrow_forward_rounded,
+      iconSize: 18,
       height: 52,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: _isLoading
-              ? null
-              : LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [context.c.brand, Color(0xFF7C3AED)],
-                ),
-          color: _isLoading ? const Color(0xFFE0E0E0) : null,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: _isLoading
-              ? []
-              : [
-                  BoxShadow(
-                    color: context.c.brand.withOpacity(0.35),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-        ),
-        child: ElevatedButton(
-          onPressed: _isLoading ? null : _handleRegister,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            shadowColor: Colors.transparent,
-            disabledBackgroundColor: Colors.transparent,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-          child: _isLoading
-              ? SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    color: context.c.surfaceRaised,
-                    strokeWidth: 2.5,
-                  ),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      'Join Flettra',
-                      style: AppTypography.dmSans(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: context.c.surfaceRaised,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(
-                      Icons.arrow_forward_rounded,
-                      color: context.c.surfaceRaised,
-                      size: 18,
-                    ),
-                  ],
-                ),
-        ),
+      borderRadius: BorderRadius.circular(16),
+      textStyle: AppTypography.dmSans(
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.2,
       ),
+      onPressed: _isLoading ? null : _handleRegister,
     );
   }
 }

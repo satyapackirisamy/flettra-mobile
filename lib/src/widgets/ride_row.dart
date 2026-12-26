@@ -34,6 +34,7 @@ class RideRow extends StatelessWidget {
     this.distance,
     this.query = '',
     this.mine = false,
+    this.heroTag,
   });
 
   final Map ride;
@@ -41,6 +42,10 @@ class RideRow extends StatelessWidget {
   final String? distance;
   final String query;
   final bool mine;
+
+  /// Wraps the cover in a `Hero` with this tag, so it travels to the ride
+  /// page opened from this row (see `openCardRoute`).
+  final String? heroTag;
 
   static const double _thumb = 58;
 
@@ -56,6 +61,8 @@ class RideRow extends StatelessWidget {
     // the line, so the title takes both lines instead and loses nothing.
     final namedAfterRoute = title.toLowerCase() == route.toLowerCase();
     final onRoad = rideIsOnRoad(ride);
+    // A ride the rider left, still listed because their expenses are in it.
+    final left = rideYouLeft(ride);
     final days = rideLengthDays(ride);
     final price = ridePrice(ride);
 
@@ -80,6 +87,7 @@ class RideRow extends StatelessWidget {
         if (!namedAfterRoute) route,
         if (distance != null) distance,
         facts,
+        if (left) 'You left',
       ].join(', '),
       child: Opacity(
         opacity: rejected ? 0.55 : 1,
@@ -121,10 +129,7 @@ class RideRow extends StatelessWidget {
                           AppSpacing.xs + 1, AppSpacing.xs + 1, AppSpacing.md - 2, AppSpacing.xs + 1),
                       child: Row(
                         children: [
-                          ClipRRect(
-                            borderRadius: AppRadius.cardR,
-                            child: RideCover(ride: ride, width: _thumb, height: _thumb),
-                          ),
+                          _cover(),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: Column(
@@ -177,12 +182,24 @@ class RideRow extends StatelessWidget {
                                     ],
                                   ],
                                 ),
+                                if (left) ...[
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Container(
+                                    key: const ValueKey('ride-row-you-left'),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.xs, vertical: 2),
+                                    decoration: BoxDecoration(
+                                        color: c.surfaceSunken, borderRadius: AppRadius.pillR),
+                                    child: Text('You left',
+                                        style: AppTypography.caption.copyWith(color: c.ink2)),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
                           const SizedBox(width: AppSpacing.xs),
-                          if (onRoad)
-                            const OnRoadPill()
+                          if (onRoad && !left)
+                            OnRoadPill(text: rideOnRoadLabel(ride))
                           else
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
@@ -213,6 +230,15 @@ class RideRow extends StatelessWidget {
       ),
     );
   }
+
+  Widget _cover() {
+    final cover = ClipRRect(
+      borderRadius: AppRadius.cardR,
+      child: RideCover(ride: ride, width: _thumb, height: _thumb),
+    );
+    final tag = heroTag;
+    return tag == null ? cover : cardCoverHero(tag: tag, child: cover);
+  }
 }
 
 /// Text with the letters that match [query] marked, the way a highlighter pen
@@ -241,14 +267,26 @@ class MatchText extends StatelessWidget {
     if (query.trim().isEmpty) {
       return Text(text, maxLines: maxLines, overflow: TextOverflow.ellipsis, style: style);
     }
-    final mark = markColor ?? context.c.highlight.withValues(alpha: 0.55);
+    // In Daylight a soft lime sits behind the dark letters. In Nightshift the
+    // letters are pale, so the marker is the full lime with dark letters on
+    // it, as on the best-match card.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final mark = markColor ??
+        (dark
+            ? context.c.highlight
+            : context.c.highlight.withValues(alpha: 0.55));
     return Text.rich(
       TextSpan(children: [
         for (final part in highlightParts(text, query))
           TextSpan(
             text: part.text,
             style: part.hit
-                ? TextStyle(backgroundColor: mark, fontWeight: FontWeight.w700)
+                ? TextStyle(
+                    backgroundColor: mark,
+                    color: dark && markColor == null
+                        ? context.c.onHighlight
+                        : null,
+                    fontWeight: FontWeight.w700)
                 : null,
           ),
       ]),

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
 import '../theme/app_spacing.dart';
@@ -22,6 +21,11 @@ import 'network_image_widget.dart';
 ///
 /// Rows sit flush on the page with a hairline between them; there is no card
 /// box, so photos get the full width of the column.
+/// The `Hero` tag of a post's photo, shared by its tile on the post and the
+/// full-screen viewer it opens.
+String postPhotoHeroTag(Object? postId, int index) =>
+    'post-photo:$postId:$index';
+
 class PostCard extends StatefulWidget {
   const PostCard({
     super.key,
@@ -79,6 +83,11 @@ class _PostCardState extends State<PostCard> {
         .where((url) => url.isNotEmpty)
         .toList();
     final place = postLocation(post);
+    // Photos only travel to the viewer when tapping one opens it.
+    String? Function(int) heroTag = (_) => null;
+    if (widget.onPhotoTap != null && post['id'] != null) {
+      heroTag = (i) => postPhotoHeroTag(post['id'], i);
+    }
     final when = postTimeAgo(post['createdAt']);
 
     final body = Padding(
@@ -106,8 +115,10 @@ class _PostCardState extends State<PostCard> {
           if (photos.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             widget.expanded
-                ? _PhotoPager(urls: photos, onTap: _photoTapped)
-                : _PhotoGrid(urls: photos, onTap: _photoTapped),
+                ? _PhotoPager(
+                    urls: photos, onTap: _photoTapped, heroTag: heroTag)
+                : _PhotoGrid(
+                    urls: photos, onTap: _photoTapped, heroTag: heroTag),
           ],
           _Actions(
             liked: postLikedBy(post, widget.myId),
@@ -351,10 +362,12 @@ class _PostText extends StatelessWidget {
 /// Feed layout: one photo large, two side by side, three or more as one large
 /// with two stacked beside it and a count of the rest.
 class _PhotoGrid extends StatelessWidget {
-  const _PhotoGrid({required this.urls, required this.onTap});
+  const _PhotoGrid(
+      {required this.urls, required this.onTap, required this.heroTag});
 
   final List<String> urls;
   final ValueChanged<int> onTap;
+  final String? Function(int index) heroTag;
 
   static const double _gap = 4;
 
@@ -363,6 +376,7 @@ class _PhotoGrid extends StatelessWidget {
     Widget tile(int i) => _PhotoTile(
           url: urls[i],
           label: 'Photo ${i + 1} of ${urls.length}',
+          heroTag: heroTag(i),
           onTap: () => onTap(i),
         );
 
@@ -426,11 +440,18 @@ class _PhotoGrid extends StatelessWidget {
 }
 
 class _PhotoTile extends StatelessWidget {
-  const _PhotoTile({required this.url, required this.label, this.onTap});
+  const _PhotoTile(
+      {required this.url, required this.label, this.heroTag, this.onTap});
 
   final String url;
   final String label;
+  final String? heroTag;
   final VoidCallback? onTap;
+
+  Widget _hero(Widget image) {
+    final tag = heroTag;
+    return tag == null ? image : Hero(tag: tag, child: image);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -443,12 +464,12 @@ class _PhotoTile extends StatelessWidget {
           builder: (context, constraints) => ColoredBox(
             // Holds the photo's space in the page colour while it loads.
             color: context.c.surfaceSunken,
-            child: SafeNetworkImage(
+            child: _hero(SafeNetworkImage(
               url: url,
               width: constraints.maxWidth,
               height: constraints.maxHeight,
               fit: BoxFit.cover,
-            ),
+            )),
           ),
         ),
       ),
@@ -458,10 +479,12 @@ class _PhotoTile extends StatelessWidget {
 
 /// Opened-post layout: one photo at a time, swiped, with "2/3" in the corner.
 class _PhotoPager extends StatefulWidget {
-  const _PhotoPager({required this.urls, required this.onTap});
+  const _PhotoPager(
+      {required this.urls, required this.onTap, required this.heroTag});
 
   final List<String> urls;
   final ValueChanged<int> onTap;
+  final String? Function(int index) heroTag;
 
   @override
   State<_PhotoPager> createState() => _PhotoPagerState();
@@ -486,6 +509,7 @@ class _PhotoPagerState extends State<_PhotoPager> {
               itemBuilder: (context, i) => _PhotoTile(
                 url: urls[i],
                 label: 'Photo ${i + 1} of ${urls.length}',
+                heroTag: widget.heroTag(i),
                 onTap: () => widget.onTap(i),
               ),
             ),
@@ -533,21 +557,14 @@ class _Actions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final still = prefersReducedMotion(context);
     return Row(
       children: [
         _Action(
           // The heart swaps with a small pop so a tap visibly lands.
-          icon: AnimatedSwitcher(
-            duration: still ? Duration.zero : AppDuration.base,
-            transitionBuilder: (child, animation) => ScaleTransition(
-              scale: Tween<double>(begin: 0.6, end: 1).animate(CurvedAnimation(
-                  parent: animation, curve: Curves.easeOutBack)),
-              child: child,
-            ),
+          icon: _LikePop(
+            liked: liked,
             child: Icon(
               liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              key: ValueKey(liked),
               size: 20,
               color: liked ? c.bad : c.ink2,
             ),
@@ -560,7 +577,7 @@ class _Actions extends StatelessWidget {
           onTap: onLike == null
               ? null
               : () {
-                  HapticFeedback.lightImpact();
+                  Haptic.light();
                   onLike!();
                 },
         ),
@@ -586,6 +603,52 @@ class _Actions extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The heart's pop: up to 1.2 and back in 200 ms whenever [liked] flips, so
+/// the tap visibly lands. Still under reduced motion.
+class _LikePop extends StatefulWidget {
+  const _LikePop({required this.liked, required this.child});
+
+  final bool liked;
+  final Widget child;
+
+  @override
+  State<_LikePop> createState() => _LikePopState();
+}
+
+class _LikePopState extends State<_LikePop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 200));
+  late final Animation<double> _scale = TweenSequence<double>([
+    TweenSequenceItem(
+        tween: Tween(begin: 1.0, end: 1.2)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 45),
+    TweenSequenceItem(
+        tween: Tween(begin: 1.2, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeIn)),
+        weight: 55),
+  ]).animate(_ctrl);
+
+  @override
+  void didUpdateWidget(covariant _LikePop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.liked != widget.liked && !prefersReducedMotion(context)) {
+      _ctrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ScaleTransition(scale: _scale, child: widget.child);
 }
 
 class _Action extends StatelessWidget {

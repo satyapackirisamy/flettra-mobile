@@ -11,10 +11,15 @@ import '../widgets/network_image_widget.dart';
 /// app's light page colour around it would wash it out.
 class PhotoViewerScreen extends StatefulWidget {
   const PhotoViewerScreen(
-      {super.key, required this.urls, this.initialIndex = 0});
+      {super.key, required this.urls, this.initialIndex = 0, this.heroTags});
 
   final List<String> urls;
   final int initialIndex;
+
+  /// One `Hero` tag per photo, matching the thumbnail it was opened from, so
+  /// the photo grows out of its thumbnail and shrinks back into it. Null when
+  /// the opener has no thumbnail to travel from.
+  final List<Object>? heroTags;
 
   @override
   State<PhotoViewerScreen> createState() => _PhotoViewerScreenState();
@@ -29,6 +34,13 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   void dispose() {
     _pages.dispose();
     super.dispose();
+  }
+
+  Widget _photo(int i) {
+    final image = SafeNetworkImage(url: widget.urls[i], fit: BoxFit.contain);
+    final tags = widget.heroTags;
+    if (tags == null || i >= tags.length) return image;
+    return Hero(tag: tags[i], child: image);
   }
 
   @override
@@ -50,10 +62,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
                 label: 'Photo ${i + 1} of $count',
                 child: InteractiveViewer(
                   maxScale: 4,
-                  child: Center(
-                    child: SafeNetworkImage(
-                        url: widget.urls[i], fit: BoxFit.contain),
-                  ),
+                  child: Center(child: _photo(i)),
                 ),
               ),
             ),

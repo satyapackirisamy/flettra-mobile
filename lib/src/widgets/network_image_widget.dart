@@ -2,8 +2,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
+import 'motion.dart' show prefersReducedMotion;
 
 /// Image loading for Flettra.
 ///
@@ -96,12 +96,27 @@ class SafeNetworkImage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (url.isEmpty) return _fallback(context);
 
+    // A photo that arrives over the network fades in over 200 ms instead of
+    // popping. One already in memory (scrolling back, a page seen before) is
+    // drawn at once: both paths skip the fade when the image loaded
+    // synchronously, so there is no flash.
+    final fade = prefersReducedMotion(context) ? Duration.zero : _fade;
+
     if (kIsWeb) {
       return Image(
         image: networkImageProvider(url),
         width: width,
         height: height,
         fit: fit,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded) return child;
+          return AnimatedOpacity(
+            opacity: frame == null ? 0 : 1,
+            duration: fade,
+            curve: Curves.easeOut,
+            child: child,
+          );
+        },
         errorBuilder: (_, __, ___) => _fallback(context),
       );
     }
@@ -112,13 +127,19 @@ class SafeNetworkImage extends StatelessWidget {
       height: height,
       fit: fit,
       memCacheWidth: _memCacheWidth(context, width),
-      fadeInDuration: AppDuration.fast,
+      // The placeholder block fades out as the photo fades in. Left to the
+      // package default, the block took a full second to clear.
+      fadeInDuration: fade,
+      fadeInCurve: Curves.easeOut,
+      fadeOutDuration: fade,
       // A tinted block in the image's own shape reads as "loading"; a spinner
       // inside a 52 pt thumbnail reads as broken.
       placeholder: (context, _) => Container(color: context.c.surfaceSunken),
       errorWidget: (context, _, __) => _fallback(context),
     );
   }
+
+  static const Duration _fade = Duration(milliseconds: 200);
 
   Widget _fallback(BuildContext context) {
     if (errorWidget != null) return errorWidget!;

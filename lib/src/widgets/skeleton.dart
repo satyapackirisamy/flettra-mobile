@@ -60,6 +60,25 @@ class SkeletonBox extends StatelessWidget {
   }
 }
 
+/// One line of text that has not arrived: a [SkeletonBox] at a text line's
+/// height. [widthFactor] is a share of the width it is given, so a paragraph
+/// of lines can end ragged the way real text does.
+class SkeletonLine extends StatelessWidget {
+  const SkeletonLine({super.key, this.widthFactor = 1, this.height = 12});
+
+  final double widthFactor;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return FractionallySizedBox(
+      alignment: AlignmentDirectional.centerStart,
+      widthFactor: widthFactor,
+      child: SkeletonBox(height: height),
+    );
+  }
+}
+
 /// Circular block, for avatar placeholders.
 class SkeletonCircle extends StatelessWidget {
   const SkeletonCircle({super.key, this.size = 40});
@@ -258,6 +277,259 @@ class FeedSkeleton extends StatelessWidget {
     return SkeletonGroup(
       child: Column(
         children: List<Widget>.generate(count, (_) => const PostSkeleton()),
+      ),
+    );
+  }
+}
+
+/// The shape of a [RideRow]: square cover, two text lines, a price on the
+/// right, on the row's raised panel.
+class RideRowSkeleton extends StatelessWidget {
+  const RideRowSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.xs + 1, AppSpacing.xs + 1,
+          AppSpacing.md - 2, AppSpacing.xs + 1),
+      decoration: BoxDecoration(
+        color: context.c.surfaceRaised,
+        borderRadius: AppRadius.panelR,
+      ),
+      child: const Row(
+        children: [
+          SkeletonBox(width: 58, height: 58, radius: AppRadius.card),
+          SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonLine(widthFactor: 0.75, height: 14),
+                SizedBox(height: AppSpacing.xs),
+                SkeletonLine(widthFactor: 0.5, height: 11),
+              ],
+            ),
+          ),
+          SizedBox(width: AppSpacing.xs),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SkeletonBox(width: 52, height: 14),
+              SizedBox(height: AppSpacing.xxs + 2),
+              SkeletonBox(width: 36, height: 10),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// [count] ride rows under one shimmer, spaced as the ride lists space them.
+class RideRowListSkeleton extends StatelessWidget {
+  const RideRowListSkeleton({super.key, this.count = 4, this.padding});
+
+  final int count;
+
+  /// Defaults to the screen's side margins.
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonGroup(
+      child: Padding(
+        padding: padding ?? AppSpacing.screenH,
+        child: Column(
+          children: [
+            for (var i = 0; i < count; i++) ...[
+              if (i > 0) const SizedBox(height: AppSpacing.xs),
+              const RideRowSkeleton(),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The ride page before it has loaded: the cover (the real one when the card
+/// that opened the page passed its ride along, so the picture is already in
+/// place), then the title, the facts and two paragraphs.
+class RidePageSkeleton extends StatelessWidget {
+  const RidePageSkeleton({
+    super.key,
+    required this.coverHeight,
+    this.cover,
+    this.overlap = 24,
+  });
+
+  final double coverHeight;
+
+  /// The real cover, when known. Otherwise a block in its place.
+  final Widget? cover;
+
+  /// How far the white card rides up over the cover, as on the loaded page.
+  final double overlap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: coverHeight,
+            child: cover ??
+                SkeletonGroup(child: ColoredBox(color: c.surfaceSunken)),
+          ),
+          Transform.translate(
+            offset: Offset(0, -overlap),
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: AppRadius.sheetR,
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md, AppSpacing.lg, AppSpacing.md, AppSpacing.md),
+              child: const SkeletonGroup(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SkeletonLine(widthFactor: 0.7, height: 22),
+                    SizedBox(height: AppSpacing.xs),
+                    SkeletonLine(widthFactor: 0.45, height: 14),
+                    SizedBox(height: AppSpacing.lg),
+                    Row(
+                      children: [
+                        Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+                        SizedBox(width: AppSpacing.xs),
+                        Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+                        SizedBox(width: AppSpacing.xs),
+                        Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+                      ],
+                    ),
+                    SizedBox(height: AppSpacing.xl),
+                    SkeletonLine(widthFactor: 0.35, height: 16),
+                    SizedBox(height: AppSpacing.sm),
+                    SkeletonLine(),
+                    SizedBox(height: AppSpacing.xs),
+                    SkeletonLine(),
+                    SizedBox(height: AppSpacing.xs),
+                    SkeletonLine(widthFactor: 0.6),
+                    SizedBox(height: AppSpacing.xl),
+                    ListRowSkeleton(),
+                    ListRowSkeleton(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The You page (or a rider's profile) before it has loaded: avatar and name,
+/// the stats strip, the segment control and a few rows.
+class ProfileSkeleton extends StatelessWidget {
+  const ProfileSkeleton({super.key, this.rows = 4});
+
+  final int rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonGroup(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.xl, AppSpacing.md, AppSpacing.md),
+        child: Column(
+          children: [
+            const SkeletonCircle(size: 88),
+            const SizedBox(height: AppSpacing.sm),
+            const SkeletonBox(width: 160, height: 20),
+            const SizedBox(height: AppSpacing.xs),
+            const SkeletonBox(width: 110, height: 12),
+            const SizedBox(height: AppSpacing.xl),
+            const Row(
+              children: [
+                Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+                SizedBox(width: AppSpacing.xs),
+                Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+                SizedBox(width: AppSpacing.xs),
+                Expanded(child: SkeletonBox(height: 56, radius: AppRadius.card)),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            const SkeletonBox(height: 36, radius: AppRadius.pill),
+            const SizedBox(height: AppSpacing.sm),
+            for (var i = 0; i < rows; i++)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                child: Row(
+                  children: [
+                    SkeletonBox(width: 52, height: 52, radius: AppRadius.card),
+                    SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SkeletonLine(widthFactor: 0.6, height: 14),
+                          SizedBox(height: AppSpacing.xs),
+                          SkeletonLine(widthFactor: 0.4, height: 11),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: AppSpacing.xs),
+                    SkeletonBox(width: 64, height: 22, radius: AppRadius.pill),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A chat before its history has loaded: bubbles of a few widths, theirs on
+/// the left and yours on the right, as a conversation reads.
+class ChatSkeleton extends StatelessWidget {
+  const ChatSkeleton({super.key});
+
+  // (yours, width) for each bubble, top to bottom.
+  static const List<(bool, double)> _bubbles = [
+    (false, 180),
+    (false, 120),
+    (true, 200),
+    (false, 150),
+    (true, 110),
+    (true, 170),
+    (false, 190),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonGroup(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          children: [
+            for (final (mine, width) in _bubbles)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: Align(
+                  alignment:
+                      mine ? Alignment.centerRight : Alignment.centerLeft,
+                  child: SkeletonBox(width: width, height: 40, radius: 16),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -227,13 +227,45 @@ class ApiService {
   Future<Response> getBuddies() => _dio.get('/users/buddies');
   Future<Response> getBuddyRequests() => _dio.get('/users/buddies/requests');
   Future<Response> sendBuddyRequest(String id) => _dio.post('/users/buddies/requests/$id');
+
+  /// The ids of the riders this person has asked to be buddies with and who
+  /// have not answered yet. A server that predates the list counts as none.
+  Future<List<String>> getSentBuddyRequests() async {
+    try {
+      final res = await _dio.get('/users/buddies/requests/sent');
+      final raw = res.data;
+      final list = raw is List
+          ? raw
+          : (raw is Map && raw['data'] is List ? raw['data'] as List : const []);
+      return [
+        for (final item in list)
+          if (item is Map && item['receiverId'] != null) item['receiverId'].toString(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<Response> acceptBuddyRequest(String requestId) => _dio.post('/users/buddies/requests/$requestId/accept');
   Future<Response> rejectBuddyRequest(String requestId) => _dio.post('/users/buddies/requests/$requestId/reject');
   Future<Response> searchUsers(String query) => _dio.get('/users/search', queryParameters: {'location': query});
 
   // Rides
-  Future<Response> getRideDetails(String id) => _dio.get('/rides/$id');
+  /// [shareToken] is the ride's share link, when the page came from one: it
+  /// opens a "My circle" ride for someone outside the circle.
+  Future<Response> getRideDetails(String id, {String? shareToken}) => _dio.get(
+        '/rides/$id',
+        queryParameters: shareToken == null ? null : {'share': shareToken},
+      );
   Future<Response> requestJoinRide(String id) => _dio.post('/rides/$id/request');
+  /// Takes back my own join request while the host has not answered.
+  Future<Response> withdrawJoinRequest(String id) => _dio.delete('/rides/$id/request');
+  /// I leave a ride I am on. Not for the host; allowed until the ride is
+  /// completed or cancelled, on the road included.
+  Future<Response> leaveRide(String id) => _dio.post('/rides/$id/leave');
+  /// The host takes a rider off the ride. The rider is told, and cannot ask
+  /// to join that ride again.
+  Future<Response> removeRider(String id, String riderId) => _dio.delete('/rides/$id/riders/$riderId');
   Future<Response> getRideRequests(String id) => _dio.get('/rides/$id/requests');
   Future<Response> getMyRequestForRide(String rideId) => _dio.get('/rides/my-request/$rideId');
   Future<Response> handleRideRequest(String requestId, String status) => _dio.post('/rides/requests/$requestId/respond', data: {'status': status});
@@ -257,6 +289,8 @@ class ApiService {
   Future<Response> addGroupMembers(String id, List<String> userIds) =>
       _dio.post('/groups/$id/members', data: {'userIds': userIds});
   Future<Response> leaveGroup(String id, String userId) => _dio.delete('/groups/$id/members/$userId');
+  /// `POST /groups/:id/chat/read`. Marks the circle's chat read up to now.
+  Future<Response> markGroupChatRead(String id) => _dio.post('/groups/$id/chat/read');
   Future<Response> respondToGroupRequest(String groupId, String requestId, String status) => _dio.put('/groups/requests/$requestId', data: {'status': status});
 
   // Chat
@@ -287,6 +321,14 @@ class ApiService {
   Future<Response> getPostComments(String postId) => _dio.get('/timeline/$postId/comments');
   Future<Response> addPostComment(String postId, String content) =>
       _dio.post('/timeline/$postId/comments', data: {'content': content});
+  /// A comment with the people it mentions, each `{id, name}`. Sent without
+  /// the field when there are none, as an older server expects.
+  Future<Response> addPostCommentWithMentions(
+          String postId, String content, List<Map<String, String>> mentions) =>
+      _dio.post('/timeline/$postId/comments', data: {
+        'content': content,
+        if (mentions.isNotEmpty) 'mentions': mentions,
+      });
   Future<Response> deletePostComment(String postId, String commentId) =>
       _dio.delete('/timeline/$postId/comments/$commentId');
   Future<Response> createPost(Map<String, dynamic> data) => _dio.post('/timeline', data: data);
@@ -328,6 +370,20 @@ class ApiService {
 
   // Shared Rides
   Future<Response> getSharedRide(String token) => _dio.get('/rides/share/$token');
+
+  // Route options between two towns, for the host to choose from.
+  Future<Response> getRouteOptions({
+    required String origin,
+    required String destination,
+    List<String> stops = const [],
+    String? transportMode,
+  }) =>
+      _dio.post('/places/routes', data: {
+        'origin': origin,
+        'destination': destination,
+        if (stops.isNotEmpty) 'stops': stops,
+        if (transportMode != null) 'transportMode': transportMode,
+      });
 
   // FCM Token
   Future<Response> registerFcmToken(String token, String platform) => _dio.post('/notifications/register-token', data: {'token': token, 'platform': platform});

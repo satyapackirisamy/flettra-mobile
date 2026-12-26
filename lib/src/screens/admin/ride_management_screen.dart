@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../theme/flettra_colors.dart';
 import '../../theme/app_typography.dart';
 import '../../services/api_service.dart';
+import '../../utils/ride_status.dart';
+import '../../widgets/motion.dart';
 
 class AdminRideManagementScreen extends StatefulWidget {
   const AdminRideManagementScreen({super.key});
@@ -78,8 +80,8 @@ class _AdminRideManagementScreenState extends State<AdminRideManagementScreen> {
         title: const Text('Manage Rides'),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          ? const Center(child: BikeLoader())
+          : RouteRefresh(
               onRefresh: _loadRides,
               child: _rides.isEmpty
                   ? Center(
@@ -125,7 +127,7 @@ class _AdminRideManagementScreenState extends State<AdminRideManagementScreen> {
                         style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 18),
                       ),
                     ),
-                    _buildStatusBadge(ride['status']),
+                    _buildStatusBadge(rideIsResting(ride) ? 'resting' : ride['status']),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -176,7 +178,8 @@ class _AdminRideManagementScreenState extends State<AdminRideManagementScreen> {
       case 'ongoing': badgeColor = Colors.blue; break;
       case 'completed': badgeColor = context.c.ok; break;
       case 'cancelled': badgeColor = Colors.red; break;
-      case 'paused': badgeColor = Colors.amber; break;
+      case 'paused':
+      case 'resting': badgeColor = Colors.amber; break;
       default: badgeColor = context.c.brand; break;
     }
     return Container(

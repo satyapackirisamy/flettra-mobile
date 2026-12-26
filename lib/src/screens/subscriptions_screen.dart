@@ -75,7 +75,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
       ),
       body: StateSwitcher(
         child: _isLoading
-            ? const Center(key: ValueKey('loading'), child: CircularProgressIndicator())
+            ? const Center(key: ValueKey('loading'), child: BikeLoader())
             : Padding(
                 key: const ValueKey('plans'),
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),

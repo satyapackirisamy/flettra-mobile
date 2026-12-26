@@ -1,21 +1,33 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+// ignore: library_prefixes
+import 'package:socket_io_client/socket_io_client.dart' as IO;
 import '../theme/app_typography.dart';
 import '../services/api_service.dart';
+import '../services/live_socket.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/chat_time.dart';
+import '../utils/circle_row.dart';
 import '../utils/snackbar_helper.dart';
-import '../widgets/network_image_widget.dart';
+import '../widgets/group_chat_page.dart';
 import 'group_details_screen.dart';
 import 'notifications_screen.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/motion.dart';
+import '../widgets/unread_badge.dart';
 
 class GroupsScreen extends StatefulWidget {
-  const GroupsScreen({super.key, this.embedded = false});
+  const GroupsScreen({super.key, this.embedded = false, this.onUnreadCircles});
 
   /// True when shown as a tab of CommunityScreen, which supplies the title
   /// and the notification bell.
   final bool embedded;
+
+  /// Reports how many messages are unread across the rider's circles, for
+  /// the tab badge.
+  final ValueChanged<int>? onUnreadCircles;
 
   @override
   State<GroupsScreen> createState() => _GroupsScreenState();
@@ -33,20 +45,65 @@ class _GroupsScreenState extends State<GroupsScreen>
   bool _isLoading = true;
   String _search = '';
   int _unreadNotifications = 0;
-
-
-  static const List<String> _heroImages = [
-    'https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=800',
-    'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=80&w=800',
-    'https://images.unsplash.com/photo-1504280390367-361c6d9f38f4?q=80&w=800',
-    'https://images.unsplash.com/photo-1530789253388-582c481c54b0?q=80&w=800',
-  ];
+  LiveSocket? _live;
+  Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
     _loadGroups();
+    _listen();
   }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _live?.close();
+    super.dispose();
+  }
+
+  /// A socket of its own, joined to no chat room. The server puts every
+  /// connection in the rider's personal room, where it says which circle
+  /// just had a message (`circleUpdated`, sent to every member, the sender
+  /// too). The list then fetches the new order, last lines and counts.
+  Future<void> _listen() async {
+    final live = await LiveSocket.open();
+    if (live == null) return;
+    if (!mounted) {
+      live.close();
+      return;
+    }
+    final socket = live.socket;
+    socket.on('circleUpdated', (_) {
+      // A burst of messages should cost one reload, not one each.
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 400), () {
+        if (mounted) _reloadMine();
+      });
+    });
+    // Anything missed while disconnected shows up as soon as the link is back.
+    var connectedBefore = false;
+    socket.onConnect((_) {
+      if (connectedBefore && mounted) _reloadMine();
+      connectedBefore = true;
+    });
+    live.start();
+    _live = live;
+  }
+
+  /// Fetches only the rider's own circles, quietly: a message moves a circle
+  /// up the list but changes nothing about the suggestions.
+  Future<void> _reloadMine() async {
+    try {
+      final res = await _api.getMyGroups();
+      if (!mounted) return;
+      setState(() => _myGroups = (res.data as List?) ?? []);
+      _reportUnread();
+    } catch (_) {}
+  }
+
+  void _reportUnread() =>
+      widget.onUnreadCircles?.call(circlesUnreadTotal(_myGroups));
 
   Future<void> _loadGroups({bool showSkeleton = true}) async {
     if (showSkeleton) setState(() => _isLoading = true);
@@ -60,6 +117,7 @@ class _GroupsScreenState extends State<GroupsScreen>
           _allGroups = all.where((g) => !myIds.contains(g['id'])).toList();
           _isLoading = false;
         });
+        _reportUnread();
         if (!widget.embedded) _fetchUnreadCount();
       }
     } catch (_) {
@@ -83,13 +141,39 @@ class _GroupsScreenState extends State<GroupsScreen>
       ? _allGroups
       : _allGroups.where((g) => (g['name'] ?? '').toString().toLowerCase().contains(_search.toLowerCase())).toList();
 
-  String _groupImage(int index) => _heroImages[index % _heroImages.length];
-
-  int _memberCount(dynamic g) => (g['members'] as List?)?.length ?? 0;
+  int _memberCount(dynamic g) => circleMemberCount(g);
 
   void _openGroup(dynamic g) {
     Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: g['id'].toString())))
         .then((_) => _loadGroups());
+  }
+
+  /// A circle of the rider's own opens straight into its chat, as a group
+  /// does in a messaging app; its page is one tap away in the chat's header.
+  Future<void> _openChat(dynamic g) async {
+    final id = g['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    final left = await Navigator.push<bool>(
+      context,
+      GroupChatPage.route(id,
+          name: g['name']?.toString(), circleBelow: false),
+    );
+    if (!mounted) return;
+    if (left == true) {
+      _loadGroups(showSkeleton: false);
+      return;
+    }
+    // Opening the chat read it: the count goes at once, before the server
+    // has answered. The marker is moved again here, and waited for, so the
+    // reload cannot arrive ahead of it with the old count.
+    if (g is Map && circleUnread(g) > 0) {
+      setState(() => g['unreadCount'] = 0);
+      _reportUnread();
+    }
+    try {
+      await _api.markGroupChatRead(id);
+    } catch (_) {}
+    if (mounted) _reloadMine();
   }
 
   void _createGroup() {
@@ -192,21 +276,24 @@ class _GroupsScreenState extends State<GroupsScreen>
     return Scaffold(
       backgroundColor: context.c.surface,
       body: SafeArea(
-        child: _isLoading
+        child: StateSwitcher(
+          child: _isLoading
             ? const ListSkeleton(count: 6)
-            : RefreshIndicator(
+            : RouteRefresh(
                 onRefresh: () => _loadGroups(showSkeleton: false),
                 color: context.c.brand,
                 backgroundColor: context.c.surfaceRaised,
                 child: CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
+                  // Always scrollable, like the Chats list: a few rows do
+                  // not fill the screen, and pull to refresh must still work.
+                  physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics()),
                   slivers: [
                     if (!widget.embedded) _buildHeader(),
                     _buildSearchAndCreate(),
                     if (_filteredMyGroups.isNotEmpty) ...[
                       _sectionLabel('Your circles', '${_filteredMyGroups.length}'),
-                      _buildFeaturedGroup(),
-                      if (_filteredMyGroups.length > 1) _buildMyGroupsList(),
+                      _buildMyGroupsList(),
                     ] else if (_search.isEmpty)
                       _buildEmptyMyGroups(),
                     if (_filteredSuggested.isNotEmpty) ...[
@@ -217,6 +304,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                   ],
                 ),
               ),
+        ),
       ),
     );
   }
@@ -329,174 +417,118 @@ class _GroupsScreenState extends State<GroupsScreen>
     );
   }
 
-  Widget _buildFeaturedGroup() {
-    final g = _filteredMyGroups[0];
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: GestureDetector(
-          onTap: () => _openGroup(g),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: SizedBox(
-              height: 220,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  SafeNetworkImage(url: _groupImage(0), fit: BoxFit.cover),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.black.withOpacity(0.75)],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 20, right: 20, bottom: 20,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            if (g['isPrivate'] == true)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.2), borderRadius: BorderRadius.circular(6)),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.lock_rounded, size: 10, color: Colors.white),
-                                    const SizedBox(width: 4),
-                                    Text('PRIVATE', style: AppTypography.dmSans(color: context.c.onBrand, fontSize: 9, fontWeight: FontWeight.w800)),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                        Text(g['name'] ?? 'Group', style: AppTypography.dmSans(fontSize: 22, fontWeight: FontWeight.w700, color: context.c.onBrand), maxLines: 1, overflow: TextOverflow.ellipsis),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.people_rounded, size: 14, color: Colors.white),
-                                  const SizedBox(width: 6),
-                                  Text('${_memberCount(g)} members', style: AppTypography.dmSans(color: context.c.onBrand, fontWeight: FontWeight.w600, fontSize: 12)),
-                                ],
-                              ),
-                            ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(10)),
-                              child: Text('Open', style: AppTypography.dmSans(color: context.c.brand, fontWeight: FontWeight.w800, fontSize: 12)),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
+  /// Every circle is a row like a conversation on the Chats tab: the last
+  /// message and when, bold with a count while something is unread. The
+  /// server sends them newest activity first, and that order is kept.
   Widget _buildMyGroupsList() {
     return SliverList(
       delegate: SliverChildBuilderDelegate(
         (context, i) {
-          final c = context.c;
-          final g = _filteredMyGroups[i + 1];
-          final memberCount = _memberCount(g);
-          final description = (g['description'] ?? '').toString();
-          final isPrivate = g['isPrivate'] == true;
-
-          // A separated list row rather than a floating card. Six of these fit
-          // where three did, and the row still carries more information.
-          return InkWell(
-            onTap: () => _openGroup(g),
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md, vertical: AppSpacing.xs + 2),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: c.ruleSoft)),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: c.brandWash,
-                      borderRadius: AppRadius.cardR,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      (g['name'] as String? ?? 'C')
-                          .characters
-                          .first
-                          .toUpperCase(),
-                      style: AppTypography.heading.copyWith(color: c.brand),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(g['name'] ?? 'Circle',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                AppTypography.bodyStrong.copyWith(color: c.ink)),
-                        if (description.isNotEmpty)
-                          Text(description,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.callout
-                                  .copyWith(color: c.ink2)),
-                        const SizedBox(height: 1),
-                        Row(
-                          children: [
-                            Text(
-                              '$memberCount ${memberCount == 1 ? "member" : "members"}',
-                              style: AppTypography.footnote
-                                  .copyWith(color: c.ink3),
-                            ),
-                            if (isPrivate) ...[
-                              Text('  ·  ',
-                                  style: AppTypography.footnote
-                                      .copyWith(color: c.ink3)),
-                              Icon(Icons.lock_outline_rounded,
-                                  size: 11, color: c.ink3),
-                              const SizedBox(width: 2),
-                              Text('Private',
-                                  style: AppTypography.footnote
-                                      .copyWith(color: c.ink3)),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: c.ink3, size: 20),
-                ],
-              ),
-            ),
+          final g = _filteredMyGroups[i];
+          return FadeSlideIn(
+            index: i.clamp(0, 8),
+            child: _buildCircleRow(g, context.c),
           );
         },
-        childCount: _filteredMyGroups.length - 1,
+        childCount: _filteredMyGroups.length,
+      ),
+    );
+  }
+
+  Widget _buildCircleRow(dynamic g, FlettraColors c) {
+    final row = CircleRow.fromMap(g is Map ? g : const {});
+    final hasUnread = row.hasUnread;
+    final sentAt = row.sentAt;
+    final when = sentAt == null ? '' : chatListTime(sentAt);
+
+    return Semantics(
+      button: true,
+      label: hasUnread
+          ? '${row.name}, ${row.unread} unread. ${row.preview}. $when'
+          : '${row.name}. ${row.preview}. $when',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => _openChat(g),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: c.ruleSoft)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: c.brandWash,
+                  borderRadius: AppRadius.cardR,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  row.initial,
+                  style: AppTypography.heading.copyWith(color: c.brand),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      row.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyStrong.copyWith(
+                        color: c.ink,
+                        fontWeight:
+                            hasUnread ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      row.preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.callout.copyWith(
+                        color: row.muted
+                            ? c.ink3
+                            : hasUnread
+                                ? c.ink
+                                : c.ink2,
+                        fontWeight:
+                            hasUnread ? FontWeight.w700 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    when,
+                    style: AppTypography.footnote.copyWith(
+                      color: hasUnread ? c.brand : c.ink3,
+                      fontWeight:
+                          hasUnread ? FontWeight.w700 : FontWeight.w400,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  // Holds its height when there is nothing unread, so the
+                  // time sits at the same level on every row.
+                  SizedBox(
+                    height: 20,
+                    child: hasUnread ? UnreadBadge(count: row.unread) : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -550,14 +582,16 @@ class _GroupsScreenState extends State<GroupsScreen>
               [const Color(0xFF4A235A), const Color(0xFF8E44AD)],
             ];
             final c = colors[i % colors.length];
-            return GestureDetector(
+            return FadeSlideIn(
+              index: i.clamp(0, 8),
+              child: Pressable(
               onTap: () => _openGroup(g),
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: context.c.surfaceRaised,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFF0E8E6)),
+                  border: Border.all(color: context.c.rule),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -595,6 +629,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },

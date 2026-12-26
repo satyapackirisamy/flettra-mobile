@@ -1,7 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_service.dart';
+import 'live_ride_session.dart';
+import 'my_gender.dart';
 import 'push_service.dart';
+import 'ride_talk.dart';
+import 'ride_tracker.dart';
 import 'session.dart';
 
 class AuthService {
@@ -65,7 +69,17 @@ class AuthService {
   }
 
   Future<void> logout() async {
-    // First, while the session can still authorise it: stop this phone
+    // Before anything that waits on the network: the live ride stops sharing
+    // this rider's position now, not after the server has answered. The
+    // lock-screen tracker goes with it.
+    RideTracker.instance.stop();
+    // Ride talk too: the microphone, if it was live, is off before anything
+    // else happens.
+    RideTalk.instance.stop();
+    LiveRideSession.instance.stop();
+    // The next rider on this phone starts with nothing of this one's.
+    forgetMyGender();
+    // Then, while the session can still authorise it: stop this phone
     // receiving the account's notifications.
     await PushService.instance.stop();
     try {

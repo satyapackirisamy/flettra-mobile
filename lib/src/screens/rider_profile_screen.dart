@@ -3,19 +3,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/api_errors.dart';
 import '../utils/post_format.dart';
 import '../utils/rider_stats.dart';
 import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
+import '../utils/social_handles.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/garage/garage_source.dart';
+import '../widgets/garage/garage_tab.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import '../widgets/passport/passport_entry.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
+import '../widgets/profile/profile_links.dart';
+import '../widgets/skeleton.dart';
 import 'chat_screen.dart';
 import 'leaderboard_screen.dart';
 import 'post_detail_screen.dart';
@@ -61,6 +69,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     with SingleTickerProviderStateMixin {
   final ApiService _api = ApiService();
   late final TabController _tabs;
+  late final GarageSource _garageSource = GarageSource.rider(widget.userId, _api);
 
   Map<String, dynamic>? _user;
   bool _loading = true;
@@ -81,6 +90,10 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
   bool _tieKnown = false;
   bool _tieBusy = false;
 
+  /// Where the two stand after a request or an accept went through, held
+  /// until the button has shown its tick; see [_settleTie].
+  _Tie? _answeredTie;
+
   bool get _isSelf => _myId != null && _myId == widget.userId;
 
   String get _name =>
@@ -96,12 +109,20 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     super.initState();
     // Made here, not on first use: a page that never shows its tabs (a rider
     // who is gone) must still have something to dispose.
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
+    ridesChanged.addListener(_onRidesChanged);
     _load();
+  }
+
+  /// A ride changed somewhere else: reload the hosted and shared rides,
+  /// quietly.
+  void _onRidesChanged() {
+    if (mounted) _loadStats();
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _tabs.dispose();
     super.dispose();
   }
@@ -194,6 +215,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
       quiet(_api.getProfile()),
       quiet(_api.getBuddies()),
       quiet(_api.getBuddyRequests()),
+      _api.getSentBuddyRequests(),
     ]);
     if (!mounted) return;
 
@@ -211,6 +233,8 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     }
     final isBuddy = buddies.any(
         (b) => b is Map && (b['id'] ?? b['_id'])?.toString() == widget.userId);
+    final sent = answers[3];
+    final asked = sent is List && sent.contains(widget.userId);
 
     setState(() {
       _myId = me is Map ? me['id']?.toString() : null;
@@ -220,6 +244,8 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
         _tie = _Tie.buddies;
       } else if (incoming != null) {
         _tie = _Tie.incoming;
+      } else if (asked) {
+        _tie = _Tie.requested;
       } else if (_tie != _Tie.requested) {
         _tie = _Tie.none;
       }
@@ -249,28 +275,54 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     Navigator.push(context, fadeThroughRoute(ChatScreen(buddy: buddy)));
   }
 
-  Future<void> _addBuddy() async {
-    if (_tieBusy) return;
+  /// Sends a buddy request. True when it went through; the page moves on
+  /// to what it led to once the button has shown its tick ([_settleTie]).
+  Future<bool> _addBuddy() async {
+    if (_tieBusy) return false;
     setState(() => _tieBusy = true);
     try {
-      await _api.sendBuddyRequest(widget.userId);
-      if (!mounted) return;
-      setState(() => _tie = _Tie.requested);
-      showSuccess(context, 'Buddy request sent');
-    } catch (_) {
-      if (mounted) showError(context, "Couldn't send the request. Try again.");
+      final res = await _api.sendBuddyRequest(widget.userId);
+      if (!mounted) return false;
+      final data = res.data;
+      // Accepted: they had already asked first, so the two are buddies now.
+      _answeredTie = data is Map && data['status'] == 'accepted'
+          ? _Tie.buddies
+          : _Tie.requested;
+      return true;
+    } catch (e) {
+      if (mounted) {
+        showError(context, serverMessage(e,
+            fallback: "Couldn't send the request. Try again."));
+      }
+      return false;
     } finally {
       if (mounted) setState(() => _tieBusy = false);
     }
   }
 
-  Future<void> _acceptBuddy() async {
+  Future<bool> _acceptBuddy() async {
     final requestId = _incomingRequestId;
-    if (_tieBusy || requestId == null) return;
+    if (_tieBusy || requestId == null) return false;
     setState(() => _tieBusy = true);
     try {
       await _api.acceptBuddyRequest(requestId);
-      if (!mounted) return;
+      if (!mounted) return false;
+      _answeredTie = _Tie.buddies;
+      return true;
+    } catch (_) {
+      if (mounted) showError(context, "Couldn't accept the request. Try again.");
+      return false;
+    } finally {
+      if (mounted) setState(() => _tieBusy = false);
+    }
+  }
+
+  /// The button has shown its tick: now say where the two stand.
+  void _settleTie() {
+    final tie = _answeredTie;
+    _answeredTie = null;
+    if (tie == null || !mounted) return;
+    if (tie == _Tie.buddies) {
       setState(() {
         _tie = _Tie.buddies;
         _incomingRequestId = null;
@@ -278,10 +330,9 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
       showSuccess(context, 'You are now buddies');
       // The count of buddies in common may have moved.
       _loadStats();
-    } catch (_) {
-      if (mounted) showError(context, "Couldn't accept the request. Try again.");
-    } finally {
-      if (mounted) setState(() => _tieBusy = false);
+    } else {
+      setState(() => _tie = _Tie.requested);
+      showSuccess(context, 'Buddy request sent');
     }
   }
 
@@ -303,11 +354,18 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     );
   }
 
-  void _openRide(Object? id) {
-    final rideId = id?.toString() ?? '';
+  /// Opens a ride's page, grown out of its row ([from]).
+  void _openRide(Map<String, dynamic> ride, {required BuildContext from}) {
+    final rideId = ride['id']?.toString() ?? '';
     if (rideId.isEmpty) return;
     Navigator.push(
-        context, fadeThroughRoute(RideDetailsScreen(rideId: rideId)));
+      context,
+      openCardRoute(
+        RideDetailsScreen(rideId: rideId, preview: ride),
+        from: from,
+        radius: 0,
+      ),
+    );
   }
 
   void _replacePost(Map<String, dynamic> post) {
@@ -376,9 +434,10 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     final c = context.c;
     final Widget body;
     if (_loading) {
-      body = _Standby(
-        key: const ValueKey('loading'),
-        child: CircularProgressIndicator(color: c.brand),
+      body = const _Standby(
+        key: ValueKey('loading'),
+        fill: true,
+        child: ProfileSkeleton(),
       );
     } else if (_gone) {
       body = const _Standby(
@@ -414,7 +473,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     // The cover is the one dark block. Status bar icons take the opposite
     // tone of whatever colour it has in this theme.
     final coverIsDark =
-        ThemeData.estimateBrightnessForColor(c.ink) == Brightness.dark;
+        ThemeData.estimateBrightnessForColor(c.strong) == Brightness.dark;
     final topInset = MediaQuery.paddingOf(context).top;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -424,7 +483,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
         children: [
           // The page scrolls below the status bar, so the pinned tab bar
           // never sits behind the clock. This strip carries the cover up.
-          Container(height: topInset, color: c.ink),
+          Container(height: topInset, color: c.strong),
           Expanded(
             child: MediaQuery.removePadding(
               context: context,
@@ -451,10 +510,15 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                           indicatorWeight: 3,
                           indicatorSize: TabBarIndicatorSize.label,
                           dividerColor: Colors.transparent,
+                          // Four tabs share a 320-pt phone at large text: a
+                          // long label shrinks a little rather than clipping.
+                          labelPadding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xxs),
                           tabs: const [
-                            Tab(text: 'Posts'),
-                            Tab(text: 'Rides'),
-                            Tab(text: 'Stats'),
+                            Tab(child: _TabLabel('Posts')),
+                            Tab(child: _TabLabel('Rides')),
+                            Tab(child: _TabLabel('Stats')),
+                            Tab(child: _TabLabel('Garage')),
                           ],
                         ),
                       ),
@@ -467,6 +531,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                     _buildPostsTab(),
                     _buildRidesTab(),
                     _buildStatsTab(),
+                    GarageTab(source: _garageSource),
                   ],
                 ),
               ),
@@ -484,6 +549,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     final name = _name;
     final meta = _metaLine;
     final bio = '${_user?['bio'] ?? ''}'.trim();
+    final links = ProfileLinks.fromUser(_user);
     final verified = _user?['isVerified'] == true;
     final mutual = _mutualBuddies;
     final stats = _stats;
@@ -501,7 +567,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
             Container(
               height: 112,
               width: double.infinity,
-              color: c.ink,
+              color: c.strong,
               alignment: Alignment.topCenter,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
               child: Row(
@@ -574,6 +640,10 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
               if (bio.isNotEmpty && !looksEncrypted(bio)) ...[
                 const SizedBox(height: AppSpacing.sm),
                 Text(bio, style: AppTypography.body.copyWith(color: c.ink)),
+              ],
+              if (!links.isEmpty) ...[
+                const SizedBox(height: AppSpacing.xxs),
+                ProfileLinkPills(links: links),
               ],
               if (mutual > 0 && !_isSelf) ...[
                 const SizedBox(height: AppSpacing.sm),
@@ -655,28 +725,26 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
           onTap: _openChat,
         );
       case _Tie.incoming:
-        main = _ActionButton(
+        main = _TieButton(
           label: 'Accept request',
-          icon: Icons.person_add_alt_1_rounded,
-          filled: true,
-          busy: _tieBusy,
-          onTap: _acceptBuddy,
+          doneLabel: 'Accepted',
+          onPressed: _acceptBuddy,
+          onDone: _settleTie,
         );
       case _Tie.requested:
         main = const _StatePill(
-          label: 'Requested',
+          label: 'Request sent',
           icon: Icons.schedule_rounded,
           semantics: 'Buddy request sent, waiting for an answer',
         );
       case _Tie.none:
-        main = _ActionButton(
+        main = _TieButton(
           label: 'Add buddy',
-          icon: Icons.person_add_alt_1_rounded,
-          filled: true,
-          busy: _tieBusy,
+          doneLabel: 'Request sent',
           // Until the server has said how the two stand, a tap could send a
           // request to someone who is already a buddy.
-          onTap: _tieKnown ? _addBuddy : null,
+          onPressed: _tieKnown ? _addBuddy : null,
+          onDone: _settleTie,
         );
     }
 
@@ -778,7 +846,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                 action: TextButton(
                     onPressed: _loadPosts, child: const Text('Try again')),
               )
-            : const _Spinner(),
+            : const _TabSkeleton(),
       );
     }
     if (posts.isEmpty) {
@@ -844,7 +912,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
                 action: TextButton(
                     onPressed: _loadStats, child: const Text('Try again')),
               )
-            : const _Spinner(),
+            : const _TabSkeleton(),
       );
 
   Widget _buildRidesTab() {
@@ -868,10 +936,12 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
       itemCount: rides.length,
       itemBuilder: (context, i) => FadeSlideIn(
         index: i.clamp(0, 8),
-        child: _RideRow(
-          ride: rides[i],
-          last: i == rides.length - 1,
-          onTap: () => _openRide(rides[i]['id']),
+        child: Builder(
+          builder: (row) => _RideRow(
+            ride: rides[i],
+            last: i == rides.length - 1,
+            onTap: () => _openRide(rides[i], from: row),
+          ),
         ),
       ),
     );
@@ -939,6 +1009,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
               children: [for (final badge in earned) _BadgePill(badge: badge)],
             ),
           ],
+          RiderPassportRow(userId: widget.userId),
           if (stats.topRoutes.isNotEmpty) ...[
             const _SectionHeader(title: 'Top routes'),
             for (var i = 0; i < stats.topRoutes.length; i++)
@@ -959,10 +1030,12 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
               )
             else
               for (var i = 0; i < together.length; i++)
-                _RideRow(
-                  ride: together[i],
-                  last: i == together.length - 1,
-                  onTap: () => _openRide(together[i]['id']),
+                Builder(
+                  builder: (row) => _RideRow(
+                    ride: together[i],
+                    last: i == together.length - 1,
+                    onTap: () => _openRide(together[i], from: row),
+                  ),
                 ),
           ],
         ],
@@ -974,6 +1047,17 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
 // ─────────────────────────────────────────────────────────────────────────────
 // Pieces
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// A tab's label that shrinks to fit rather than being cut off.
+class _TabLabel extends StatelessWidget {
+  const _TabLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
+}
 
 class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   const _TabBarDelegate({
@@ -1013,9 +1097,13 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
 /// The page before there is a profile to show: a way back, and one thing in
 /// the middle.
 class _Standby extends StatelessWidget {
-  const _Standby({super.key, required this.child});
+  const _Standby({super.key, required this.child, this.fill = false});
 
   final Widget child;
+
+  /// The child takes the whole page under the back button (a skeleton),
+  /// rather than sitting centred (a notice).
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -1038,12 +1126,15 @@ class _Standby extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-                child: child,
-              ),
-            ),
+            child: fill
+                ? child
+                : Center(
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+                      child: child,
+                    ),
+                  ),
           ),
         ],
       ),
@@ -1092,17 +1183,37 @@ class _Notice extends StatelessWidget {
   }
 }
 
-class _Spinner extends StatelessWidget {
-  const _Spinner();
+class _TabSkeleton extends StatelessWidget {
+  const _TabSkeleton();
 
+  /// A tab's rows before they have loaded: a square, two lines, three
+  /// times, the shape of the ride and post rows.
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: SizedBox(
-        width: 24,
-        height: 24,
-        child: CircularProgressIndicator(
-            strokeWidth: 2, color: context.c.brand),
+    return SkeletonGroup(
+      child: Column(
+        children: [
+          for (var i = 0; i < 3; i++)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              child: Row(
+                children: [
+                  SkeletonBox(width: 46, height: 46, radius: AppRadius.chip),
+                  SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SkeletonLine(widthFactor: 0.6, height: 14),
+                        SizedBox(height: AppSpacing.xs),
+                        SkeletonLine(widthFactor: 0.4, height: 11),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1140,13 +1251,48 @@ class _CoverButton extends StatelessWidget {
             height: 36,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: c.onInk.withValues(alpha: 0.16),
+              color: c.onStrong.withValues(alpha: 0.16),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, size: 18, color: c.onInk),
+            child: Icon(icon, size: 18, color: c.onStrong),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The filled pill that asks to become buddies, or accepts: it answers with
+/// dots while the call runs and a tick when it went through.
+class _TieButton extends StatelessWidget {
+  const _TieButton({
+    required this.label,
+    required this.doneLabel,
+    required this.onPressed,
+    required this.onDone,
+  });
+
+  final String label;
+  final String doneLabel;
+  final Future<bool> Function()? onPressed;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return AnswerButton(
+      label: label,
+      doneLabel: doneLabel,
+      icon: Icons.person_add_alt_1_rounded,
+      iconSize: 18,
+      background: c.brand,
+      foreground: c.onBrand,
+      borderRadius: AppRadius.pillR,
+      height: AppTouch.min,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      textStyle: AppTypography.bodyStrong,
+      onPressed: onPressed,
+      onDone: onDone,
     );
   }
 }
@@ -1157,14 +1303,12 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.filled = false,
-    this.busy = false,
   });
 
   final String label;
   final IconData icon;
   final VoidCallback? onTap;
   final bool filled;
-  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -1172,11 +1316,11 @@ class _ActionButton extends StatelessWidget {
     final fg = filled ? c.onBrand : c.ink;
     return Semantics(
       button: true,
-      enabled: onTap != null && !busy,
+      enabled: onTap != null,
       label: label,
       excludeSemantics: true,
       child: Pressable(
-        onTap: busy ? null : onTap,
+        onTap: onTap,
         child: Container(
           height: AppTouch.min,
           alignment: Alignment.center,
@@ -1186,13 +1330,7 @@ class _ActionButton extends StatelessWidget {
             borderRadius: AppRadius.pillR,
             border: Border.all(color: filled ? c.brand : c.rule),
           ),
-          child: busy
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-                )
-              : Row(
+          child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(icon, size: 18, color: fg),
@@ -1421,7 +1559,7 @@ class _PointsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final rank = stats.rank;
-    final soft = c.onInk.withValues(alpha: 0.72);
+    final soft = c.onStrong.withValues(alpha: 0.72);
 
     return Semantics(
       button: true,
@@ -1439,7 +1577,7 @@ class _PointsCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(AppSpacing.md),
           decoration:
-              BoxDecoration(color: c.ink, borderRadius: AppRadius.cardR),
+              BoxDecoration(color: c.strong, borderRadius: AppRadius.cardR),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1481,7 +1619,7 @@ class _PointsCard extends StatelessWidget {
                 value: stats.points.toDouble(),
                 builder: (context, value) => Text(
                   formatCount(value.round()),
-                  style: AppTypography.hero.copyWith(color: c.onInk),
+                  style: AppTypography.hero.copyWith(color: c.onStrong),
                 ),
               ),
             ],

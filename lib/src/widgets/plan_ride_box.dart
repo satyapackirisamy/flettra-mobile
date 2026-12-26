@@ -1,85 +1,18 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
-import '../services/api_service.dart';
+import '../screens/ride_plan_screen.dart';
+import '../services/planner_api.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/ride_plan.dart';
 import 'motion.dart';
 
-/// Whether the planner is on, and how many plans the rider has left today.
-class PlannerStatus {
-  const PlannerStatus({required this.available, required this.remaining});
-
-  final bool available;
-  final int remaining;
-
-  static PlannerStatus from(dynamic raw) {
-    final data = raw is Map && raw['data'] is Map ? raw['data'] : raw;
-    if (data is! Map) return const PlannerStatus(available: false, remaining: 0);
-    final remaining = data['remaining'];
-    return PlannerStatus(
-      available: data['available'] == true,
-      remaining: remaining is num ? remaining.round() : 0,
-    );
-  }
-}
-
-/// The answer to one planning request.
-class PlannerAnswer {
-  const PlannerAnswer({required this.plan, required this.remaining});
-
-  final RidePlan plan;
-  final int remaining;
-}
-
-/// Talks to the server's planner. Tests pass their own in place of this.
-class PlannerApi {
-  const PlannerApi();
-
-  Future<PlannerStatus> status() async {
-    final res = await ApiService().client.get('/planner/status');
-    return PlannerStatus.from(res.data);
-  }
-
-  /// Throws a [PlannerFailure] with words for the rider when no plan came back.
-  Future<PlannerAnswer> plan(String prompt) async {
-    try {
-      final res = await ApiService().client.post(
-        '/planner/ride',
-        data: {'prompt': prompt},
-        // A plan can take half a minute to write.
-        options: Options(receiveTimeout: const Duration(seconds: 60)),
-      );
-      final body = res.data;
-      final data = body is Map && body['data'] is Map ? body['data'] : body;
-      final plan = RidePlan.from(data is Map ? data['plan'] : null);
-      if (plan == null) {
-        throw const PlannerFailure(
-          "Couldn't make a plan just now. Try again in a moment.",
-        );
-      }
-      final remaining = data is Map ? data['remaining'] : null;
-      return PlannerAnswer(
-        plan: plan,
-        remaining: remaining is num ? remaining.round() : 0,
-      );
-    } on DioException catch (e) {
-      throw PlannerFailure(
-        plannerErrorMessage(e.response?.statusCode, e.response?.data),
-      );
-    }
-  }
-}
-
-class PlannerFailure implements Exception {
-  const PlannerFailure(this.message);
-  final String message;
-}
+export '../services/planner_api.dart';
 
 /// "Plan it for me" at the top of a new ride: one line that opens a sheet,
-/// where a sentence goes in and a day-by-day plan comes out.
+/// where a sentence goes in and a day-by-day plan comes out. The plan opens
+/// on "Your plan", where the rider can change it, take it or start over.
 ///
 /// Draws nothing until the server says planning is on, so a server with no
 /// key shows the plain form exactly as before.
@@ -90,8 +23,8 @@ class PlanRidePill extends StatefulWidget {
     this.api = const PlannerApi(),
   });
 
-  /// Called with each plan the rider asks for; the screen decides what to do
-  /// with it.
+  /// Called with the plan the rider chose with "Use this plan", as it was on
+  /// screen at that moment: their own edits and any rewrites included.
   final ValueChanged<RidePlan> onPlan;
   final PlannerApi api;
 
@@ -118,23 +51,52 @@ class _PlanRidePillState extends State<PlanRidePill> {
     }
   }
 
+  void _setRemaining(int remaining) => setState(() =>
+      _status = PlannerStatus(available: true, remaining: remaining));
+
   Future<void> _open() async {
-    final status = _status;
-    if (status == null) return;
-    final answer = await showPlanRideSheet(
-      context,
-      api: widget.api,
-      status: status,
-    );
-    if (!mounted) return;
-    if (answer == null) {
-      // A plan that failed may still have moved the count.
-      _loadStatus();
-      return;
+    // The sentence to open the sheet with: empty at first, the rider's own
+    // again after "Start over" so it is not lost.
+    var sentence = '';
+    while (mounted) {
+      final status = _status;
+      if (status == null) return;
+      final answer = await showPlanRideSheet(
+        context,
+        api: widget.api,
+        status: status,
+        initialPrompt: sentence,
+      );
+      if (!mounted) return;
+      if (answer == null) {
+        // A plan that failed may still have moved the count.
+        _loadStatus();
+        return;
+      }
+      _setRemaining(answer.remaining);
+
+      final review = await Navigator.of(context).push<PlanReview>(
+        slideUpRoute<PlanReview>(RidePlanScreen(
+          plan: answer.plan,
+          api: widget.api,
+          remaining: answer.remaining,
+        )),
+      );
+      if (!mounted) return;
+      if (review == null) {
+        // Went back without taking it. Changes asked for there count too.
+        _loadStatus();
+        return;
+      }
+      final remaining = review.remaining;
+      if (remaining != null) _setRemaining(remaining);
+      final plan = review.plan;
+      if (plan != null) {
+        widget.onPlan(plan);
+        return;
+      }
+      sentence = answer.prompt;
     }
-    setState(() => _status =
-        PlannerStatus(available: true, remaining: answer.remaining));
-    widget.onPlan(answer.plan);
   }
 
   @override
@@ -193,6 +155,7 @@ Future<PlannerAnswer?> showPlanRideSheet(
   BuildContext context, {
   required PlannerApi api,
   required PlannerStatus status,
+  String initialPrompt = '',
 }) {
   return showModalBottomSheet<PlannerAnswer>(
     context: context,
@@ -203,23 +166,37 @@ Future<PlannerAnswer?> showPlanRideSheet(
     enableDrag: false,
     isDismissible: false,
     showDragHandle: false,
-    builder: (_) => PlanRideSheet(api: api, status: status),
+    builder: (_) => PlanRideSheet(
+      api: api,
+      status: status,
+      initialPrompt: initialPrompt,
+    ),
   );
 }
 
 /// The planner's sheet: the sentence, the button, what is left today.
 class PlanRideSheet extends StatefulWidget {
-  const PlanRideSheet({super.key, required this.api, required this.status});
+  const PlanRideSheet({
+    super.key,
+    required this.api,
+    required this.status,
+    this.initialPrompt = '',
+  });
 
   final PlannerApi api;
   final PlannerStatus status;
+
+  /// What the sentence box opens holding: the rider's last sentence when they
+  /// come back to start over.
+  final String initialPrompt;
 
   @override
   State<PlanRideSheet> createState() => _PlanRideSheetState();
 }
 
 class _PlanRideSheetState extends State<PlanRideSheet> {
-  final TextEditingController _prompt = TextEditingController();
+  late final TextEditingController _prompt =
+      TextEditingController(text: widget.initialPrompt);
   late PlannerStatus _status = widget.status;
   bool _working = false;
   String? _error;
@@ -255,7 +232,12 @@ class _PlanRideSheetState extends State<PlanRideSheet> {
     try {
       final answer = await widget.api.plan(text);
       if (!mounted) return;
-      Navigator.of(context).pop(answer);
+      // The sentence goes back with the plan, for "Start over".
+      Navigator.of(context).pop(PlannerAnswer(
+        plan: answer.plan,
+        remaining: answer.remaining,
+        prompt: text,
+      ));
     } on PlannerFailure catch (failure) {
       if (!mounted) return;
       setState(() {

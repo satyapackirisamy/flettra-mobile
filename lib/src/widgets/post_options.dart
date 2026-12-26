@@ -69,7 +69,7 @@ Future<void> showPostOptions(
 
   if (choice == 'edit') {
     final saved = await Navigator.push<dynamic>(
-        context, fadeThroughRoute(EditPostScreen(post: post)));
+        context, slideUpRoute(EditPostScreen(post: post)));
     if (saved == true) onEdited?.call();
     return;
   }
@@ -95,6 +95,7 @@ Future<void> showPostOptions(
 
   try {
     await ApiService().deletePost(postId);
+    Haptic.warning();
     onDeleted?.call();
   } catch (_) {
     // The old menu swallowed this, so a failed delete looked like nothing

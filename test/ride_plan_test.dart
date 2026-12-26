@@ -147,8 +147,104 @@ void main() {
     });
   });
 
+  test('goes back to the server in the shape it came in', () {
+    // Everything the server sends for a plan, as it sends it.
+    final sent = server(over: {
+      'about': 'Highway to Dindigul, then the ghat up into tea country.',
+      'days': 2,
+      'tips': ['Carry rain liners and a puncture kit', 'Fuel up at Theni'],
+    });
+    final json = RidePlan.from(sent)!.toJson();
+    expect(json, sent);
+    // And it reads back to the same plan, so a change can be asked of it.
+    expect(RidePlan.from(json)!.toJson(), sent);
+
+    final car = RidePlan.from(server(over: {
+      'transportMode': 'car',
+      'startDate': null,
+    }))!
+        .toJson();
+    expect(car['transportMode'], 'car');
+    expect(car['startDate'], isNull);
+    expect(car.keys, [
+      'title', 'about', 'origin', 'destination', 'transportMode', 'days',
+      'riders', 'distanceKm', 'perHeadInr', 'startDate', 'dayPlans', 'tips',
+    ]);
+  });
+
+  test('a day edited by hand changes that day and nothing else', () {
+    final plan = RidePlan.from(server())!;
+    final edited = plan.withDay(
+      1,
+      plan.dayPlans[1].edited(
+        title: 'Munnar rest day',
+        notes: const [PlanNote(time: '6:00 am', text: 'Tea estate walk')],
+      ),
+    );
+
+    expect(edited.dayPlans[1].heading, 'Day 2 · Munnar rest day');
+    expect(edited.dayPlans[1].notes.single.line, '6:00 am · Tea estate walk');
+    // Its number and distance are the server's, not the rider's.
+    expect(edited.dayPlans[1].day, 2);
+    expect(edited.dayPlans[1].distanceKm, 0);
+    expect(edited.dayPlans.first.toJson(), plan.dayPlans.first.toJson());
+    expect(edited.days, 2);
+    expect(edited.title, plan.title);
+    expect(edited.tips, plan.tips);
+    // The plan it came from is untouched.
+    expect(plan.dayPlans[1].title, 'Munnar');
+
+    // Both what is sent for a change and what is saved with the ride carry it.
+    expect((edited.toJson()['dayPlans'] as List)[1], {
+      'day': 2,
+      'title': 'Munnar rest day',
+      'distanceKm': 0,
+      'notes': [
+        {'time': '6:00 am', 'text': 'Tea estate walk'},
+      ],
+    });
+    expect((edited.asItinerary['dailyPlan'] as List)[1], {
+      'day': 2,
+      'title': 'Munnar rest day',
+      'activities': [
+        {'time': '6:00 am', 'description': 'Tea estate walk'},
+      ],
+    });
+  });
+
+  test('a day left with no title is headed by its number alone', () {
+    final day = RidePlan.from(server())!
+        .dayPlans
+        .first
+        .edited(title: '', notes: const [PlanNote(time: '', text: 'Ride')]);
+    expect(day.title, 'Day 1');
+    expect(day.heading, 'Day 1');
+  });
+
+  test('words are stored on one line with single spaces', () {
+    expect(cleanPlanText('  Fuel at\n Theni \t then  lunch '),
+        'Fuel at Theni then lunch');
+    expect(cleanPlanText('   '), '');
+  });
+
+  test('the limits on a day edited by hand are the server\'s', () {
+    expect(maxPlanDayTitleLength, 80);
+    expect(maxPlanNoteLength, 140);
+    expect(maxPlanNoteTimeLength, 12);
+    expect(maxPlanNotesPerDay, 5);
+    expect(minPlanChangeLength, 4);
+    expect(maxPlanChangeLength, 300);
+  });
+
+  test('says how many changes are left', () {
+    expect(changesLeftLabel(9), '9 changes left today');
+    expect(changesLeftLabel(1), '1 change left today');
+  });
+
   test('says how many plans are left', () {
     expect(plansLeftLabel(3), '3 plans left today');
+    // The day's limit is ten now; the line reads the same.
+    expect(plansLeftLabel(10), '10 plans left today');
     expect(plansLeftLabel(1), '1 plan left today');
     expect(plansLeftLabel(0), "You've used today's plans. More tomorrow.");
   });
@@ -173,6 +269,42 @@ void main() {
     expect(
       plannerErrorMessage(500, '<html>'),
       "Couldn't make a plan just now. Try again in a moment.",
+    );
+  });
+
+  test('error messages for a change are written for a rider too', () {
+    // The server's own words, whichever status they came with.
+    expect(
+      plannerErrorMessage(
+        422,
+        {'message': 'Say what should change, for example "add a rest day in Munnar".'},
+        change: true,
+      ),
+      'Say what should change, for example "add a rest day in Munnar".',
+    );
+    expect(
+      plannerErrorMessage(
+          429, {'message': 'The planner is busy. Try again in a minute.'},
+          change: true),
+      'The planner is busy. Try again in a minute.',
+    );
+    expect(
+      plannerErrorMessage(
+        400,
+        {
+          'message': ['change must be longer than or equal to 4 characters'],
+        },
+        change: true,
+      ),
+      'Say what should change.',
+    );
+    expect(
+      plannerErrorMessage(502, '<html>', change: true),
+      "Couldn't change the plan just now. Try again in a moment.",
+    );
+    expect(
+      plannerErrorMessage(null, null, change: true),
+      'No connection. Check your signal and try again.',
     );
   });
 }

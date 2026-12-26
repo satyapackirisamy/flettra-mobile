@@ -9,22 +9,27 @@ import '../theme/flettra_colors.dart';
 /// It takes the place of "seats left" on a card, since a ride on the road has
 /// no seats to offer, and it is the one dark mark among the pale ones so a
 /// started ride is the first thing the eye lands on in a list.
+///
+/// [text] is "Resting" or "Paused" for a ride that has stopped (see
+/// `rideOnRoadLabel`); the dot then goes quiet instead of lime.
 class OnRoadPill extends StatelessWidget {
-  const OnRoadPill({super.key});
+  const OnRoadPill({super.key, this.text = label});
 
   static const String label = 'On the road';
+
+  final String text;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     return Semantics(
-      label: label,
+      label: text,
       child: ExcludeSemantics(
         child: Container(
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.sm - 1, vertical: AppSpacing.xs - 1),
           decoration:
-              BoxDecoration(color: c.ink, borderRadius: AppRadius.pillR),
+              BoxDecoration(color: c.photoChip, borderRadius: AppRadius.pillR),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -32,12 +37,15 @@ class OnRoadPill extends StatelessWidget {
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
-                    color: c.highlight, shape: BoxShape.circle),
+                    color: text == label
+                        ? c.highlight
+                        : c.onPhotoChip.withValues(alpha: 0.5),
+                    shape: BoxShape.circle),
               ),
               const SizedBox(width: AppSpacing.xxs + 2),
-              Text(label,
+              Text(text,
                   style: AppTypography.footnote
-                      .copyWith(color: c.onInk, fontWeight: FontWeight.w600)),
+                      .copyWith(color: c.onPhotoChip, fontWeight: FontWeight.w600)),
             ],
           ),
         ),

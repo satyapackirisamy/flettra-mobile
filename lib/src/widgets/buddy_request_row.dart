@@ -69,10 +69,10 @@ class BuddyRequestRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md, vertical: AppSpacing.xs),
               decoration:
-                  BoxDecoration(color: c.ink, borderRadius: AppRadius.pillR),
+                  BoxDecoration(color: c.solid, borderRadius: AppRadius.pillR),
               child: Text('Accept',
                   style: AppTypography.footnote.copyWith(
-                      color: c.onInk, fontWeight: FontWeight.w700)),
+                      color: c.onSolid, fontWeight: FontWeight.w700)),
             ),
           ),
           IconButton(

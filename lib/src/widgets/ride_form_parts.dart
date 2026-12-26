@@ -212,7 +212,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                       vertical: AppSpacing.xxs,
                     ),
                     decoration: BoxDecoration(
-                      color: option.value == value ? c.ink : c.surfaceSunken,
+                      color: option.value == value ? c.solid : c.surfaceSunken,
                       borderRadius: AppRadius.pillR,
                     ),
                     child: ExcludeSemantics(
@@ -223,7 +223,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                             Icon(
                               option.icon,
                               size: 18,
-                              color: option.value == value ? c.onInk : c.ink2,
+                              color: option.value == value ? c.onSolid : c.ink2,
                             ),
                             const SizedBox(width: AppSpacing.xxs + 2),
                           ],
@@ -235,7 +235,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                               style: AppTypography.callout.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color:
-                                    option.value == value ? c.onInk : c.ink2,
+                                    option.value == value ? c.onSolid : c.ink2,
                               ),
                             ),
                           ),
@@ -452,6 +452,45 @@ class SameDayCheck extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A quiet note under a control: a shield and a few lines that say what the
+/// choice above it means, as under "Women only".
+class FormNote extends StatelessWidget {
+  const FormNote({
+    super.key,
+    required this.text,
+    this.icon = Icons.verified_user_outlined,
+  });
+
+  final String text;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: c.surfaceSunken,
+        borderRadius: AppRadius.cardR,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(child: Icon(icon, size: 18, color: c.ink2)),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              text,
+              style: AppTypography.footnote.copyWith(color: c.ink2),
+            ),
+          ),
+        ],
       ),
     );
   }

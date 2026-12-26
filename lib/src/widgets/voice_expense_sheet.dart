@@ -228,9 +228,9 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
     }
   }
 
-  Future<void> _add() async {
+  Future<bool> _add() async {
     final reading = _reading;
-    if (reading == null || reading.amount == null || _saving) return;
+    if (reading == null || reading.amount == null || _saving) return false;
     setState(() => _saving = true);
     try {
       await _api.createExpense({
@@ -241,11 +241,13 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
         'splitAmong': reading.splitIds!.toList(),
         'category': (reading.category ?? ExpenseCategory.other).id,
       });
-      if (mounted) Navigator.pop(context, const VoiceExpenseResult.saved());
+      // The button shows its tick, then the sheet closes (its onDone).
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _saving = false);
       showError(context, "Couldn't add the expense. Try again.");
+      return false;
     }
   }
 
@@ -489,15 +491,13 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
             const SizedBox(width: AppSpacing.xs),
             Expanded(
               flex: 2,
-              child: FilledButton(
-                onPressed: reading.amount == null || _saving ? null : _add,
-                child: _saving
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand),
-                      )
-                    : const Text('Add expense'),
+              child: AnswerButton(
+                label: 'Add expense',
+                doneLabel: 'Added',
+                onPressed: reading.amount == null ? null : _add,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, const VoiceExpenseResult.saved());
+                },
               ),
             ),
           ],
@@ -515,10 +515,8 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
   }
 }
 
-/// Lime on the dark ink of the light theme. In the dark theme ink is the pale
-/// tone, where lime would vanish, so the plain on-ink colour is used.
-Color _onInkAccent(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.light ? context.c.highlight : context.c.onInk;
+/// Lime on the dark card, in both themes.
+Color _onInkAccent(BuildContext context) => context.c.highlight;
 
 /// The sentence as it was heard, on the app's dark ink so it reads as a quote
 /// and not as a field.
@@ -533,7 +531,7 @@ class _YouSaid extends StatelessWidget {
     final accent = _onInkAccent(context);
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.cardR),
+      decoration: BoxDecoration(color: c.strong, borderRadius: AppRadius.cardR),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -545,7 +543,7 @@ class _YouSaid extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.xxs),
-          Text('"$said"', style: AppTypography.body.copyWith(color: c.onInk)),
+          Text('"$said"', style: AppTypography.body.copyWith(color: c.onStrong)),
         ],
       ),
     );
@@ -639,7 +637,7 @@ class _MicPulseState extends State<_MicPulse> with SingleTickerProviderStateMixi
       child: Container(
         width: 72,
         height: 72,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: c.ink),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: c.strong),
         child: Icon(
           widget.active ? Icons.stop_rounded : Icons.mic_rounded,
           size: 30,

@@ -4,7 +4,7 @@ import '../theme/app_typography.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../utils/snackbar_helper.dart';
-import '../widgets/chat_widget.dart';
+import '../widgets/group_chat_page.dart';
 import '../widgets/network_image_widget.dart';
 import 'create_ride_screen.dart';
 import '../widgets/motion.dart';
@@ -14,7 +14,12 @@ import '../widgets/add_members_sheet.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final String groupId;
-  const GroupDetailsScreen({super.key, required this.groupId});
+
+  /// True when opened from the circle's own chat header: the chat is right
+  /// underneath, so the "Group Chat" card goes back to it.
+  final bool chatBelow;
+
+  const GroupDetailsScreen({super.key, required this.groupId, this.chatBelow = false});
 
   @override
   State<GroupDetailsScreen> createState() => _GroupDetailsScreenState();
@@ -42,8 +47,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     await _fetchDetails();
   }
 
-  Future<void> _fetchDetails() async {
-    setState(() => _isLoading = true);
+  /// [showLoader] is for the first load. A refresh after an action keeps
+  /// the page up, so the button that was tapped can finish its answer.
+  Future<void> _fetchDetails({bool showLoader = true}) async {
+    if (showLoader) setState(() => _isLoading = true);
     try {
       final res = await _api.getGroupDetails(widget.groupId);
       setState(() => _group = res.data);
@@ -54,25 +61,27 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     }
   }
 
-  Future<void> _joinGroup() async {
+  Future<bool> _joinGroup() async {
     try {
       await _api.joinGroup(widget.groupId);
       setState(() => _joinRequestSent = true);
-      _fetchDetails();
+      _fetchDetails(showLoader: false);
       if (mounted) {
         showSuccess(context, 'Join request sent!');
       }
+      return true;
     } catch (e) {
       if (mounted) {
         showError(context, 'Failed to join');
       }
+      return false;
     }
   }
 
   Future<void> _respondToRequest(String requestId, String status) async {
     try {
       await _api.respondToGroupRequest(widget.groupId, requestId, status);
-      _fetchDetails();
+      _fetchDetails(showLoader: false);
     } catch (_) {}
   }
 
@@ -94,7 +103,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     } else if (result.requested > 0) {
       showSuccess(context, '${riders(result.requested)} sent to the admin to approve');
     }
-    _fetchDetails();
+    _fetchDetails(showLoader: false);
   }
 
   Future<void> _leaveCircle() async {
@@ -121,6 +130,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     try {
       await _api.leaveGroup(widget.groupId, userId);
       if (!mounted) return;
+      Haptic.warning();
       showSuccess(context, 'You left the circle');
       Navigator.pop(context, true);
     } catch (_) {
@@ -153,7 +163,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return Scaffold(backgroundColor: context.c.surface, body: Center(child: CircularProgressIndicator(color: context.c.brand)));
+    if (_isLoading) return Scaffold(backgroundColor: context.c.surface, body: const Center(child: BikeLoader()));
     if (_group == null) return Scaffold(backgroundColor: context.c.surface, body: Center(child: Text('Group not found')));
 
     final members = (_group!['members'] as List?) ?? [];
@@ -198,7 +208,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                             decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
                             child: Text('PRIVATE', style: AppTypography.dmSans(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
                           ),
-                        Text(_group!['name'] ?? 'Group', style: AppTypography.dmSans(fontSize: 26, fontWeight: FontWeight.w800, color: context.c.onBrand)),
+                        Text(_group!['name'] ?? 'Group', style: AppTypography.dmSans(fontSize: 26, fontWeight: FontWeight.w800, color: context.c.onPhotoChip)),
                         const SizedBox(height: 4),
                         Row(
                           children: [
@@ -230,21 +240,20 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
 
                   // Join button for non-members
                   if (!isMember) ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: _joinRequestSent ? null : _joinGroup,
-                        icon: Icon(_joinRequestSent ? Icons.check_rounded : Icons.group_add_rounded, size: 20),
-                        label: Text(_joinRequestSent ? 'Request Sent' : 'Request to Join', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: context.c.brand,
-                          disabledBackgroundColor: context.c.ink3,
-                          foregroundColor: context.c.onBrand,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          elevation: 0,
-                        ),
-                      ),
+                    // Stays in place when the request goes through, so its tick
+                    // shows before it settles on "Request Sent".
+                    AnswerButton(
+                      label: 'Request to Join',
+                      doneLabel: 'Request sent',
+                      disabledLabel: 'Request Sent',
+                      icon: _joinRequestSent ? Icons.check_rounded : Icons.group_add_rounded,
+                      background: context.c.brand,
+                      foreground: context.c.onBrand,
+                      disabledBackground: context.c.ink3,
+                      borderRadius: BorderRadius.circular(14),
+                      height: 52,
+                      textStyle: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15),
+                      onPressed: _joinRequestSent ? null : _joinGroup,
                     ),
                     const SizedBox(height: 24),
                   ],
@@ -316,11 +325,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     ),
                     const SizedBox(height: AppSpacing.xs),
                   ],
-                  ...members.map((m) {
+                  ...members.indexed.map((entry) {
+                    final (i, m) = entry;
                     final isGroupAdmin = m['id'] == admin?['id'];
                     // A member's row opens their page. The row is a full
                     // touch target tall; it used to be 36 and did nothing.
-                    return Pressable(
+                    return FadeSlideIn(
+                      index: i.clamp(0, 8),
+                      child: Pressable(
                       onTap: _riderOpener(m),
                       scale: 0.985,
                       child: Container(
@@ -338,6 +350,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           if (isGroupAdmin)
                             Text('Admin', style: AppTypography.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: context.c.brand)),
                         ],
+                      ),
                       ),
                       ),
                     );
@@ -372,11 +385,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: 24),
                   if (isMember) ...[
                     _actionCard(Icons.chat_bubble_outline_rounded, 'Group Chat', 'Message everyone', () {
-                      Navigator.push(context, fadeThroughRoute(Scaffold(
-                        backgroundColor: context.c.surface,
-                        appBar: AppBar(title: Text('Group Chat', style: AppTypography.dmSans(fontWeight: FontWeight.w800)), backgroundColor: context.c.surface, elevation: 0),
-                        body: ChatWidget(groupId: widget.groupId, title: 'Chat'),
-                      )));
+                      if (widget.chatBelow) {
+                        Navigator.pop(context);
+                        return;
+                      }
+                      Navigator.push(context, GroupChatPage.route(widget.groupId, name: _group?['name']?.toString()));
                     }),
                     const SizedBox(height: 8),
                     _actionCard(Icons.directions_car_rounded, 'Plan a Ride', 'Create a ride with this group', () {
@@ -407,7 +420,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   }
 
   Widget _actionCard(IconData icon, String title, String subtitle, VoidCallback onTap) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(16),

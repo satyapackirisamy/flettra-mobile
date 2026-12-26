@@ -5,13 +5,16 @@ import 'package:flutter/services.dart';
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/my_gender.dart';
 import '../services/ride_locator.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/money.dart';
 import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
+import '../widgets/gender_ask_card.dart';
 import '../widgets/main_dock.dart';
 import '../widgets/motion.dart';
 import '../widgets/place_nudge.dart';
@@ -69,7 +72,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   @override
   void initState() {
     super.initState();
+    ridesChanged.addListener(_onRidesChanged);
     _fetch();
+  }
+
+  @override
+  void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
+    super.dispose();
+  }
+
+  /// A ride changed somewhere else: reload what is on screen, quietly.
+  void _onRidesChanged() {
+    if (mounted) _fetch(showSkeleton: false);
   }
 
   // ─── Data ───────────────────────────────────────────────────────────────────
@@ -91,6 +106,7 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
       if (user is Map) {
         _myUserId = user['id']?.toString();
         _homeCity = user['location']?.toString();
+        noteMyProfile(user);
       }
       // Rides to go on: finished and called-off ones are left out. Your own
       // past rides are under My rides and History.
@@ -208,8 +224,21 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
 
   // ─── Leaving the page ───────────────────────────────────────────────────────
 
-  void _openRide(dynamic ride) => Navigator.push(
-      context, fadeThroughRoute(RideDetailsScreen(rideId: '${ride['id']}')));
+  /// Opens a ride's page, grown out of its row ([from]) with the cover
+  /// travelling along under [heroTag].
+  void _openRide(dynamic ride, {required BuildContext from, String? heroTag}) =>
+      Navigator.push(
+        context,
+        openCardRoute(
+          RideDetailsScreen(
+            rideId: '${ride['id']}',
+            heroTag: heroTag,
+            preview: ride is Map ? ride : null,
+          ),
+          from: from,
+          radius: AppRadius.sheet,
+        ),
+      );
 
   void _openSearch() {
     final seen = <String>{};
@@ -393,9 +422,9 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
               decoration: BoxDecoration(
-                color: selected ? c.ink : c.surfaceRaised,
+                color: selected ? c.solid : c.surfaceRaised,
                 borderRadius: AppRadius.pillR,
-                border: Border.all(color: selected ? c.ink : c.rule),
+                border: Border.all(color: selected ? c.solid : c.rule),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -410,12 +439,12 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                   ],
                   Text(scope.label,
                       style: AppTypography.callout.copyWith(
-                          color: selected ? c.onInk : c.ink2, fontWeight: FontWeight.w600)),
+                          color: selected ? c.onSolid : c.ink2, fontWeight: FontWeight.w600)),
                   if (count > 0) ...[
                     const SizedBox(width: AppSpacing.xxs + 2),
                     Text('$count',
                         style: AppTypography.callout.copyWith(
-                            color: (selected ? c.onInk : c.ink3)
+                            color: (selected ? c.onSolid : c.ink3)
                                 .withValues(alpha: selected ? 0.65 : 1))),
                   ],
                 ],
@@ -462,14 +491,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
   // ─── List ───────────────────────────────────────────────────────────────────
 
   Widget _buildList(FlettraColors c) {
-    if (_isLoading) return const ListSkeleton(count: 6, avatarSize: 58);
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: AppSpacing.xs),
+        child: RideRowListSkeleton(count: 6),
+      );
+    }
 
     final rides = _shown();
     final bottom = MediaQuery.paddingOf(context).bottom + AppSpacing.xl;
     // Distance only means something for rides still to be joined.
     final byPlace = _scope == _Scope.all || _scope == _Scope.ongoing;
 
-    return RefreshIndicator(
+    return RouteRefresh(
       onRefresh: () => _fetch(showSkeleton: false),
       color: c.brand,
       backgroundColor: c.surfaceRaised,
@@ -477,6 +511,10 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         padding: EdgeInsets.only(bottom: bottom),
         children: [
+          // For a rider who was never asked, over the rides to join: takes
+          // no room otherwise.
+          if (_scope == _Scope.all)
+            GenderAskCard(onAnswered: () => _fetch(showSkeleton: false)),
           if (byPlace)
             PlaceNudge(
               place: _place,
@@ -495,15 +533,19 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                   // replaying every entrance.
                   key: ValueKey('${rides[i]['id']}'),
                   index: i.clamp(0, 8),
-                  child: RideRow(
-                    ride: rides[i] as Map,
-                    distance: byPlace
-                        ? rideWhere(rides[i],
-                            km: _kmOf(rides[i]), city: _place?.city, short: true)
-                        : null,
-                    mine: rideIsHostedBy(rides[i], _myUserId),
-                    onTap: () => _openRide(rides[i]),
-                  ),
+                  child: Builder(builder: (card) {
+                    final tag = rideCoverHeroTag(rides[i]['id'], 'all-rides');
+                    return RideRow(
+                      ride: rides[i] as Map,
+                      distance: byPlace
+                          ? rideWhere(rides[i],
+                              km: _kmOf(rides[i]), city: _place?.city, short: true)
+                          : null,
+                      mine: rideIsHostedBy(rides[i], _myUserId),
+                      heroTag: tag,
+                      onTap: () => _openRide(rides[i], from: card, heroTag: tag),
+                    );
+                  }),
                 ),
               ),
         ],

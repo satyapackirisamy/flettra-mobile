@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
+import '../utils/ride_visibility.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:dio/dio.dart';
 import '../theme/flettra_colors.dart';
@@ -14,10 +17,13 @@ import '../widgets/places_autocomplete_field.dart';
 import '../widgets/motion.dart';
 import '../theme/app_spacing.dart';
 import '../utils/ride_plan.dart';
+import '../utils/rider_gender.dart';
+import '../widgets/gender_question_sheet.dart';
 import '../widgets/plan_ride_box.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
-import 'ride_plan_screen.dart';
+import '../widgets/meeting_point_field.dart';
+import '../widgets/route_picker.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -32,8 +38,8 @@ enum TransportMode {
 
 enum GenderPreference {
   any('any', 'Any'),
-  maleOnly('male_only', 'Male Only'),
-  femaleOnly('female_only', 'Female Only');
+  maleOnly('male_only', 'Men only'),
+  femaleOnly('female_only', 'Women only');
 
   final String value;
   final String label;
@@ -48,12 +54,16 @@ class CreateRideScreen extends StatefulWidget {
   /// Where "Plan it for me" asks for plans. Tests pass their own.
   final PlannerApi plannerApi;
 
+  /// Where "Which way are you going?" asks for routes. Tests pass their own.
+  final RouteFetcher routeFetcher;
+
   const CreateRideScreen({
     super.key,
     this.selectedMembers,
     this.initialDestination,
     this.initialImage,
     this.plannerApi = const PlannerApi(),
+    this.routeFetcher = const RouteFetcher(),
   });
 
   @override
@@ -71,21 +81,41 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   final _descriptionController = TextEditingController();
   final _rulesController = TextEditingController();
   final _coverImageController = TextEditingController();
+  final _meetingPointController = TextEditingController();
+
+  /// The way the host picked, or null when the route section is hidden.
+  /// Stored without a rebuild: it is only read when the ride is published.
+  RouteChoice? _routeChoice;
 
   DateTime _selectedDate = DateTime.now().add(const Duration(hours: 1));
   DateTime _arrivalDate = DateTime.now().add(const Duration(days: 1, hours: 1));
   TransportMode _transportMode = TransportMode.bike;
   RidePriceType _priceType = RidePriceType.budget;
   GenderPreference _genderPreference = GenderPreference.any;
-  bool _isPrivateCircle = false; // Visibility: false = ANYONE, true = CIRCLE
+  RideVisibility _visibility = RideVisibility.anyone;
 
   /// Seats on offer. The stepper keeps it between these two.
   static const int _minSeats = 1;
   static const int _maxSeats = 20;
   int _seats = 3;
-  bool _isLoading   = false;
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
+
+  /// Who the ride is only for, when the host picked Women only or Men only.
+  RiderGender? get _onlyFor => rideOnlyFor(_genderPreference.value);
+
+  /// The riders the form was opened with, set aside while the ride is
+  /// women-only or men-only: the server refuses riders added up front to
+  /// such a ride, so they ask to join themselves. They come back if the host
+  /// goes back to "Any".
+  List<dynamic> _membersSetAside = [];
+
+  /// Why the last pick of Women only or Men only was not taken, shown under
+  /// the control until the next pick.
+  String? _genderRefusal;
+
+  /// A pick is being checked: one at a time.
+  bool _checkingGender = false;
 
   /// The plan the rider chose with "Use this plan", kept so it can be saved
   /// as the ride's itinerary once the ride exists.
@@ -112,7 +142,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     _currentSelectedMembers = widget.selectedMembers != null ? List.from(widget.selectedMembers!) : [];
     if (_currentSelectedMembers.isNotEmpty) {
       _seats = (4 - _currentSelectedMembers.length).clamp(1, 4);
-      _descriptionController.text = "Group ride for: ${_currentSelectedMembers.map((m) => m['name']).join(', ')}";
+      _descriptionController.text = _groupRideLine(_currentSelectedMembers);
     }
   }
 
@@ -125,6 +155,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     _descriptionController.dispose();
     _rulesController.dispose();
     _coverImageController.dispose();
+    _meetingPointController.dispose();
     super.dispose();
   }
 
@@ -212,14 +243,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   /// still describes this ride, otherwise what the two dates work out to.
   int get _days => _planStillFits ? _plan!.days : _calculatedDuration;
 
-  /// Shows a plan and, when the rider takes it, fills the form from it.
-  /// Everything it fills stays editable.
-  Future<void> _reviewPlan(RidePlan plan) async {
-    final use = await Navigator.of(context).push<bool>(
-      slideUpRoute<bool>(RidePlanScreen(plan: plan)),
-    );
-    if (use != true || !mounted) return;
-
+  /// Fills the form from the plan the rider took with "Use this plan": the
+  /// plan as it was on "Your plan" at that moment, their own edits and any
+  /// rewrites included. Everything it fills stays editable.
+  void _usePlan(RidePlan plan) {
     final now = DateTime.now();
     final day = plan.startDate;
     // Rides leave early: 6 am on the day named, or tomorrow when none was.
@@ -275,20 +302,29 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     }
   }
 
-  Future<void> _submitRide() async {
-    if (!_formKey.currentState!.validate()) return;
+  /// True once the ride is created: the publish button then shows its tick
+  /// and closes the form (its onDone).
+  Future<bool> _submitRide() async {
+    if (!_formKey.currentState!.validate()) return false;
 
     // The description lives in a sheet now, so a missing one cannot be marked
     // on the form. The sheet opens with the message instead.
     if (_descriptionController.text.trim().isEmpty) {
-      await _openNotesSheet(askForDescription: true);
-      return;
+      unawaited(_openNotesSheet(askForDescription: true));
+      return false;
+    }
+
+    // The server refuses other riders on a ride just for you; say so here.
+    if (_visibility == RideVisibility.solo &&
+        _currentSelectedMembers.isNotEmpty) {
+      showError(context,
+          'A ride just for you cannot have other riders. Remove them or pick My circle.');
+      return false;
     }
 
     final seats = _seats;
     final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
 
-    setState(() => _isLoading = true);
     try {
       // Send separated departureDate (YYYY-MM-DD) and departureTime (HH:mm)
       final created = await _apiService.client.post('/rides', data: {
@@ -306,35 +342,49 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         if (_rulesController.text.trim().isNotEmpty) 'rules': _rulesController.text.trim(),
         'transportMode': _transportMode.value,
         'genderPreference': _genderPreference.value,
-        'visibility': _isPrivateCircle ? 'circle' : 'anyone',
+        'visibility': _visibility.apiValue,
         'duration': _days,
         // "Plan it for me" writes the itinerary; the server is not asked for
         // a second one.
         'generateItinerary': false,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
-        if (_currentSelectedMembers.isNotEmpty)
+        // Never on a women-only or men-only ride: the server refuses it.
+        if (_currentSelectedMembers.isNotEmpty && _onlyFor == null)
           'passengerIds': _currentSelectedMembers.map((m) => m['id']).toList(),
+        if (_meetingPointController.text.trim().isNotEmpty)
+          'meetingPoint': _meetingPointController.text.trim(),
+        // Only when the route section was shown and a route chosen.
+        ...?_routeChoice?.toRideFields(),
       });
 
       // Saved as the ride's itinerary so joiners see the same day-by-day
-      // plan. The ride is already created, so a failure here is not an error
-      // for the rider: the host can still write the days on the ride page.
+      // plan. The ride is already created, so a failure here does not undo
+      // it: the host is told, and can still write the days on the ride page.
+      var planSaved = true;
       if (_planStillFits) {
         final body = created.data;
         final ride = body is Map && body['data'] is Map ? body['data'] : body;
         final rideId = ride is Map ? ride['id'] : null;
-        if (rideId != null) {
+        if (rideId == null) {
+          planSaved = false;
+        } else {
           try {
             await _apiService.client
                 .patch('/itinerary/ride/$rideId', data: _plan!.asItinerary);
-          } catch (_) {}
+          } catch (_) {
+            planSaved = false;
+          }
         }
       }
 
-      if (mounted) {
+      if (!mounted) return false;
+      if (planSaved) {
         showSuccess(context, 'Ride created successfully!');
-        Navigator.of(context).pop(true);
+      } else {
+        showError(context,
+            'Ride published, but the plan could not be saved. Add it from the ride page.');
       }
+      return true;
     } on DioException catch (e) {
       if (mounted) {
         // Extract the real error message returned by the backend
@@ -352,9 +402,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       if (mounted) {
         showError(context, 'Unexpected error: $e');
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
+    return false;
   }
 
   // ─── What the option rows say ─────────────────────────────────────────────
@@ -375,8 +424,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   };
 
   String get _whoSummary {
-    final who = _isPrivateCircle ? 'My circle' : 'Anyone';
-    if (_genderPreference == GenderPreference.any) return who;
+    final who = _visibility.label;
+    if (_genderPreference == GenderPreference.any ||
+        _visibility == RideVisibility.solo) {
+      return who;
+    }
     return '$who · ${_genderLabels[_genderPreference]}';
   }
 
@@ -437,8 +489,16 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Shown only when the server has planning on.
-              PlanRidePill(onPlan: _reviewPlan, api: widget.plannerApi),
+              PlanRidePill(onPlan: _usePlan, api: widget.plannerApi),
               _routeCard(),
+              // Takes no room unless the server has routes for these towns.
+              RoutePicker(
+                originController: _originController,
+                destinationController: _destinationController,
+                transportMode: _transportMode.value,
+                fetcher: widget.routeFetcher,
+                onChanged: (choice) => _routeChoice = choice,
+              ),
               const SizedBox(height: AppSpacing.sm - 2),
               _datesCard(),
               const SizedBox(height: AppSpacing.sm - 2),
@@ -472,7 +532,9 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                             ? '${_currentSelectedMembers.first['name']}'
                             : '${_currentSelectedMembers.length} riders',
                         onTap: _openMembersSheet,
-                      ),
+                      )
+                    else if (_onlyFor != null && _membersSetAside.isNotEmpty)
+                      _ridersOffRow(_onlyFor!),
                     OptionRow(
                       icon: Icons.image_outlined,
                       title: 'Cover photo',
@@ -516,28 +578,24 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
           AppSpacing.md,
           AppSpacing.sm,
         ),
-        child: FilledButton(
-          onPressed: _isLoading ? null : _submitRide,
-          style: FilledButton.styleFrom(
-            backgroundColor: c.brand,
-            foregroundColor: c.onBrand,
-            disabledBackgroundColor: c.surfaceSunken,
-            disabledForegroundColor: c.ink3,
-            minimumSize: const Size.fromHeight(52),
-            shape: const RoundedRectangleBorder(borderRadius: AppRadius.pillR),
+        // A bottom bar is offered the whole height: hold it to the button's.
+        child: SizedBox(
+          height: 52,
+          child: AnswerButton(
+            label: 'Publish ride',
+            doneLabel: 'Published',
+            onPressed: _submitRide,
+            background: c.brand,
+            foreground: c.onBrand,
+            disabledBackground: c.surfaceSunken,
+            disabledForeground: c.ink3,
+            height: 52,
+            borderRadius: AppRadius.pillR,
             textStyle: AppTypography.bodyStrong,
+            onDone: () {
+              if (mounted) Navigator.of(context).pop(true);
+            },
           ),
-          child: _isLoading
-              ? SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    color: c.brand,
-                    semanticsLabel: 'Publishing',
-                  ),
-                )
-              : const Text('Publish ride'),
         ),
       ),
     );
@@ -684,6 +742,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
               ),
             ],
           ),
+          Divider(height: 1, thickness: 1, color: c.ruleSoft),
+          MeetingPointField(controller: _meetingPointController),
           Divider(height: 1, thickness: 1, color: c.ruleSoft),
           SameDayCheck(value: _sameDay, onChanged: _setSameDay),
         ],
@@ -1083,8 +1143,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       builder: (_) => StatefulBuilder(
         builder: (sheetContext, setSheet) {
           void set(VoidCallback change) {
+            if (!mounted) return;
             setState(change);
-            setSheet(() {});
+            // A pick is checked first, and the sheet may be gone by then.
+            if (sheetContext.mounted) setSheet(() {});
           }
 
           return Column(
@@ -1092,45 +1154,163 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _sheetLabel('Visible to'),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              // Three across would squeeze each line to a word or two, so
+              // the cards stack, one line of explanation each.
+              for (final v in RideVisibility.values) ...[
+                if (v != RideVisibility.values.first)
+                  const SizedBox(height: AppSpacing.xs),
+                ChoiceCard(
+                  key: ValueKey('visibility-${v.apiValue}'),
+                  icon: v.icon,
+                  title: v.label,
+                  subtitle: v.explanation,
+                  selected: _visibility == v,
+                  onTap: () => set(() => _visibility = v),
+                ),
+              ],
+              // Nobody else can join a ride just for you, so who may join
+              // has nothing to choose from.
+              if (_visibility != RideVisibility.solo) ...[
+                const SizedBox(height: AppSpacing.md),
+                _sheetLabel('Riders'),
+                SegmentedChoice<GenderPreference>(
+                  value: _genderPreference,
+                  onChanged: (pref) => _pickGender(pref, sheetContext, set),
+                  options: [
+                    for (final pref in GenderPreference.values)
+                      SegmentOption(value: pref, label: _genderLabels[pref]!),
+                  ],
+                ),
+                if (_genderRefusal != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _genderRefusal!,
+                      key: const ValueKey('gender-refusal'),
+                      style: AppTypography.callout
+                          .copyWith(color: sheetContext.c.bad),
+                    ),
+                  ),
+                ],
+                if (_onlyFor != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  FormNote(
+                    key: const ValueKey('restricted-ride-note'),
+                    text: restrictedRideNote(_onlyFor!),
+                  ),
+                ],
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// The description the form writes for a ride opened with riders chosen.
+  static String _groupRideLine(List<dynamic> members) =>
+      "Group ride for: ${members.map((m) => m['name']).join(', ')}";
+
+  /// The host picked who may ride. Women only and Men only are only for a
+  /// host they fit: a host who was never asked is asked first, and a pick
+  /// that does not fit leaves the choice as it was and says why. While the
+  /// ride is restricted nobody can be added up front.
+  Future<void> _pickGender(
+    GenderPreference pref,
+    BuildContext sheetContext,
+    void Function(VoidCallback change) set,
+  ) async {
+    if (_checkingGender) return;
+    if (pref == _genderPreference) {
+      if (_genderRefusal != null) set(() => _genderRefusal = null);
+      return;
+    }
+    final only = rideOnlyFor(pref.value);
+    if (only != null) {
+      _checkingGender = true;
+      final ({bool allowed, String? message}) answer;
+      try {
+        answer = await askHostMayPick(sheetContext, only);
+      } finally {
+        _checkingGender = false;
+      }
+      if (!answer.allowed) {
+        set(() => _genderRefusal = answer.message);
+        return;
+      }
+    }
+    set(() {
+      _genderRefusal = null;
+      _genderPreference = pref;
+      if (only != null) {
+        if (_currentSelectedMembers.isNotEmpty) {
+          // The description the form wrote names them: it goes with them,
+          // unless the host has since made it their own.
+          final written = _groupRideLine(_currentSelectedMembers);
+          if (_descriptionController.text == written) {
+            _descriptionController.clear();
+          }
+          _membersSetAside = _currentSelectedMembers;
+          _currentSelectedMembers = [];
+        }
+      } else if (_membersSetAside.isNotEmpty) {
+        _currentSelectedMembers = _membersSetAside;
+        _membersSetAside = [];
+        if (_descriptionController.text.trim().isEmpty) {
+          _descriptionController.text = _groupRideLine(_currentSelectedMembers);
+        }
+      }
+    });
+  }
+
+  /// Where "Riding with" was, while the ride is women-only or men-only: the
+  /// riders the form came with are set aside and the row takes no tap.
+  Widget _ridersOffRow(RiderGender only) {
+    final c = context.c;
+    final hint = ridersAskThemselvesHint(only);
+    return Semantics(
+      label: 'Riding with',
+      value: hint,
+      enabled: false,
+      child: Container(
+        key: const ValueKey('riders-off-row'),
+        constraints: const BoxConstraints(minHeight: AppTouch.min),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: c.surfaceRaised,
+          border: Border(bottom: BorderSide(color: c.ruleSoft)),
+        ),
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              Icon(Icons.group_off_rounded, size: 20, color: c.ink3),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: ChoiceCard(
-                        icon: Icons.public_rounded,
-                        title: 'Anyone',
-                        subtitle: 'All riders on Flettra',
-                        selected: !_isPrivateCircle,
-                        onTap: () => set(() => _isPrivateCircle = false),
+                    Text(
+                      'Riding with',
+                      style: AppTypography.callout.copyWith(
+                        color: c.ink3,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: ChoiceCard(
-                        icon: Icons.lock_outline_rounded,
-                        title: 'My circle',
-                        subtitle: 'Buddies and groups only',
-                        selected: _isPrivateCircle,
-                        onTap: () => set(() => _isPrivateCircle = true),
-                      ),
+                    Text(
+                      hint,
+                      style: AppTypography.footnote.copyWith(color: c.ink3),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
-              _sheetLabel('Riders'),
-              SegmentedChoice<GenderPreference>(
-                value: _genderPreference,
-                onChanged: (pref) => set(() => _genderPreference = pref),
-                options: [
-                  for (final pref in GenderPreference.values)
-                    SegmentOption(value: pref, label: _genderLabels[pref]!),
-                ],
-              ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }

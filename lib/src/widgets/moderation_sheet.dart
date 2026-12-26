@@ -3,6 +3,14 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import '../services/moderation_service.dart';
 import '../utils/snackbar_helper.dart';
+import 'motion.dart' show Haptic;
+
+/// What blocking [name] does, as the confirmation says it. Only what the
+/// server really enforces, and where to undo it.
+String blockConfirmBody(String name) =>
+    "$name won't be able to message you, send you a buddy request or ask to "
+    'join your rides. They are not told. You can unblock them in Profile, '
+    'Account, Blocked riders.';
 
 // ─── Entry point: show the options sheet ─────────────────────────────────────
 
@@ -105,7 +113,7 @@ class _ModerationSheetState extends State<_ModerationSheet> {
               _SheetTile(
                 icon: Icons.block_outlined,
                 label: 'Block ${widget.targetName}',
-                subtitle: 'They won\'t be able to see your profile or contact you',
+                subtitle: 'They can\'t message you or ask to join your rides',
                 color: context.c.bad,
                 onTap: () => _showBlockConfirm(context),
               ),
@@ -130,7 +138,7 @@ class _ModerationSheetState extends State<_ModerationSheet> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text('Block ${widget.targetName}?', style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 17)),
         content: Text(
-          '${widget.targetName} won\'t be able to see your profile, rides, or contact you. You can unblock them later from settings.',
+          blockConfirmBody(widget.targetName),
           style: AppTypography.dmSans(fontSize: 14, color: const Color(0xFF6B7280)),
         ),
         actions: [
@@ -140,13 +148,14 @@ class _ModerationSheetState extends State<_ModerationSheet> {
               Navigator.pop(ctx);
               try {
                 await ModerationService.blockUser(widget.targetUserId);
+                Haptic.warning();
                 widget.onActionDone?.call();
                 if (context.mounted) showSuccess(context, '${widget.targetName} has been blocked.');
               } catch (_) {
                 if (context.mounted) showError(context, 'Failed to block. Please try again.');
               }
             },
-            child: Text('Block', style: AppTypography.dmSans(color: const Color(0xFFEF4444), fontWeight: FontWeight.w700)),
+            child: Text('Block', style: AppTypography.dmSans(color: ctx.c.bad, fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -208,6 +217,7 @@ class _ReportDialogState extends State<_ReportDialog> {
         reason: _selectedReason!,
         details: _detailsController.text.trim().isEmpty ? null : _detailsController.text.trim(),
       );
+      Haptic.warning();
       widget.onDone?.call();
       if (mounted) {
         Navigator.pop(context);

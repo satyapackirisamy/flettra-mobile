@@ -45,12 +45,12 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Flettra only uses your location while the app is open — to rank rides departing near you and to share your position with fellow travellers during an active ride. It does not track you in the background.</string>
+	<string>Flettra uses your location to show rides near you and to share your position with your ride group during a ride. Sharing continues in the background until the ride ends or you turn it off.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Flettra needs your location to show nearby rides and personalize your feed.</string>
+	<string>Flettra uses your location to show rides near you and to share your position with your ride group during a ride. Sharing continues in the background until the ride ends or you turn it off.</string>
 
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Flettra uses the microphone only while you hold the mic open in trip expenses, to hear the expense you say.</string>
+	<string>Flettra uses the microphone only while you hold or switch on the mic button: to say a trip expense, or to talk to your ride group.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Flettra turns the expense you say into text so it can fill in the amount, who paid and who shares it for you to confirm.</string>
 <key>NSCameraUsageDescription</key>
@@ -97,11 +97,17 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- Lets a push reach the app while it is in the background. -->
+	<!-- remote-notification lets a push reach the app while it is in the
+	     background; location keeps sharing your position with the ride group
+	     during an active ride until it ends or you turn it off. -->
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>location</string>
 		<string>remote-notification</string>
 	</array>
+	<!-- The ride tracker on the lock screen and in the Dynamic Island. -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

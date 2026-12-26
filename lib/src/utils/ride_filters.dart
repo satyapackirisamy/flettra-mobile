@@ -189,12 +189,20 @@ String? rideWhere(Object? ride, {double? km, String? city, bool short = false}) 
 }
 
 /// Nearby rides first, each group soonest first.
-List<T> nearbyThenSoonest<T>(Iterable<T> rides, bool Function(T ride) nearby) {
+///
+/// [now] is today unless given; a test passes its own so the order does not
+/// change as the calendar moves on.
+List<T> nearbyThenSoonest<T>(
+  Iterable<T> rides,
+  bool Function(T ride) nearby, {
+  DateTime? now,
+}) {
+  final today = now ?? DateTime.now();
   return rides.toList()
     ..sort((a, b) {
       final nearA = nearby(a), nearB = nearby(b);
       if (nearA != nearB) return nearA ? -1 : 1;
-      return compareSoonest(a, b);
+      return compareSoonest(a, b, now: today);
     });
 }
 
@@ -341,7 +349,7 @@ int? _closeness(String text, String query) {
 /// first among equals. Where a ride is going counts ahead of where it starts,
 /// and both ahead of its name. Several words may be spread over the three:
 /// "chennai goa" finds a ride from Chennai to Goa.
-List<RideHit> searchRides(Iterable<Object?> rides, String query) {
+List<RideHit> searchRides(Iterable<Object?> rides, String query, {DateTime? now}) {
   final wanted = foldText(query);
   if (wanted.isEmpty) return const [];
   final words = wanted.split(' ');
@@ -388,7 +396,7 @@ List<RideHit> searchRides(Iterable<Object?> rides, String query) {
     // A finished ride is still findable, but never ahead of one you can join.
     if (standing(a) != standing(b)) return standing(a) - standing(b);
     if (a.rank != b.rank) return a.rank - b.rank;
-    return compareSoonest(a.ride, b.ride);
+    return compareSoonest(a.ride, b.ride, now: now);
   });
   return hits;
 }

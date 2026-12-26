@@ -1,0 +1,7 @@
+A dark theme, and a better notifications page.
+
+• Dark theme: choose Light, Dark or Auto from the side menu
+• Notifications: filters for Unread, Rides and Social, your next ride at the top, and Accept or Decline right in the list
+• AI ride plans you can change: edit any day yourself, or ask for changes in your own words
+• Itineraries no longer show unrelated photos
+• Fixes for itinerary errors

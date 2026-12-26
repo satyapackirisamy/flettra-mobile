@@ -1,7 +1,20 @@
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import '../services/api_service.dart';
+import '../utils/api_errors.dart';
+import '../utils/snackbar_helper.dart';
+import 'motion.dart';
+
+/// Whether the server turned a rating down because this person already rated
+/// this rider for this ride. It answers 400 or 409 with a message saying so.
+bool isAlreadyRatedError(Object error) {
+  if (error is! DioException) return false;
+  final status = error.response?.statusCode;
+  if (status != 400 && status != 409) return false;
+  return serverMessage(error, fallback: '').toLowerCase().contains('already rated');
+}
 
 class RatingDialog extends StatefulWidget {
   final String rideId;
@@ -10,6 +23,13 @@ class RatingDialog extends StatefulWidget {
   final String rateeRole;
   final VoidCallback onSubmitted;
 
+  /// Called with the stars given, once the server has taken the rating.
+  final ValueChanged<int>? onRated;
+
+  /// Called when the server says this rider was rated already. The dialog
+  /// tells the person so and closes.
+  final VoidCallback? onAlreadyRated;
+
   const RatingDialog({
     super.key,
     required this.rideId,
@@ -17,6 +37,8 @@ class RatingDialog extends StatefulWidget {
     required this.rateeName,
     required this.rateeRole,
     required this.onSubmitted,
+    this.onRated,
+    this.onAlreadyRated,
   });
 
   @override
@@ -26,7 +48,6 @@ class RatingDialog extends StatefulWidget {
 class _RatingDialogState extends State<RatingDialog> {
   int _rating = 0;
   final _reviewController = TextEditingController();
-  bool _submitting = false;
 
   @override
   void dispose() {
@@ -34,9 +55,10 @@ class _RatingDialogState extends State<RatingDialog> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    if (_rating == 0) return;
-    setState(() => _submitting = true);
+  /// True when the rating went through; the dialog closes once the button
+  /// has shown its tick.
+  Future<bool> _submit() async {
+    if (_rating == 0) return false;
     try {
       await ApiService().createRating({
         'rideId': widget.rideId,
@@ -45,16 +67,20 @@ class _RatingDialogState extends State<RatingDialog> {
         'rating': _rating,
         if (_reviewController.text.trim().isNotEmpty) 'review': _reviewController.text.trim(),
       });
+      widget.onRated?.call(_rating);
       widget.onSubmitted();
-      if (mounted) Navigator.of(context).pop();
+      return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to submit rating: $e')),
-        );
+      if (!mounted) return false;
+      if (isAlreadyRatedError(e)) {
+        widget.onAlreadyRated?.call();
+        showSuccess(context, "You've already rated ${widget.rateeName}");
+        Navigator.of(context).pop();
+        return false;
       }
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+      showError(context,
+          serverMessage(e, fallback: "Couldn't send your rating. Please try again."));
+      return false;
     }
   }
 
@@ -85,7 +111,7 @@ class _RatingDialogState extends State<RatingDialog> {
                     child: Icon(
                       star <= _rating ? Icons.star_rounded : Icons.star_border_rounded,
                       size: 40,
-                      color: star <= _rating ? const Color(0xFFFBBF24) : context.c.rule,
+                      color: star <= _rating ? const Color(0xFFFBBF24) : context.c.ink3,
                     ),
                   ),
                 );
@@ -115,12 +141,15 @@ class _RatingDialogState extends State<RatingDialog> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: ElevatedButton(
-                    onPressed: _rating == 0 || _submitting ? null : _submit,
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: Text(_submitting ? 'Sending...' : 'Submit', style: AppTypography.dmSans(fontWeight: FontWeight.w700)),
+                  child: AnswerButton(
+                    label: 'Submit',
+                    doneLabel: 'Sent',
+                    borderRadius: BorderRadius.circular(14),
+                    textStyle: AppTypography.dmSans(fontWeight: FontWeight.w700),
+                    onPressed: _rating == 0 ? null : _submit,
+                    onDone: () {
+                      if (mounted) Navigator.of(context).pop();
+                    },
                   ),
                 ),
               ],

@@ -2,11 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/live_ride_session.dart';
 import '../services/presence_link.dart';
 import '../services/push_service.dart';
+import '../services/ride_talk.dart';
+import '../services/ride_tracker.dart';
 import '../theme/flettra_colors.dart';
+import '../widgets/live/live_float_window.dart';
 import '../widgets/main_dock.dart';
+import '../widgets/motion.dart';
 import 'community_screen.dart';
+import 'group_live_map_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
 import 'timeline_screen.dart';
@@ -34,6 +40,12 @@ class MainScreen extends StatefulWidget {
     if (index == 0) shell._rideListKey.currentState?.refresh();
     if (index == 1) shell._timelineKey.currentState?.refresh();
   }
+
+  /// The You tab's place in the dock.
+  static const int youTab = 3;
+
+  /// Shows the You tab, from the side menu's "View profile".
+  static void showYou() => showTab(youTab);
 
   /// Reloads Home's rides without changing the tab, after a page over the
   /// shell has posted one.
@@ -78,13 +90,50 @@ class _MainScreenState extends State<MainScreen> {
     unawaited(PushService.instance.start());
     _presence.start();
     _live = this;
+    // The live ride runs for as long as a rider is signed in and the app is
+    // open: this screen is the signed-in app's root.
+    unawaited(LiveRideSession.instance.start());
+    // The lock-screen tracker follows the live ride (iOS only).
+    unawaited(RideTracker.instance.start());
+    _trackerTaps = RideTracker.instance.openRide.listen(_openFromTracker);
+    // Ride talk comes back on for a ride the rider had it on for. It only
+    // listens: the microphone waits for the talk button.
+    unawaited(RideTalk.instance.start());
   }
+
+  /// Taps on the lock-screen tracker, which open that ride's live map.
+  StreamSubscription<String>? _trackerTaps;
 
   @override
   void dispose() {
     if (_live == this) _live = null;
     _presence.stop();
+    _trackerTaps?.cancel();
+    RideTracker.instance.stop();
+    RideTalk.instance.stop();
+    // Signed out: no GPS, no socket, nothing of the last rider kept.
+    LiveRideSession.instance.stop();
     super.dispose();
+  }
+
+  /// The rider tapped the tracker on the lock screen: the ride's live map,
+  /// unless it is already the page in front.
+  void _openFromTracker(String rideId) {
+    if (!mounted || GroupLiveMapScreen.isOnTop(rideId)) return;
+    final navigator = Navigator.maybeOf(context, rootNavigator: true);
+    if (navigator == null) return;
+    final session = LiveRideSession.instance;
+    navigator.push(slideUpRoute(GroupLiveMapScreen(
+      rideId: rideId,
+      ride: session.rideId == rideId ? session.ride : null,
+    )));
+  }
+
+  static void _openLiveMap(NavigatorState navigator, Map<String, dynamic> ride) {
+    navigator.push(slideUpRoute(GroupLiveMapScreen(
+      rideId: '${ride['id']}',
+      ride: ride,
+    )));
   }
 
   void setTab(int index) {
@@ -98,15 +147,19 @@ class _MainScreenState extends State<MainScreen> {
     // their full height above it, so nothing of theirs ends up hidden.
     final floating = _currentIndex == 0;
 
-    return Scaffold(
+    return LiveFloatHost(
+      onOpen: _openLiveMap,
+      child: Scaffold(
       backgroundColor: c.surface,
       extendBody: floating,
       // Deliberately a plain IndexedStack. Wrapping it in an AnimatedSwitcher
       // to cross-fade tab changes requires giving the subtree a new key per
       // index, which throws away every tab's State — scroll position and
       // already-loaded data included — so each tab switch would re-fetch. The
-      // motion lives in the tab bar and in each screen's own entrance instead.
-      body: IndexedStack(index: _currentIndex, children: _pages),
+      // motion lives in the tab bar, in each screen's own entrance, and in
+      // FadeIndexedStack's short fade, which wraps the IndexedStack rather
+      // than replacing it, so every tab keeps its State.
+      body: FadeIndexedStack(index: _currentIndex, children: _pages),
       bottomNavigationBar: MainDock(
         currentIndex: _currentIndex,
         floating: floating,
@@ -118,6 +171,7 @@ class _MainScreenState extends State<MainScreen> {
           _timelineKey.currentState?.refresh();
         },
         onRideCreated: () => _rideListKey.currentState?.refresh(),
+      ),
       ),
     );
   }

@@ -10,10 +10,13 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/chat_time.dart';
+import '../utils/chat_merge.dart';
+import '../utils/html_entities.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/unread_badge.dart';
 import 'buddies_screen.dart';
 import 'chat_screen.dart';
 
@@ -161,9 +164,10 @@ class ChatsScreenState extends State<ChatsScreen>
 
     return ColoredBox(
       color: c.surface,
-      child: _isLoading
+      child: StateSwitcher(
+        child: _isLoading
           ? const ListSkeleton(count: 7)
-          : RefreshIndicator(
+          : RouteRefresh(
               onRefresh: () => _load(showSkeleton: false),
               color: c.brand,
               backgroundColor: c.surfaceRaised,
@@ -180,6 +184,7 @@ class ChatsScreenState extends State<ChatsScreen>
                       ),
                     ),
             ),
+      ),
     );
   }
 
@@ -191,7 +196,12 @@ class ChatsScreenState extends State<ChatsScreen>
     final hasUnread = unread > 0;
 
     final fromMe = last is Map && last['fromMe'] == true;
-    final text = last is Map ? (last['preview'] ?? '').toString() : '';
+    // A photo with no caption has no words to preview.
+    final text = last is Map
+        ? chatPreviewText(
+            decodeHtmlEntities((last['preview'] ?? last['content'] ?? '').toString()),
+            messageType: last['messageType']?.toString())
+        : '';
     final preview = fromMe ? 'You: $text' : text;
     final sentAt =
         last is Map ? DateTime.tryParse('${last['createdAt'] ?? ''}') : null;
@@ -334,32 +344,6 @@ class ChatsScreenState extends State<ChatsScreen>
           ),
         ],
       ],
-    );
-  }
-}
-
-/// The count on a row or tab with something unread: a lime pill, so it reads
-/// as "new" at a glance and never as a button.
-class UnreadBadge extends StatelessWidget {
-  const UnreadBadge({super.key, required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Container(
-      constraints: const BoxConstraints(minWidth: 20),
-      height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      alignment: Alignment.center,
-      decoration:
-          BoxDecoration(color: c.highlight, borderRadius: AppRadius.pillR),
-      child: Text(
-        count > 99 ? '99+' : '$count',
-        style: AppTypography.caption
-            .copyWith(color: c.onHighlight, fontWeight: FontWeight.w800),
-      ),
     );
   }
 }

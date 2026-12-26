@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
 import '../utils/post_format.dart';
 import '../widgets/location_picker_sheet.dart';
+import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/post_card.dart';
 
@@ -89,6 +90,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
         'locationName': _location,
       });
 
+      Haptic.success();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -242,7 +244,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
                                       if (!snap.hasData) {
                                         return Container(
                                           width: 140, height: 140,
-                                          decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(16)),
+                                          decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(16)),
                                           child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
                                         );
                                       }

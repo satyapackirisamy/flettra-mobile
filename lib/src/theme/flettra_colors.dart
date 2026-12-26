@@ -35,6 +35,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     required this.bad,
     required this.badWash,
     required this.scrim,
+    required this.strong,
+    required this.onStrong,
+    required this.solid,
+    required this.onSolid,
+    required this.photoChip,
+    required this.onPhotoChip,
+    required this.accentText,
   });
 
   /// The action colour. Filled buttons, active states, links.
@@ -102,6 +109,38 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
   /// Overlay behind modals and sheets.
   final Color scrim;
 
+  /// The fill of a card that is meant to be dark in both themes: the "Today"
+  /// card on a ride, a points card, a rider's banner. Near black in Daylight,
+  /// a lifted charcoal in Nightshift. Never use [ink] for this: [ink] is a
+  /// text colour and turns cream in the dark theme. Carries [onStrong].
+  final Color strong;
+
+  /// Text and icons on [strong]. Light in both themes.
+  final Color onStrong;
+
+  /// The fill of a small solid control: the selected thumb of a segmented
+  /// switch, a black pill button. Near black in Daylight, the lime in
+  /// Nightshift. Carries [onSolid].
+  final Color solid;
+
+  /// Text and icons on [solid].
+  final Color onSolid;
+
+  /// A control or label sitting on a photograph: the back, share and more
+  /// buttons on a cover, a date chip. The same near black in both themes,
+  /// because the photograph under it does not change. Carries [onPhotoChip].
+  final Color photoChip;
+
+  /// Text and icons on [photoChip], and words written straight on a darkened
+  /// photograph. White in both themes.
+  final Color onPhotoChip;
+
+  /// An accented word inside a line of text (the "next" in the Home
+  /// headline). The ordinary text colour in Daylight, where a lime stroke is
+  /// drawn behind it; the lime itself in Nightshift, where that stroke would
+  /// hide a pale word.
+  final Color accentText;
+
   // ── Light ────────────────────────────────────────────────────────────────
 
   static const FlettraColors light = FlettraColors(
@@ -132,6 +171,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     bad: Color(0xFFB3271A),
     badWash: Color(0xFFFCE9E7),
     scrim: Color(0x8C12140F),
+    strong: Color(0xFF12140F),
+    onStrong: Color(0xFFFFFFFF),
+    solid: Color(0xFF12140F),
+    onSolid: Color(0xFFFFFFFF),
+    photoChip: Color(0xE612140F),
+    onPhotoChip: Color(0xFFFFFFFF),
+    accentText: Color(0xFF12140F),
   );
 
   // ── Dark ─────────────────────────────────────────────────────────────────
@@ -164,6 +210,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     bad: Color(0xFFFF7A6B),
     badWash: Color(0xFF2E1815),
     scrim: Color(0xB3000000),
+    strong: Color(0xFF22271F),
+    onStrong: Color(0xFFEDF2E6),
+    solid: Color(0xFFB9F227),
+    onSolid: Color(0xFF0F1405),
+    photoChip: Color(0xE612140F),
+    onPhotoChip: Color(0xFFFFFFFF),
+    accentText: Color(0xFFB9F227),
   );
 
   @override
@@ -191,6 +244,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     Color? bad,
     Color? badWash,
     Color? scrim,
+    Color? strong,
+    Color? onStrong,
+    Color? solid,
+    Color? onSolid,
+    Color? photoChip,
+    Color? onPhotoChip,
+    Color? accentText,
   }) {
     return FlettraColors(
       brand: brand ?? this.brand,
@@ -216,6 +276,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       bad: bad ?? this.bad,
       badWash: badWash ?? this.badWash,
       scrim: scrim ?? this.scrim,
+      strong: strong ?? this.strong,
+      onStrong: onStrong ?? this.onStrong,
+      solid: solid ?? this.solid,
+      onSolid: onSolid ?? this.onSolid,
+      photoChip: photoChip ?? this.photoChip,
+      onPhotoChip: onPhotoChip ?? this.onPhotoChip,
+      accentText: accentText ?? this.accentText,
     );
   }
 
@@ -247,6 +314,13 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       bad: l(bad, other.bad),
       badWash: l(badWash, other.badWash),
       scrim: l(scrim, other.scrim),
+      strong: l(strong, other.strong),
+      onStrong: l(onStrong, other.onStrong),
+      solid: l(solid, other.solid),
+      onSolid: l(onSolid, other.onSolid),
+      photoChip: l(photoChip, other.photoChip),
+      onPhotoChip: l(onPhotoChip, other.onPhotoChip),
+      accentText: l(accentText, other.accentText),
     );
   }
 }

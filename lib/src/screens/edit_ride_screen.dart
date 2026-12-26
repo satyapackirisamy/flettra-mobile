@@ -1,7 +1,9 @@
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
+import '../utils/ride_visibility.dart';
 import '../widgets/price_type_menu.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:dio/dio.dart';
@@ -9,14 +11,30 @@ import 'package:intl/intl.dart';
 import '../widgets/places_autocomplete_field.dart';
 import '../services/api_service.dart';
 import '../services/cloudinary_service.dart';
+import '../services/rides_changed.dart';
+import '../utils/rider_gender.dart';
+import '../utils/snackbar_helper.dart';
+import '../widgets/gender_question_sheet.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
+import '../widgets/meeting_point_field.dart';
+import '../widgets/motion.dart';
+import '../widgets/route_picker.dart';
+import '../utils/route_options.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
 
 class EditRideScreen extends StatefulWidget {
   final Map<String, dynamic> ride;
-  const EditRideScreen({super.key, required this.ride});
+
+  /// Where "Which way are you going?" asks for routes. Tests pass their own.
+  final RouteFetcher routeFetcher;
+
+  const EditRideScreen({
+    super.key,
+    required this.ride,
+    this.routeFetcher = const RouteFetcher(),
+  });
 
   @override
   State<EditRideScreen> createState() => _EditRideScreenState();
@@ -36,13 +54,30 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late TextEditingController _descriptionController;
   late TextEditingController _rulesController;
   late TextEditingController _coverImageController;
+  late TextEditingController _meetingPointController;
+
+  /// The route the ride was saved with, shown as chosen until the towns,
+  /// the stops or the mode change.
+  late final RouteOption? _savedRoute = RouteOption.fromRide(widget.ride);
+
+  /// The way chosen now, or null when the route section is hidden. Stored
+  /// without a rebuild: it is only read when the ride is saved.
+  late RouteChoice? _routeChoice =
+      _savedRoute == null ? null : RouteChoice(_savedRoute!, _savedRoute!.via);
+
+  /// The host changed something about the route since the screen opened, so
+  /// it is sent (or cleared) on save.
+  bool _routeChanged = false;
 
   late DateTime _selectedDate;
   late DateTime _arrivalDate;
   late TransportMode _transportMode;
   late GenderPreference _genderPreference;
   late RidePriceType _priceType;
-  bool _isPrivateCircle = false;
+  /// Who can see the ride, as stored. Null for a value this app does not
+  /// know (a newer server's): then none is shown as chosen and none is sent.
+  late final RideVisibility? _savedVisibility;
+  late RideVisibility? _visibility;
   bool _isLoading   = false;
   bool _isUploading = false;
 
@@ -64,6 +99,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     final cover = r['coverImage'] as String? ?? '';
     _coverImageController  = TextEditingController(text: cover == oldDefaultRideCover ? '' : cover);
     _priceType             = ridePriceType(r);
+    _meetingPointController = TextEditingController(text: _savedMeetingPoint);
 
     _selectedDate = _parseDateTime(r['departureDate'], r['departureTime']);
     _arrivalDate  = _parseDateTime(r['arrivalDate'],   r['arrivalTime'],
@@ -77,7 +113,10 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _genderPreference = GenderPreference.values.firstWhere(
       (p) => p.value == prefStr, orElse: () => GenderPreference.any);
 
-    _isPrivateCircle = r['visibility'] == 'circle';
+    _savedVisibility = r['visibility'] == null
+        ? RideVisibility.anyone
+        : RideVisibility.tryParse(r['visibility']);
+    _visibility = _savedVisibility;
   }
 
   DateTime _parseDateTime(dynamic dateStr, dynamic timeStr, {DateTime? fallback}) {
@@ -105,6 +144,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
     _descriptionController.dispose();
     _rulesController.dispose();
     _coverImageController.dispose();
+    _meetingPointController.dispose();
     super.dispose();
   }
 
@@ -176,14 +216,59 @@ class _EditRideScreenState extends State<EditRideScreen> {
     });
   }
 
+  /// Bumped to put the gender dropdown back on the choice it had.
+  int _genderResets = 0;
+  bool _checkingGender = false;
+
+  /// Women only and Men only are only for a host they fit: a host who was
+  /// never asked is asked first, and a pick that does not fit leaves the
+  /// choice as it was and says why. The server still has the last word when
+  /// the ride is saved (it also refuses once riders or requests exist).
+  Future<void> _pickGender(GenderPreference pref) async {
+    if (pref == _genderPreference) return;
+    final only = rideOnlyFor(pref.value);
+    if (only != null) {
+      if (_checkingGender) {
+        setState(() => _genderResets++);
+        return;
+      }
+      _checkingGender = true;
+      final ({bool allowed, String? message}) answer;
+      try {
+        answer = await askHostMayPick(context, only);
+      } finally {
+        _checkingGender = false;
+      }
+      if (!mounted) return;
+      if (!answer.allowed) {
+        // The dropdown already shows the pick: put it back.
+        setState(() => _genderResets++);
+        final message = answer.message;
+        if (message != null) showError(context, message);
+        return;
+      }
+    }
+    setState(() => _genderPreference = pref);
+  }
+
+  /// The bar's Save: saves, then closes at once.
   Future<void> _updateRide() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (await _saveRide() && mounted) Navigator.pop(context, true);
+  }
+
+  /// The save went through; "Apply Changes" is showing its tick before the
+  /// screen closes.
+  bool _saved = false;
+
+  /// Saves the ride. True when it went through; the caller closes the screen.
+  Future<bool> _saveRide() async {
+    if (!_formKey.currentState!.validate()) return false;
     final seats = int.tryParse(_seatsController.text.trim());
     final price = double.tryParse(_priceController.text.trim());
     if (seats == null || price == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter valid numbers for seats and price')));
-      return;
+      return false;
     }
     setState(() => _isLoading = true);
     try {
@@ -202,11 +287,18 @@ class _EditRideScreenState extends State<EditRideScreen> {
         if (_rulesController.text.trim().isNotEmpty)       'rules':       _rulesController.text.trim(),
         'transportMode':   _transportMode.value,
         'genderPreference': _genderPreference.value,
-        'visibility':      _isPrivateCircle ? 'circle' : 'anyone',
+        // Sent only when the host changed it, so a save never moves a ride
+        // to another audience by accident.
+        if (_visibility != null && _visibility != _savedVisibility)
+          'visibility':    _visibility!.apiValue,
         'duration':        _calculatedDuration,
         if (_coverImageController.text.trim().isNotEmpty) 'coverImage': _coverImageController.text.trim(),
+        ..._meetingPointFields,
+        ..._routeFields,
       });
-      if (mounted) Navigator.pop(context, true);
+      notifyRidesChanged();
+      if (mounted) setState(() => _saved = true);
+      return true;
     } on DioException catch (e) {
       if (mounted) {
         final data = e.response?.data;
@@ -224,9 +316,36 @@ class _EditRideScreenState extends State<EditRideScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unexpected error: $e')));
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
+    if (mounted) setState(() => _isLoading = false);
+    return false;
+  }
+
+  /// The meeting point as typed; null clears one the ride had.
+  /// The meeting point the ride was saved with; anything not text is none.
+  String get _savedMeetingPoint {
+    final saved = widget.ride['meetingPoint'];
+    return saved is String ? saved.trim() : '';
+  }
+
+  /// Nothing when it was left as it was; otherwise the new text, or null
+  /// when an existing one was cleared.
+  Map<String, dynamic> get _meetingPointFields {
+    final text = _meetingPointController.text.trim();
+    if (text == _savedMeetingPoint) return const {};
+    return {'meetingPoint': text.isEmpty ? null : text};
+  }
+
+  /// Nothing unless the route was touched. Then the new choice, or
+  /// `routeVia: null` so a route for the old towns is not left behind.
+  Map<String, dynamic> get _routeFields {
+    // Only what the host did counts: a fetch or a default never does.
+    if (!_routeChanged) return const {};
+    final choice = _routeChoice;
+    if (choice != null) return choice.toRideFields();
+    // Clear a saved route the new towns no longer fit. A ride that had none
+    // sends nothing, so an older server never sees the field.
+    return _savedRoute != null ? {'routeVia': null} : const {};
   }
 
   Future<void> _deleteRide() async {
@@ -254,6 +373,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
       setState(() => _isLoading = true);
       try {
         await _apiService.deleteRide(widget.ride['id'] as String);
+        notifyRidesChanged();
         if (mounted) {
           Navigator.of(context).popUntil((r) => r.isFirst);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -279,7 +399,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
         backgroundColor: context.c.surface,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: GestureDetector(
+        leading: Pressable(
           onTap: () => Navigator.pop(context),
           child: Container(
             margin: const EdgeInsets.all(10),
@@ -291,7 +411,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
             style: AppTypography.dmSans(fontWeight: FontWeight.w700, fontSize: 18, color: context.c.ink, letterSpacing: -0.5)),
         actions: [
           // Delete button
-          GestureDetector(
+          Pressable(
             onTap: _deleteRide,
             child: Container(
               margin: const EdgeInsets.only(right: 8, top: 10, bottom: 10),
@@ -304,15 +424,15 @@ class _EditRideScreenState extends State<EditRideScreen> {
             ),
           ),
           // Save button
-          Container(
-            margin: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: context.c.brand,
-              borderRadius: const BorderRadius.all(Radius.circular(20)),
-            ),
-            child: GestureDetector(
-              onTap: _isLoading ? null : _updateRide,
+          Pressable(
+            onTap: _isLoading ? null : _updateRide,
+            child: Container(
+              margin: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: context.c.brand,
+                borderRadius: const BorderRadius.all(Radius.circular(20)),
+              ),
               child: Center(
                 child: _isLoading
                     ? SizedBox(width: 16, height: 16,
@@ -355,6 +475,20 @@ class _EditRideScreenState extends State<EditRideScreen> {
                   Expanded(child: _buildLocationAutocomplete(label: 'To', icon: Icons.location_on, controller: _destinationController)),
                 ],
               ),
+              // Takes no room unless the ride has a route or the server has
+              // routes for the towns.
+              RoutePicker(
+                originController: _originController,
+                destinationController: _destinationController,
+                transportMode: _transportMode.value,
+                fetcher: widget.routeFetcher,
+                initialRoute: _savedRoute,
+                // A ride with no route opens with none chosen: the host
+                // opts in by picking one.
+                selectFirstByDefault: _savedRoute != null,
+                onChanged: (choice) => _routeChoice = choice,
+                onHostChange: () => _routeChanged = true,
+              ),
               const SizedBox(height: 24),
 
               // ── Timeline ─────────────────────────────────────────────────
@@ -379,6 +513,17 @@ class _EditRideScreenState extends State<EditRideScreen> {
                 ],
               ),
               SameDayCheck(value: _sameDay, onChanged: _setSameDay),
+              const SizedBox(height: 4),
+              _buildField(
+                controller: _meetingPointController,
+                label: 'Meeting point',
+                hint: 'Maduravoyal toll plaza',
+                icon: Icons.place_outlined,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(MeetingPointField.maxLength),
+                ],
+              ),
+              const SizedBox(height: 12),
               Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -419,31 +564,25 @@ class _EditRideScreenState extends State<EditRideScreen> {
               ),
               const SizedBox(height: 12),
 
-              // Visibility toggle
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: context.c.surfaceRaised,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey[100]!),
-                ),
-                child: Row(children: [
-                  Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(color: context.c.brand.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
-                    child: Icon(_isPrivateCircle ? Icons.lock_outline_rounded : Icons.public_rounded, color: context.c.brand, size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Visibility', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                      Text(_isPrivateCircle ? 'Buddies & Groups Only' : 'Open to Anyone',
-                          style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: context.c.ink)),
-                    ]),
-                  ),
-                  Switch(value: _isPrivateCircle, onChanged: (v) => setState(() => _isPrivateCircle = v), activeColor: context.c.brand),
-                ]),
+              // Who can see the ride: Anyone, My circle or Just me.
+              Text('Visible to', style: AppTypography.dmSans(fontSize: 10, color: context.c.ink3, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+              const SizedBox(height: 6),
+              SegmentedChoice<RideVisibility?>(
+                key: const ValueKey('edit-visibility'),
+                value: _visibility,
+                onChanged: (v) => setState(() => _visibility = v),
+                options: [
+                  for (final v in RideVisibility.values)
+                    SegmentOption(value: v, label: v.label),
+                ],
               ),
+              if (_visibility != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _visibility!.explanation,
+                  style: AppTypography.footnote.copyWith(color: context.c.ink3),
+                ),
+              ],
               const SizedBox(height: 12),
 
               // Transport mode
@@ -459,13 +598,22 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
               // Gender preference
               _buildDropdown<GenderPreference>(
+                // Rebuilt from the saved choice when a pick is not taken.
+                key: ValueKey('gender-preference-$_genderResets'),
                 value: _genderPreference,
                 label: 'Gender Preference',
                 icon: Icons.people_alt_rounded,
                 items: GenderPreference.values.map((p) =>
                   DropdownMenuItem(value: p, child: Text(p.label))).toList(),
-                onChanged: (v) => setState(() => _genderPreference = v!),
+                onChanged: (v) => _pickGender(v!),
               ),
+              if (rideOnlyFor(_genderPreference.value) case final only?) ...[
+                const SizedBox(height: 8),
+                FormNote(
+                  key: const ValueKey('restricted-ride-note'),
+                  text: restrictedRideNote(only),
+                ),
+              ],
               const SizedBox(height: 24),
 
               // ── Details ──────────────────────────────────────────────────
@@ -486,37 +634,19 @@ class _EditRideScreenState extends State<EditRideScreen> {
               const SizedBox(height: 32),
 
               // ── Submit ───────────────────────────────────────────────────
-              GestureDetector(
-                onTap: _isLoading ? null : _updateRide,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  decoration: BoxDecoration(
-                    // Was `gradient: _isLoading ? null : null` plus a colour
-                    // that was null unless loading, so the enabled button was
-                    // a lime glow around invisible onBrand text — the same bug
-                    // as Create Ride's Publish button.
-                    color: _isLoading ? context.c.surfaceSunken : context.c.brand,
-                    borderRadius: BorderRadius.circular(20),
-                    border: _isLoading ? Border.all(color: context.c.rule) : null,
-                    boxShadow: _isLoading
-                        ? null
-                        : [
-                            BoxShadow(
-                                color: context.c.brand.withValues(alpha: 0.22),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4)),
-                          ],
-                  ),
-                  child: Center(
-                    child: _isLoading
-                        ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: context.c.brand, strokeWidth: 2.5))
-                        : Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.check_circle_rounded, color: context.c.onBrand, size: 18),
-                            const SizedBox(width: 10),
-                            Text('Apply Changes', style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700, color: context.c.onBrand)),
-                          ]),
-                  ),
-                ),
+              AnswerButton(
+                label: 'Apply Changes',
+                doneLabel: 'Saved',
+                icon: Icons.check_circle_rounded,
+                iconSize: 18,
+                height: 58,
+                borderRadius: BorderRadius.circular(20),
+                textStyle: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700),
+                // Off while the bar's Save or Delete runs.
+                onPressed: _isLoading && !_saved ? null : _saveRide,
+                onDone: () {
+                  if (mounted) Navigator.pop(context, true);
+                },
               ),
               const SizedBox(height: 40),
             ],
@@ -530,14 +660,15 @@ class _EditRideScreenState extends State<EditRideScreen> {
 
   Widget _buildImageUploader() {
     final hasImage = _coverImageController.text.trim().isNotEmpty;
-    return GestureDetector(
+    return Pressable(
+      scale: 0.985,
       onTap: _isUploading ? null : _pickAndUploadImage,
       child: Container(
         height: 200,
         decoration: BoxDecoration(
-          color: Colors.grey[100],
+          color: context.c.surfaceSunken,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: hasImage ? Colors.transparent : context.c.ink3),
+          border: Border.all(color: hasImage ? Colors.transparent : context.c.rule),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(20),
@@ -609,7 +740,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   // ─── Timeline date card ───────────────────────────────────────────────────
 
   Widget _buildDateCard(String label, DateTime dt, Color color, bool isArrival) {
-    return GestureDetector(
+    return Pressable(
       onTap: () => _selectDateTime(isArrival),
       child: Container(
         padding: const EdgeInsets.all(14),
@@ -658,9 +789,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
     TextInputType? keyboard,
     String? Function(String?)? validator,
     Widget? suffix,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return TextFormField(
       controller: controller,
+      inputFormatters: inputFormatters,
       maxLines: maxLines,
       keyboardType: keyboard,
       validator: validator,
@@ -682,6 +815,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   }
 
   Widget _buildDropdown<T>({
+    Key? key,
     required T value,
     required String label,
     required IconData icon,
@@ -689,7 +823,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
     required void Function(T?) onChanged,
   }) {
     return DropdownButtonFormField<T>(
+      key: key,
       value: value,
+      // The open list needs to stand off the page; in Nightshift the page
+      // and the raised surface are the same colour.
+      dropdownColor: Theme.of(context).brightness == Brightness.dark ? context.c.strong : context.c.surfaceRaised,
       style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,

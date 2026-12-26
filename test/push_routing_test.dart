@@ -10,17 +10,73 @@ void main() {
       );
     });
 
-    test('a ride chat message opens the ride', () {
+    test('a ride chat message opens the ride with its chat', () {
       expect(
         pushTargetFor({'type': 'chat_message', 'rideId': 'r1'}),
-        const PushTarget(PushDestination.ride, 'r1'),
+        const PushTarget(PushDestination.rideChat, 'r1'),
       );
     });
 
-    test('a circle chat message opens the circle', () {
+    test('a ride chat notification row opens the ride with its chat', () {
+      // The in-app notification carries the ride as its related id.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'relatedId': 'r2'}),
+        const PushTarget(PushDestination.rideChat, 'r2'),
+      );
+      // A buddy chat still goes to that chat, not to a ride.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'buddyId': 'u1', 'relatedId': 'r2'}),
+        const PushTarget(PushDestination.buddyChat, 'u1'),
+      );
+    });
+
+    test('a circle chat message opens the circle with its chat', () {
       expect(
         pushTargetFor({'type': 'chat_message', 'groupId': 'g1'}),
-        const PushTarget(PushDestination.group, 'g1'),
+        const PushTarget(PushDestination.groupChat, 'g1'),
+      );
+      // A buddy or ride chat key still wins over a circle, as before.
+      expect(
+        pushTargetFor({'type': 'chat_message', 'buddyId': 'u1', 'groupId': 'g1'}),
+        const PushTarget(PushDestination.buddyChat, 'u1'),
+      );
+      expect(
+        pushTargetFor({'type': 'chat_message', 'rideId': 'r1', 'groupId': 'g1'}),
+        const PushTarget(PushDestination.rideChat, 'r1'),
+      );
+    });
+
+    test('other pushes naming a circle still open the circle page', () {
+      for (final type in ['system', 'ride_request', 'group_invite', '']) {
+        expect(
+          pushTargetFor({'type': type, 'groupId': 'g2'}),
+          const PushTarget(PushDestination.group, 'g2'),
+          reason: type,
+        );
+      }
+      expect(
+        pushTargetFor({'groupId': 'g3'}),
+        const PushTarget(PushDestination.group, 'g3'),
+      );
+    });
+
+    test('circle notifications by related id keep their targets', () {
+      // A circle join request or "added to a circle" carries the circle as
+      // its related id, not as groupId: unchanged, still the list.
+      expect(
+        pushTargetFor({'type': 'system', 'relatedId': 'g4'}),
+        const PushTarget(PushDestination.notifications),
+      );
+      expect(
+        pushTargetFor({'type': 'ride_request', 'relatedId': 'g4'}),
+        const PushTarget(PushDestination.notifications),
+      );
+    });
+
+    test('a blank circle id does not open a chat', () {
+      expect(
+        pushTargetFor({'type': 'chat_message', 'groupId': '  '}),
+        const PushTarget(PushDestination.notifications),
       );
     });
 
@@ -67,6 +123,22 @@ void main() {
         pushTargetFor({'type': 'ride_started'}),
         const PushTarget(PushDestination.notifications),
       );
+    });
+
+    test('ride completed opens the ride; a deleted ride opens nothing dead', () {
+      expect(
+        pushTargetFor({'type': 'ride_completed', 'relatedId': 'r8'}),
+        const PushTarget(PushDestination.ride, 'r8'),
+      );
+      // A deleted ride is cancelled without a ride reference.
+      for (final data in [
+        {'type': 'ride_cancelled'},
+        {'type': 'ride_cancelled', 'relatedId': ''},
+        {'type': 'ride_cancelled', 'relatedId': null},
+      ]) {
+        expect(pushTargetFor(data),
+            const PushTarget(PushDestination.notifications));
+      }
     });
 
     test('unknown or empty payloads open the notification list', () {

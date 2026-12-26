@@ -3,12 +3,14 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api_service.dart';
+import '../services/live_ride_session.dart';
+import '../services/my_gender.dart';
 import '../services/notification_service.dart';
 import '../services/ride_locator.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -17,6 +19,8 @@ import '../utils/ride_filters.dart';
 import '../utils/ride_status.dart';
 import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
+import '../widgets/gender_ask_card.dart';
+import '../widgets/menu/side_menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/on_road_pill.dart';
@@ -24,6 +28,7 @@ import '../widgets/place_nudge.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/sliding_segments.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
 import 'destination_detail_screen.dart';
@@ -60,7 +65,9 @@ class RideListScreenState extends State<RideListScreen> {
   bool          _isLoading    = true;
   String        _filter       = 'All';
   int           _unreadCount  = 0;
-  String?       _userPicture;
+
+  /// The signed-in rider's profile, for the side menu's header.
+  Map<String, dynamic>? _profile;
 
   /// Where "nearby" is measured from: the phone's location when the app may
   /// already read it, else the home city on the profile. Null when neither.
@@ -93,11 +100,18 @@ class RideListScreenState extends State<RideListScreen> {
       final page = _heroPages.page;
       if (page != null) _heroPage.value = page.round();
     });
+    ridesChanged.addListener(_onRidesChanged);
     _fetchRides();
+  }
+
+  /// A ride changed somewhere else: reload what is on screen, quietly.
+  void _onRidesChanged() {
+    if (mounted) _fetchRides(showSkeleton: false);
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _scroll.dispose();
     _collapsed.dispose();
     _heroPages.dispose();
@@ -125,9 +139,9 @@ class RideListScreenState extends State<RideListScreen> {
         _rides = preview;
         _isLoading = false;
         if (user != null) {
+          _profile = user;
           _userName = _getName(user).split(' ').first;
           _userId = user['id']?.toString();
-          _userPicture = userPicture(user);
           // A preview looks nothing up: the home city is matched by name.
           final home = cityOf('${user['location'] ?? ''}');
           if (home.isNotEmpty) _place = RiderPlace(city: home, fromGps: false);
@@ -140,7 +154,7 @@ class RideListScreenState extends State<RideListScreen> {
     // every refresh tore the whole list down and rebuilt it from a skeleton,
     // which is why a refresh of already-visible content "took time to load" —
     // the content was being thrown away and re-fetched from scratch. The
-    // RefreshIndicator's own spinner is the feedback a refresh needs.
+    // pull's own route loader is the feedback a refresh needs.
     if (showSkeleton) setState(() => _isLoading = true);
 
     // Kick all of these off together; await them separately.
@@ -173,10 +187,11 @@ class RideListScreenState extends State<RideListScreen> {
     unawaited(profileFuture.then((res) {
       if (!mounted) return;
       final profile = res.data is Map ? res.data as Map : <String, dynamic>{};
+      noteMyProfile(profile);
       setState(() {
+        _profile = Map<String, dynamic>.from(profile);
         _userName = _getName(profile).split(' ').first;
         _userId = profile['id']?.toString();
-        _userPicture = userPicture(profile);
       });
       unawaited(_locate(homeCity: profile['location']?.toString()));
     }).catchError((_) {
@@ -184,6 +199,16 @@ class RideListScreenState extends State<RideListScreen> {
     }));
 
     unawaited(_fetchUnreadCount());
+    unawaited(_wakeResting());
+  }
+
+  /// A ride I am on is resting for the night: if I have set off this
+  /// morning, the server starts the day and the list is read again. Reads
+  /// no location unless it is already allowed (see
+  /// [LiveRideSession.wakeIfMoved]).
+  Future<void> _wakeResting() async {
+    final started = await LiveRideSession.instance.wakeIfMoved();
+    if (started && mounted) await _fetchRides(showSkeleton: false);
   }
 
   String? _homeCity;
@@ -339,8 +364,21 @@ class RideListScreenState extends State<RideListScreen> {
     return mine.isEmpty ? null : mine.first;
   }
 
-  void _openRide(dynamic r) => Navigator.push(
-      context, fadeThroughRoute(RideDetailsScreen(rideId: r['id'].toString())));
+  /// Opens a ride's page. From a card ([from] is its context) the page grows
+  /// out of the card and the cover travels along under [heroTag].
+  void _openRide(dynamic r,
+      {BuildContext? from, String? heroTag, double radius = AppRadius.card}) {
+    final page = RideDetailsScreen(
+      rideId: r['id'].toString(),
+      heroTag: heroTag,
+      preview: r is Map ? r : null,
+    );
+    Navigator.push(
+        context,
+        from == null
+            ? fadeThroughRoute(page)
+            : openCardRoute(page, from: from, radius: radius));
+  }
 
   void _openAllRides() =>
       Navigator.push(context, fadeThroughRoute(const AllRidesScreen()));
@@ -355,6 +393,10 @@ class RideListScreenState extends State<RideListScreen> {
           myId: _userId,
         )),
       );
+
+  /// The side menu, over the whole app. It is handed the profile Home has
+  /// already read, so the header does not wait for it again.
+  void _openMenu() => showSideMenu(context, user: _profile);
 
   Future<void> _openNotifications() async {
     await Navigator.push(
@@ -375,7 +417,7 @@ class RideListScreenState extends State<RideListScreen> {
         bottom: false,
         child: Stack(
           children: [
-            RefreshIndicator(
+            RouteRefresh(
               onRefresh: () => _fetchRides(showSkeleton: false),
               color: c.brand,
               backgroundColor: c.surfaceRaised,
@@ -395,6 +437,10 @@ class RideListScreenState extends State<RideListScreen> {
                   if (_isLoading)
                     _buildLoading()
                   else ...[
+                    // For a rider who was never asked which fits them; takes
+                    // no room otherwise.
+                    GenderAskCard(
+                        onAnswered: () => _fetchRides(showSkeleton: false)),
                     PlaceNudge(place: _place, onTurnOn: _turnOnLocation),
                     // Sections fade up in sequence so the screen assembles
                     // rather than appearing all at once.
@@ -432,16 +478,7 @@ class RideListScreenState extends State<RideListScreen> {
           AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
       child: Row(
         children: [
-          Semantics(
-            button: true,
-            label: 'Menu',
-            child: Avatar(
-              size: AppTouch.iosMin,
-              name: _hasRealName ? _userName : null,
-              imageUrl: _userPicture,
-              onTap: _showQuickMenu,
-            ),
-          ),
+          _roundBtn(Icons.menu_rounded, _openMenu, tooltip: 'Menu'),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -472,6 +509,7 @@ class RideListScreenState extends State<RideListScreen> {
   Widget _buildHeadline() {
     final c = context.c;
     final style = AppTypography.hero.copyWith(color: c.ink);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     // A long name would push the question off the line; drop it instead.
     final showName = _hasRealName && _userName.length <= 12;
     final tail = showName ? ', $_userName?' : '?';
@@ -497,8 +535,11 @@ class RideListScreenState extends State<RideListScreen> {
                     Positioned(
                       left: -AppSpacing.xxs,
                       right: -AppSpacing.xxs,
-                      bottom: AppSpacing.xxs,
-                      height: AppSpacing.sm + 2,
+                      // A highlighter stroke behind the word in Daylight; in
+                      // Nightshift the word is lime itself and the stroke
+                      // thins to an underline, or it would hide the word.
+                      bottom: dark ? -2 : AppSpacing.xxs,
+                      height: dark ? 4 : AppSpacing.sm + 2,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: c.highlight,
@@ -507,7 +548,7 @@ class RideListScreenState extends State<RideListScreen> {
                         ),
                       ),
                     ),
-                    Text('next', style: style),
+                    Text('next', style: style.copyWith(color: c.accentText)),
                   ],
                 ),
                 Flexible(
@@ -684,30 +725,36 @@ class RideListScreenState extends State<RideListScreen> {
     );
   }
 
-  // ─── Filter chips ────────────────────────────────────────────────────────────
+  // ─── Filters ─────────────────────────────────────────────────────────────────
 
-  /// Chips show the active state and the result count inline, so you can see
-  /// what a filter did without opening anything.
+  /// One track with the three filters on it, each with its result count, so
+  /// you can see what a filter did without opening anything. The list below
+  /// changes on the tap; only the thumb takes its time getting there.
   Widget _buildFilterPills() {
     final c = context.c;
-    final counts = <String, int>{
-      'All': _rides.length,
-      'My Rides': _countFor('My Rides'),
-      'Ongoing': _countFor('Ongoing'),
-    };
+    final ongoing = _countFor('Ongoing');
+    // A count of nothing is left off, as it is while the rides load.
+    int? shown(int n) => n > 0 ? n : null;
 
-    return SizedBox(
-      height: AppTouch.iosMin + AppSpacing.xs,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
-        physics: const BouncingScrollPhysics(),
-        children: [
-          for (final entry in counts.entries) ...[
-            _filterChip(entry.key, entry.value, c),
-            const SizedBox(width: AppSpacing.xs),
-          ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.xs, AppSpacing.md, 0),
+      child: SlidingSegments<String>(
+        selected: _filter,
+        onChanged: (filter) => setState(() => _filter = filter),
+        segments: [
+          SlidingSegment(
+              value: 'All', label: 'All', count: shown(_rides.length)),
+          SlidingSegment(
+              value: 'My Rides',
+              label: 'My rides',
+              count: shown(_countFor('My Rides'))),
+          SlidingSegment(
+              value: 'Ongoing',
+              label: 'Ongoing',
+              count: shown(ongoing),
+              // Lit only while a ride is on the road.
+              dot: ongoing > 0 ? c.ok : null),
         ],
       ),
     );
@@ -719,62 +766,6 @@ class RideListScreenState extends State<RideListScreen> {
     final n = _filteredRides.length;
     _filter = previous;
     return n;
-  }
-
-  Widget _filterChip(String label, int count, FlettraColors c) {
-    final selected = _filter == label;
-    final live = label == 'Ongoing' && count > 0;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _filter = label);
-        },
-        // 36 pt of chip inside a 44 pt tap target.
-        child: Center(
-          child: AnimatedContainer(
-            duration: AppDuration.base,
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
-            decoration: BoxDecoration(
-              color: selected ? c.ink : c.surfaceRaised,
-              borderRadius: AppRadius.pillR,
-              border: Border.all(color: selected ? c.ink : c.rule),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (live) ...[
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration:
-                        BoxDecoration(color: c.ok, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: AppSpacing.xxs + 2),
-                ],
-                Text(label == 'My Rides' ? 'My rides' : label,
-                    style: AppTypography.callout.copyWith(
-                      color: selected ? c.onInk : c.ink2,
-                      fontWeight: FontWeight.w600,
-                    )),
-                if (count > 0) ...[
-                  const SizedBox(width: AppSpacing.xxs + 2),
-                  Text('$count',
-                      style: AppTypography.callout.copyWith(
-                        color: (selected ? c.onInk : c.ink3)
-                            .withValues(alpha: selected ? 0.65 : 1),
-                      )),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   // ─── Loading and empty ───────────────────────────────────────────────────────
@@ -794,7 +785,7 @@ class RideListScreenState extends State<RideListScreen> {
           ),
         ),
         _buildSectionHeader('More rides'),
-        const ListSkeleton(count: 3, avatarSize: 58),
+        const RideRowListSkeleton(count: 3),
       ],
     );
   }
@@ -850,10 +841,7 @@ class RideListScreenState extends State<RideListScreen> {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: SizedBox(
               height: _HeroRideCard.height,
-              child: _HeroRideCard(
-                  ride: rides.first,
-                  distance: _whereOf(rides.first),
-                  onTap: () => _openRide(rides.first)),
+              child: _heroCard(rides.first),
             ),
           )
         else ...[
@@ -868,10 +856,7 @@ class RideListScreenState extends State<RideListScreen> {
                   left: AppSpacing.md,
                   right: i == rides.length - 1 ? AppSpacing.md : 0,
                 ),
-                child: _HeroRideCard(
-                    ride: rides[i],
-                    distance: _whereOf(rides[i]),
-                    onTap: () => _openRide(rides[i])),
+                child: _heroCard(rides[i]),
               ),
             ),
           ),
@@ -903,6 +888,21 @@ class RideListScreenState extends State<RideListScreen> {
     );
   }
 
+  /// A "Leaving soon" card that grows into the ride's page, its cover
+  /// travelling along.
+  Widget _heroCard(dynamic ride) {
+    final tag = rideCoverHeroTag(ride['id'], 'home-soon');
+    return Builder(
+      builder: (card) => _HeroRideCard(
+        ride: ride,
+        distance: _whereOf(ride),
+        heroTag: tag,
+        onTap: () => _openRide(ride,
+            from: card, heroTag: tag, radius: AppRadius.feature),
+      ),
+    );
+  }
+
   // ─── Your next ride ──────────────────────────────────────────────────────────
 
   Widget _buildNextRideSection() {
@@ -914,7 +914,12 @@ class RideListScreenState extends State<RideListScreen> {
         _buildSectionHeader('Your next ride'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          child: _NextRideTicket(ride: ride, onTap: () => _openRide(ride)),
+          child: Builder(
+            builder: (card) => _NextRideTicket(
+                ride: ride,
+                onTap: () =>
+                    _openRide(ride, from: card, radius: AppRadius.feature)),
+          ),
         ),
       ],
     );
@@ -963,11 +968,16 @@ class RideListScreenState extends State<RideListScreen> {
                 if (i > 0) const SizedBox(height: AppSpacing.xs),
                 FadeSlideIn(
                   index: i,
-                  child: RideRow(
-                    ride: shown[i] as Map,
-                    distance: _whereOf(shown[i], short: true),
-                    onTap: () => _openRide(shown[i]),
-                  ),
+                  child: Builder(builder: (card) {
+                    final tag = rideCoverHeroTag(shown[i]['id'], 'home-row');
+                    return RideRow(
+                      ride: shown[i] as Map,
+                      distance: _whereOf(shown[i], short: true),
+                      heroTag: tag,
+                      onTap: () => _openRide(shown[i],
+                          from: card, heroTag: tag, radius: AppRadius.sheet),
+                    );
+                  }),
                 ),
               ],
             ],
@@ -1097,80 +1107,6 @@ class RideListScreenState extends State<RideListScreen> {
       ),
     );
   }
-
-  // ─── Quick menu ──────────────────────────────────────────────────────────────
-
-  void _showQuickMenu() {
-    HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      showDragHandle: false,
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        margin: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: context.c.surfaceRaised, borderRadius: BorderRadius.circular(28)),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 12),
-              Container(width: 38, height: 4, decoration: BoxDecoration(color: context.c.ink3, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: context.c.brand,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(child: Text(
-                      _userName.isNotEmpty ? _userName[0].toUpperCase() : 'T',
-                      style: AppTypography.dmSans(color: context.c.onBrand, fontWeight: FontWeight.w700, fontSize: 18),
-                    )),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(_userName, style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w800, color: context.c.ink), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      Text('Flettra Explorer', style: AppTypography.dmSans(fontSize: 12, color: context.c.ink3)),
-                    ]),
-                  ),
-                ]),
-              ),
-              const SizedBox(height: 16),
-              const Divider(height: 1),
-              ...[
-                _menuItem(Icons.home_rounded,           'Home',          () => Navigator.pop(context)),
-                _menuItem(Icons.directions_car_rounded, 'My Rides',      () => Navigator.pop(context)),
-                _menuItem(Icons.groups_rounded,         'Groups',        () => Navigator.pop(context)),
-                _menuItem(Icons.notifications_rounded,  'Notifications', () {
-                  Navigator.pop(context);
-                  Navigator.push(context, fadeThroughRoute(const NotificationsScreen()));
-                }),
-              ],
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _menuItem(IconData icon, String label, VoidCallback onTap) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-      leading: Container(
-        padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(color: context.c.brand.withOpacity(0.08), borderRadius: BorderRadius.circular(12)),
-        child: Icon(icon, color: context.c.brand, size: 18),
-      ),
-      title: Text(label, style: AppTypography.dmSans(fontSize: 14, fontWeight: FontWeight.w700, color: context.c.ink)),
-      trailing: Icon(Icons.arrow_forward_ios_rounded, size: 12, color: context.c.ink3),
-      onTap: onTap,
-    );
-  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1268,10 +1204,14 @@ String _firstName(Map<String, dynamic>? person) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _HeroRideCard extends StatelessWidget {
-  const _HeroRideCard({required this.ride, required this.onTap, this.distance});
+  const _HeroRideCard(
+      {required this.ride, required this.onTap, this.distance, this.heroTag});
 
   final dynamic ride;
   final VoidCallback onTap;
+
+  /// The cover's `Hero` tag, shared with the ride page it opens.
+  final String? heroTag;
 
   /// Where the ride starts from the rider: "In Chennai" or "12 km away".
   /// Null when not known.
@@ -1301,10 +1241,13 @@ class _HeroRideCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              LayoutBuilder(
-                builder: (context, box) => RideCover(
-                    ride: ride, width: box.maxWidth, height: box.maxHeight),
-              ),
+              LayoutBuilder(builder: (context, box) {
+                final cover = RideCover(
+                    ride: ride, width: box.maxWidth, height: box.maxHeight);
+                return heroTag == null
+                    ? cover
+                    : cardCoverHero(tag: heroTag!, child: cover);
+              }),
               if (distance != null)
                 Positioned(
                   top: AppSpacing.sm,
@@ -1354,7 +1297,7 @@ class _HeroRideCard extends StatelessWidget {
                         const SizedBox(width: AppSpacing.xs),
                         // A ride on the road has no seats to offer.
                         _isOngoing(ride)
-                            ? const OnRoadPill()
+                            ? OnRoadPill(text: rideOnRoadLabel(ride))
                             : _SeatsPill(seats: seats),
                       ],
                     ),
@@ -1558,13 +1501,13 @@ class _SeatsPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm - 1, vertical: AppSpacing.xs - 1),
       decoration: BoxDecoration(
-        color: full ? c.ink : c.surfaceRaised.withValues(alpha: 0.93),
+        color: full ? c.photoChip : c.surfaceRaised.withValues(alpha: 0.93),
         borderRadius: AppRadius.pillR,
       ),
       child: Text(
         full ? 'Full' : (seats == 1 ? '1 seat left' : '$seats seats left'),
         style: AppTypography.footnote.copyWith(
-            color: full ? c.onInk : c.ink, fontWeight: FontWeight.w600),
+            color: full ? c.onPhotoChip : c.ink, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -1723,7 +1666,10 @@ class _NextRideTicket extends StatelessWidget {
   static const double _notch = 16;
 
   String _when(DateTime date) {
-    if (_isOngoing(ride)) return 'On the road now';
+    if (_isOngoing(ride)) {
+      final label = rideOnRoadLabel(ride);
+      return label == OnRoadPill.label ? 'On the road now' : label;
+    }
     final days = DateUtils.dateOnly(date)
         .difference(DateUtils.dateOnly(DateTime.now()))
         .inDays;

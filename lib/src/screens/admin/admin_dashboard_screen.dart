@@ -8,6 +8,7 @@ import 'vendor_management_screen.dart';
 import 'ride_management_screen.dart';
 import 'user_management_screen.dart';
 import 'destination_management_screen.dart';
+import '../../widgets/motion.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -58,7 +59,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               await _authService.logout();
               if (mounted) {
                 Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  fadeThroughRoute(const LoginScreen(launch: true)),
                   (route) => false,
                 );
               }
@@ -67,10 +68,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: RefreshIndicator(
+      body: RouteRefresh(
         onRefresh: _loadStats,
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: BikeLoader())
             : SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
@@ -148,7 +149,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Icons.business_rounded,
                       context.c.ok,
                       () {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminVendorManagementScreen()));
+                        Navigator.push(context, fadeThroughRoute(const AdminVendorManagementScreen()));
                       },
                     ),
                     _buildModuleTile(
@@ -157,7 +158,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Icons.emoji_people_rounded,
                       const Color(0xFFF59E0B),
                       () {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminRideManagementScreen()));
+                        Navigator.push(context, fadeThroughRoute(const AdminRideManagementScreen()));
                       },
                     ),
                     _buildModuleTile(
@@ -166,7 +167,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Icons.person_search_rounded,
                       context.c.brand,
                       () {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminUserManagementScreen()));
+                        Navigator.push(context, fadeThroughRoute(const AdminUserManagementScreen()));
                       },
                     ),
                     _buildModuleTile(
@@ -175,7 +176,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Icons.map_rounded,
                       const Color(0xFF8B5CF6),
                       () {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminDestinationManagementScreen()));
+                        Navigator.push(context, fadeThroughRoute(const AdminDestinationManagementScreen()));
                       },
                     ),
                   ],

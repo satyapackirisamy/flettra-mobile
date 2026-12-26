@@ -8,6 +8,7 @@ import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
 import 'avatar.dart';
 import 'motion.dart';
+import 'skeleton.dart';
 
 /// What adding came to: riders who are now members, and riders put to the
 /// admin to approve.
@@ -107,18 +108,24 @@ class _AddMembersState extends State<_AddMembers> {
     }
   }
 
-  Future<void> _add() async {
-    if (_picked.isEmpty || _adding) return;
+  /// What the server said, held while the button shows its tick; the sheet
+  /// closes with it once the tick has been seen.
+  AddMembersResult? _result;
+
+  Future<bool> _add() async {
+    if (_picked.isEmpty || _adding) return false;
     setState(() => _adding = true);
     try {
       final data = (await _api.addGroupMembers(widget.groupId, _picked.toList())).data;
       final added = data is Map ? (data['added'] as List?)?.length ?? 0 : 0;
       final requested = data is Map ? (data['requested'] as List?)?.length ?? 0 : 0;
-      if (mounted) Navigator.pop(context, AddMembersResult(added: added, requested: requested));
+      _result = AddMembersResult(added: added, requested: requested);
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _adding = false);
       showError(context, "Couldn't add them. Try again.");
+      return false;
     }
   }
 
@@ -166,17 +173,14 @@ class _AddMembersState extends State<_AddMembers> {
                 const SizedBox(height: AppSpacing.xs),
                 Flexible(child: _list(context, shown)),
                 const SizedBox(height: AppSpacing.sm),
-                FilledButton(
-                  onPressed: count == 0 || _adding ? null : _add,
-                  child: _adding
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand),
-                        )
-                      : Text(count == 0
-                          ? 'Pick riders to add'
-                          : 'Add $count ${count == 1 ? 'rider' : 'riders'}'),
+                AnswerButton(
+                  label: 'Add $count ${count == 1 ? 'rider' : 'riders'}',
+                  disabledLabel: count == 0 ? 'Pick riders to add' : null,
+                  doneLabel: 'Added',
+                  onPressed: count == 0 ? null : _add,
+                  onDone: () {
+                    if (mounted) Navigator.pop(context, _result);
+                  },
                 ),
               ],
             ),
@@ -189,10 +193,7 @@ class _AddMembersState extends State<_AddMembers> {
   Widget _list(BuildContext context, List<Map> shown) {
     final c = context.c;
     if (_loading) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: c.brand)),
-      );
+      return const ListSkeleton(count: 4, avatarSize: 36);
     }
     if (_failed) {
       return _Note(

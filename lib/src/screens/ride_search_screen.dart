@@ -75,11 +75,18 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
     setState(() => _query = text);
   }
 
-  void _openRide(Object ride) {
+  /// Opens a ride's page, grown out of the card that was tapped ([from]).
+  void _openRide(Object ride,
+      {required BuildContext from, String? heroTag, double radius = AppRadius.sheet}) {
     _focus.unfocus();
+    final map = ride as Map;
     Navigator.push(
       context,
-      fadeThroughRoute(RideDetailsScreen(rideId: '${(ride as Map)['id']}')),
+      openCardRoute(
+        RideDetailsScreen(rideId: '${map['id']}', heroTag: heroTag, preview: map),
+        from: from,
+        radius: radius,
+      ),
     );
   }
 
@@ -246,20 +253,20 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
               decoration: BoxDecoration(
-                color: selected ? c.ink : c.surfaceRaised,
+                color: selected ? c.solid : c.surfaceRaised,
                 borderRadius: AppRadius.pillR,
-                border: Border.all(color: selected ? c.ink : c.rule),
+                border: Border.all(color: selected ? c.solid : c.rule),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(label,
                       style: AppTypography.callout.copyWith(
-                          color: selected ? c.onInk : c.ink2, fontWeight: FontWeight.w600)),
+                          color: selected ? c.onSolid : c.ink2, fontWeight: FontWeight.w600)),
                   const SizedBox(width: AppSpacing.xxs + 2),
                   Text('$count',
                       style: AppTypography.callout.copyWith(
-                          color: (selected ? c.onInk : c.ink3)
+                          color: (selected ? c.onSolid : c.ink3)
                               .withValues(alpha: selected ? 0.65 : 1))),
                 ],
               ),
@@ -283,13 +290,17 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
           padding: const EdgeInsets.only(bottom: AppSpacing.xs),
           child: FadeSlideIn(
             index: (i++).clamp(0, 8),
-            child: RideRow(
-              ride: hit.ride as Map,
-              query: _query,
-              distance: _whereOf(hit.ride, short: true),
-              mine: rideIsHostedBy(hit.ride, widget.myId),
-              onTap: () => _openRide(hit.ride),
-            ),
+            child: Builder(builder: (card) {
+              final tag = rideCoverHeroTag((hit.ride as Map)['id'], 'search-row');
+              return RideRow(
+                ride: hit.ride as Map,
+                query: _query,
+                distance: _whereOf(hit.ride, short: true),
+                mine: rideIsHostedBy(hit.ride, widget.myId),
+                heroTag: tag,
+                onTap: () => _openRide(hit.ride, from: card, heroTag: tag),
+              );
+            }),
           ),
         ));
       }
@@ -309,11 +320,14 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
         if (hits.isNotEmpty) {
           final best = hits.first;
           children.add(FadeSlideIn(
-            child: _BestMatch(
-              hit: best,
-              query: _query,
-              distance: _whereOf(best.ride, short: false),
-              onTap: () => _openRide(best.ride),
+            child: Builder(
+              builder: (card) => _BestMatch(
+                hit: best,
+                query: _query,
+                distance: _whereOf(best.ride, short: false),
+                onTap: () => _openRide(best.ride,
+                    from: card, radius: AppRadius.feature),
+              ),
             ),
           ));
 
@@ -542,7 +556,7 @@ class _BestMatch extends StatelessWidget {
     final seats = rideSeatsOpen(ride);
     final onRoad = rideIsOnRoad(ride);
     final price = ridePrice(ride);
-    final quiet = c.onInk.withValues(alpha: 0.68);
+    final quiet = c.onStrong.withValues(alpha: 0.68);
     // On the dark card the marker is the full lime with dark letters on it.
     final mark = c.highlight;
 
@@ -579,7 +593,7 @@ class _BestMatch extends StatelessWidget {
         child: ExcludeSemantics(
           child: Container(
             padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.featureR),
+            decoration: BoxDecoration(color: c.strong, borderRadius: AppRadius.featureR),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -595,7 +609,7 @@ class _BestMatch extends StatelessWidget {
                     ),
                     const Spacer(),
                     if (onRoad)
-                      const OnRoadPill()
+                      OnRoadPill(text: rideOnRoadLabel(ride))
                     else if (distance != null)
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -617,7 +631,7 @@ class _BestMatch extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text.rich(
-                            marked(title, AppTypography.title.copyWith(color: c.onInk)),
+                            marked(title, AppTypography.title.copyWith(color: c.onStrong)),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -644,7 +658,7 @@ class _BestMatch extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Divider(height: 1, thickness: 1, color: c.onInk.withValues(alpha: 0.16)),
+                Divider(height: 1, thickness: 1, color: c.onStrong.withValues(alpha: 0.16)),
                 const SizedBox(height: AppSpacing.sm),
                 Row(
                   children: [
@@ -660,7 +674,7 @@ class _BestMatch extends StatelessWidget {
                         TextSpan(
                           text: price > 0 ? '₹${formatRupees(ride['pricePerSeat'])}' : 'TBD',
                           style: AppTypography.bodyStrong
-                              .copyWith(color: c.onInk, fontWeight: FontWeight.w700),
+                              .copyWith(color: c.onStrong, fontWeight: FontWeight.w700),
                         ),
                         TextSpan(
                           text: '  ${ridePriceType(ride).tag}',
@@ -692,7 +706,7 @@ class _BestMatch extends StatelessWidget {
         const SizedBox(width: AppSpacing.xs),
         Expanded(
           child: Text.rich(
-            marked(place, AppTypography.callout.copyWith(color: c.onInk)),
+            marked(place, AppTypography.callout.copyWith(color: c.onStrong)),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

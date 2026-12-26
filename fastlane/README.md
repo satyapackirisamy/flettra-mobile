@@ -58,6 +58,14 @@ Build a signed App Store IPA. Uploads nothing. Pass archive:true when you will u
 
 Build and upload to TestFlight. Options: groups:"QA,Friends" notes:"What to test" external:true
 
+### ios distribute
+
+```sh
+[bundle exec] fastlane ios distribute
+```
+
+Send an uploaded build to external testers. Options: version:"1.0.15" build:26 groups:"Group" notes:"What to test"
+
 ### ios screenshots
 
 ```sh
@@ -65,6 +73,14 @@ Build and upload to TestFlight. Options: groups:"QA,Friends" notes:"What to test
 ```
 
 Replace the App Store screenshots with the PNGs in store/screenshots/ios-6.9. Submits nothing
+
+### ios notes
+
+```sh
+[bundle exec] fastlane ios notes
+```
+
+Set the App Store What's New text of the current pubspec version from store/ios/whats-new.txt. Creates the version if there is none to edit. Submits nothing
 
 ### ios submit
 

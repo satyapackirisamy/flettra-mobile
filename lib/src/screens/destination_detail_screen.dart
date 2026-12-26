@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../services/api_service.dart';
+import '../services/rides_changed.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -13,6 +14,7 @@ import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
+import '../widgets/skeleton.dart';
 import 'create_ride_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
@@ -63,11 +65,18 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    ridesChanged.addListener(_onRidesChanged);
     _load();
+  }
+
+  /// A ride changed somewhere else: refresh "Rides going here", quietly.
+  void _onRidesChanged() {
+    if (mounted) _load(quiet: true);
   }
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _scroll.dispose();
     super.dispose();
   }
@@ -273,8 +282,10 @@ class _DestinationDetailScreenState extends State<DestinationDetailScreen> {
         section(_Rides(
           rides: page.rides,
           more: page.ridesCount - page.rides.length,
-          onOpen: (ride) => Navigator.push(
-              context, fadeThroughRoute(RideDetailsScreen(rideId: ride.id))),
+          onOpen: (ride, row) => Navigator.push(
+              context,
+              openCardRoute(RideDetailsScreen(rideId: ride.id),
+                  from: row, radius: AppRadius.card)),
         )),
         if (page.photos.isNotEmpty) ...[
           section(const _SectionTitle('From riders')),
@@ -340,9 +351,9 @@ class _Hero extends StatelessWidget {
                 end: Alignment.bottomCenter,
                 stops: const [0, 0.35, 1],
                 colors: [
-                  c.ink.withValues(alpha: 0.35),
-                  c.ink.withValues(alpha: 0),
-                  c.ink.withValues(alpha: 0.82),
+                  c.photoChip.withValues(alpha: 0.35),
+                  c.photoChip.withValues(alpha: 0),
+                  c.photoChip.withValues(alpha: 0.82),
                 ],
               ),
             ),
@@ -389,12 +400,12 @@ class _Hero extends StatelessWidget {
                 Semantics(
                   header: true,
                   child: Text(name,
-                      style: AppTypography.hero.copyWith(color: c.onInk)),
+                      style: AppTypography.hero.copyWith(color: c.onPhotoChip)),
                 ),
                 if (whereLine.isNotEmpty)
                   Text(whereLine,
                       style: AppTypography.callout
-                          .copyWith(color: c.onInk.withValues(alpha: 0.86))),
+                          .copyWith(color: c.onPhotoChip.withValues(alpha: 0.86))),
               ],
             ),
           ),
@@ -509,12 +520,31 @@ class _Loading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxxl),
-      child: Center(
-        child: Semantics(
-          label: 'Loading',
-          child: CircularProgressIndicator(color: context.c.brand),
+    // The page's opening: a tagline, a paragraph, then a section of rows.
+    return Semantics(
+      label: 'Loading',
+      child: const Padding(
+        padding: EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.xl),
+        child: SkeletonGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonLine(widthFactor: 0.6, height: 18),
+              SizedBox(height: AppSpacing.sm),
+              SkeletonLine(),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonLine(),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonLine(widthFactor: 0.7),
+              SizedBox(height: AppSpacing.xl),
+              SkeletonLine(widthFactor: 0.35, height: 16),
+              SizedBox(height: AppSpacing.sm),
+              SkeletonBox(height: 64, radius: AppRadius.card),
+              SizedBox(height: AppSpacing.xs),
+              SkeletonBox(height: 64, radius: AppRadius.card),
+            ],
+          ),
         ),
       ),
     );
@@ -824,7 +854,8 @@ class _Rides extends StatelessWidget {
 
   /// Rides going beyond the ones listed here.
   final int more;
-  final void Function(PlaceRide ride) onOpen;
+  /// [row] is the tapped row's context: the ride page grows out of it.
+  final void Function(PlaceRide ride, BuildContext row) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -849,8 +880,8 @@ class _Rides extends StatelessWidget {
             if (i > 0) Divider(height: 1, thickness: 1, color: c.ruleSoft),
             Semantics(
               button: true,
-              child: Pressable(
-                onTap: () => onOpen(rides[i]),
+              child: Builder(builder: (row) => Pressable(
+                onTap: () => onOpen(rides[i], row),
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.sm),
                   child: Row(
@@ -898,7 +929,7 @@ class _Rides extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
+              )),
             ),
           ],
           if (more > 0) ...[
@@ -961,12 +992,12 @@ class _Photos extends StatelessWidget {
                     ),
                     if (last)
                       ColoredBox(
-                        color: c.ink.withValues(alpha: 0.55),
+                        color: c.photoChip.withValues(alpha: 0.55),
                         child: Center(
                           child: ExcludeSemantics(
                             child: Text('+$more',
                                 style: AppTypography.heading
-                                    .copyWith(color: c.onInk)),
+                                    .copyWith(color: c.onPhotoChip)),
                           ),
                         ),
                       ),

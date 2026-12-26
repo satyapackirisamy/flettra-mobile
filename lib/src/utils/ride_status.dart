@@ -11,10 +11,35 @@ bool rideIsOnRoad(dynamic ride) => const {
       'paused',
     }.contains(_statusOf(ride));
 
+/// Stopped for the night by the server: `paused` with `pauseReason`
+/// `day_end`. A paused ride with any other reason, or none, was paused by
+/// its host.
+bool rideIsResting(dynamic ride) =>
+    _statusOf(ride) == 'paused' &&
+    ride is Map &&
+    '${ride['pauseReason'] ?? ''}'.toLowerCase() == 'day_end';
+
+/// What a list or pill calls a ride on the road: "Resting" for the night,
+/// "Paused" by the host, else "On the road".
+String rideOnRoadLabel(dynamic ride) {
+  if (rideIsResting(ride)) return 'Resting';
+  if (_statusOf(ride) == 'paused') return 'Paused';
+  return 'On the road';
+}
+
 /// The ride is finished or was called off. It has no place in a list of rides
 /// to go on.
 bool rideIsOver(dynamic ride) =>
     const {'completed', 'cancelled', 'canceled'}.contains(_statusOf(ride));
+
+/// The host took the viewer off this ride (`removedFromRide`). A server that
+/// predates the field sends none: false.
+bool rideRemovedMe(dynamic ride) =>
+    ride is Map && ride['removedFromRide'] == true;
+
+/// The viewer left this ride and still has expenses in its sums (`youLeft`):
+/// it stays in their rides so they can settle. Missing counts as false.
+bool rideYouLeft(dynamic ride) => ride is Map && ride['youLeft'] == true;
 
 /// Joining is open only until a ride sets off.
 bool rideTakesRequests(dynamic ride) => !rideIsOnRoad(ride) && !rideIsOver(ride);

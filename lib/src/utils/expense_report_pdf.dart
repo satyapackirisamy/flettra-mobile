@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../services/api_settle.dart';
 import 'expenses.dart';
 import 'user_display.dart';
 
@@ -16,6 +17,7 @@ class ExpenseReport {
     required this.balances,
     required this.members,
     required this.madeAt,
+    this.settleUp,
   });
 
   /// The ride's own name, or its route when it has none.
@@ -27,7 +29,26 @@ class ExpenseReport {
   final Map<String, dynamic> balances;
   final List<TripMember> members;
   final DateTime madeAt;
+
+  /// Who pays whom, with what has been paid. Null when it could not be
+  /// loaded: the Settle up section is then left out rather than printing
+  /// debts that may already be paid.
+  final SettleUp? settleUp;
 }
+
+/// The Settle up table's rows: who pays whom, how much, and where it stands.
+List<List<String>> settleUpReportRows(SettleUp settle) => [
+      for (final t in settle.transfers)
+        [
+          '${t.from.fullName} → ${t.to.fullName}',
+          switch (t.status) {
+            TransferStatus.due => 'Owed',
+            TransferStatus.claimed => 'Marked paid, waiting for confirmation',
+            TransferStatus.settled => 'Settled',
+          },
+          rupees(t.amount),
+        ],
+    ];
 
 const _ink = PdfColor.fromInt(0xFF12140F);
 const _ink2 = PdfColor.fromInt(0xFF5C6156);
@@ -51,7 +72,7 @@ Future<Uint8List> buildExpenseReportPdf(
     theme: pw.ThemeData.withFont(base: regular, bold: bold),
   );
 
-  final settlements = settlementsOf(report.balances);
+  final settle = report.settleUp;
   final balanceRows = ((report.balances['balances'] as List?) ?? const []).whereType<Map>().toList();
   final categories = spendByCategory(report.expenses);
   final percents = wholePercents([for (final c in categories) c.amount]);
@@ -132,18 +153,17 @@ Future<Uint8List> buildExpenseReportPdf(
           figure('Expenses', '${expenses.length}', last: true),
         ]),
 
-        heading('Settle up'),
-        if (settlements.isEmpty)
-          pw.Text('Everyone is settled. Nobody owes anything.',
-              style: const pw.TextStyle(fontSize: 9.5, color: _ink2))
-        else
-          table(
-            ['Who pays whom', 'Amount'],
-            [
-              for (final s in settlements) ['${s.from} → ${s.to}', rupees(s.amount)],
-            ],
-            right: {1},
-          ),
+        if (settle != null) ...[
+          heading('Settle up'),
+          if (settle.transfers.isEmpty)
+            pw.Text('Nobody owes anybody on this trip.', style: const pw.TextStyle(fontSize: 9.5, color: _ink2))
+          else
+            table(
+              ['Who pays whom', 'Status', 'Amount'],
+              settleUpReportRows(settle),
+              right: {2},
+            ),
+        ],
 
         heading('Who paid'),
         table(

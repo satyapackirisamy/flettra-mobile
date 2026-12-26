@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../services/api_settle.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -16,7 +17,6 @@ import '../utils/expenses.dart';
 import '../utils/share_sheet.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/motion.dart';
-import 'expenses_screen.dart' show SettleUpCard;
 
 /// Where a trip's money went: by category, by rider and by day, and the
 /// payments that settle it. Opened from the expenses screen with what that
@@ -28,12 +28,22 @@ class ExpenseAnalyticsScreen extends StatefulWidget {
     required this.expenses,
     required this.balances,
     required this.members,
+    this.onSettleUp,
+    this.loadSettleUp,
   });
 
   final Map<String, dynamic> ride;
   final List<dynamic> expenses;
   final Map<String, dynamic> balances;
   final List<TripMember> members;
+
+  /// Opens the settle-up screen, which is where who-owes-whom lives. Null
+  /// hides the row (riders not on the trip).
+  final VoidCallback? onSettleUp;
+
+  /// Fetches who pays whom for the PDF. Null, or an answer of null, leaves
+  /// the PDF's Settle up section out.
+  final Future<SettleUp?> Function()? loadSettleUp;
 
   @override
   State<ExpenseAnalyticsScreen> createState() => _ExpenseAnalyticsScreenState();
@@ -59,6 +69,12 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     final origin = shareOriginOf(button);
     setState(() => _exporting = true);
     try {
+      SettleUp? settle;
+      try {
+        settle = await widget.loadSettleUp?.call();
+      } catch (_) {
+        settle = null;
+      }
       final bytes = await buildExpenseReportPdf(
         ExpenseReport(
           tripName: _tripName,
@@ -67,6 +83,7 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
           balances: widget.balances,
           members: widget.members,
           madeAt: DateTime.now(),
+          settleUp: settle,
         ),
         regular: pw.Font.ttf(await rootBundle.load('assets/fonts/DMSans-Regular.ttf')),
         bold: pw.Font.ttf(await rootBundle.load('assets/fonts/DMSans-Bold.ttf')),
@@ -92,7 +109,6 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     final total = amountOf(widget.balances['total']);
     final categories = spendByCategory(widget.expenses);
     final days = spendByDay(widget.expenses);
-    final settlements = settlementsOf(widget.balances);
     final riders = ((widget.balances['balances'] as List?) ?? const []).whereType<Map>().toList()
       ..sort((a, b) => amountOf(b['paid']).compareTo(amountOf(a['paid'])));
 
@@ -110,17 +126,7 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
       if (categories.isNotEmpty) _Card(title: 'Where it went', child: _CategoryChart(categories: categories, total: total)),
       if (riders.isNotEmpty) _Card(title: 'Who paid', child: _WhoPaid(riders: riders)),
       if (days.length > 1) _Card(title: 'Day by day', child: _DayBars(days: days)),
-      if (settlements.isNotEmpty)
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              child: Text('Settle up', style: AppTypography.heading.copyWith(color: c.ink)),
-            ),
-            SettleUpCard(settlements: settlements),
-          ],
-        ),
+      if (widget.onSettleUp != null && riders.isNotEmpty) _SettleUpLink(onTap: widget.onSettleUp!),
     ];
 
     return Scaffold(
@@ -592,6 +598,50 @@ class _DayBars extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Settle up": who pays whom lives on its own screen, so there is one
+/// version of it.
+class _SettleUpLink extends StatelessWidget {
+  const _SettleUpLink({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Settle up',
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        scale: 0.985,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+          decoration: BoxDecoration(color: c.surfaceSunken, borderRadius: AppRadius.cardR),
+          child: Row(
+            children: [
+              Icon(Icons.handshake_outlined, size: 20, color: c.ink),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Settle up', style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    Text('See who pays whom, and mark payments',
+                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: c.ink3),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../services/api_settle.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
@@ -10,6 +11,7 @@ import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/voice_expense_sheet.dart';
 import 'expense_analytics_screen.dart';
+import 'settle_up_screen.dart';
 
 /// A trip's shared expenses: what was spent, who paid, and who pays whom to
 /// settle up.
@@ -20,6 +22,7 @@ class ExpensesScreen extends StatefulWidget {
     required this.rideId,
     required this.myId,
     required this.canEdit,
+    this.canSettle,
   });
 
   final Map<String, dynamic> ride;
@@ -30,6 +33,11 @@ class ExpensesScreen extends StatefulWidget {
 
   /// False once the rider can only look: they are not on the trip.
   final bool canEdit;
+
+  /// Whether Settle up is offered. Null follows [canEdit]. True with
+  /// [canEdit] false is a rider who left the trip with expenses still in its
+  /// sums: they add nothing more, and can still see and pay what they owe.
+  final bool? canSettle;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -42,7 +50,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   bool _isLoading = true;
   bool _failed = false;
 
+  /// Who owes whom, from the settle-up endpoint. Null until it answers (or
+  /// when it could not); the expenses still show either way.
+  SettleUp? _settle;
+
   late final List<TripMember> _members = tripMembersOf(widget.ride);
+
+  bool get _canSettle => widget.canSettle ?? widget.canEdit;
 
   @override
   void initState() {
@@ -65,6 +79,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         _isLoading = false;
         _failed = false;
       });
+      _loadSettleUp();
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -73,6 +88,45 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         });
       }
     }
+  }
+
+  Future<void> _loadSettleUp() async {
+    try {
+      final settle = await _api.getSettleUp(widget.rideId);
+      if (mounted) setState(() => _settle = settle);
+    } catch (_) {
+      // The settle-up row still opens the screen, which says what went wrong.
+    }
+  }
+
+  Future<SettleUp?> _freshSettleUp() async {
+    try {
+      return await _api.getSettleUp(widget.rideId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String get _rideName {
+    final name = '${widget.ride['name'] ?? ''}'.trim();
+    if (name.isNotEmpty) return name;
+    final from = '${widget.ride['origin'] ?? ''}'.split(',').first.trim();
+    final to = '${widget.ride['destination'] ?? ''}'.split(',').first.trim();
+    if (from.isEmpty || to.isEmpty) return '$from$to';
+    return '$from to $to';
+  }
+
+  Future<void> _openSettleUp() async {
+    await Navigator.push(
+      context,
+      fadeThroughRoute(SettleUpScreen(
+        rideId: widget.rideId,
+        myId: widget.myId,
+        rideName: _rideName,
+        api: _api,
+      )),
+    );
+    if (mounted) _loadSettleUp();
   }
 
   Future<void> _add({ExpenseDraft? draft}) async {
@@ -120,6 +174,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         expenses: _expenses,
         balances: _balances ?? const {},
         members: _members,
+        onSettleUp: _canSettle ? _openSettleUp : null,
+        loadSettleUp: _canSettle ? _freshSettleUp : null,
       )),
     );
   }
@@ -146,8 +202,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             _RoundAction(
               icon: Icons.mic_rounded,
               label: 'Add an expense by voice',
-              fill: c.ink,
-              ink: Theme.of(context).brightness == Brightness.light ? c.highlight : c.onInk,
+              fill: c.strong,
+              ink: c.highlight,
               onTap: _speak,
             ),
             _RoundAction(
@@ -161,25 +217,29 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ],
         ],
       ),
-      body: _isLoading
-          ? const Padding(
-              padding: EdgeInsets.only(top: AppSpacing.md),
-              child: ListSkeleton(count: 4),
-            )
-          : RefreshIndicator(
-              onRefresh: () => _load(showSkeleton: false),
-              color: c.brand,
-              backgroundColor: c.surfaceRaised,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xxxl),
-                children: [
-                  _totalCard(context),
-                  if (_failed) _notice(context, "Couldn't load the expenses. Pull down to try again."),
-                  ..._settleUp(context),
-                  ..._list(context),
-                ],
+      body: StateSwitcher(
+        child: _isLoading
+            ? const Padding(
+                key: ValueKey('loading'),
+                padding: EdgeInsets.only(top: AppSpacing.md),
+                child: ListSkeleton(count: 4),
+              )
+            : RouteRefresh(
+                key: const ValueKey('content'),
+                onRefresh: () => _load(showSkeleton: false),
+                color: c.brand,
+                backgroundColor: c.surfaceRaised,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xxxl),
+                  children: [
+                    _totalCard(context),
+                    if (_failed) _notice(context, "Couldn't load the expenses. Pull down to try again."),
+                    ..._settleUp(context),
+                    ..._list(context),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -272,13 +332,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         child: Text(text, style: AppTypography.callout.copyWith(color: context.c.ink2)),
       );
 
+  /// One way into the settle-up screen, which is where who-owes-whom lives:
+  /// what each rider pays, what has been paid, and the buttons to pay.
   List<Widget> _settleUp(BuildContext context) {
-    final settlements = settlementsOf(_balances);
-    if (settlements.isEmpty) return const [];
+    if (_expenses.isEmpty || !_canSettle) return const [];
     return [
-      const SizedBox(height: AppSpacing.xl),
-      const _SectionTitle('Settle up'),
-      SettleUpCard(settlements: settlements),
+      const SizedBox(height: AppSpacing.md),
+      SettleUpEntry(settle: _settle, onTap: _openSettleUp),
     ];
   }
 
@@ -464,45 +524,68 @@ class _ExpenseRow extends StatelessWidget {
   }
 }
 
-/// Who pays whom, one line each: "Gowtham → Karthik  ₹1,000".
-class SettleUpCard extends StatelessWidget {
-  const SettleUpCard({super.key, required this.settlements});
+/// "Settle up · You owe ₹1,240": the row on the expenses screen that opens
+/// the settle-up screen.
+class SettleUpEntry extends StatelessWidget {
+  const SettleUpEntry({super.key, required this.settle, required this.onTap});
 
-  final List<Settlement> settlements;
+  /// Null while it loads, or when it could not.
+  final SettleUp? settle;
+  final VoidCallback onTap;
+
+  /// The line under "Settle up".
+  static String lineFor(SettleUp? settle) {
+    if (settle == null) return 'See who pays whom, and mark payments';
+    if (settle.youOwe > 0) return 'You owe ${rupees(settle.youOwe)}';
+    if (settle.owedToYou > 0) return 'You are owed ${rupees(settle.owedToYou)}';
+    if (settle.totalCount == 0) return 'Nobody owes anybody yet';
+    if (settle.settledCount >= settle.totalCount) return 'All settled';
+    return '${settle.settledCount} of ${settle.totalCount} payments settled';
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xxs),
-      decoration: BoxDecoration(
-        color: c.surfaceSunken,
-        borderRadius: AppRadius.cardR,
-      ),
-      child: Column(
-        children: [
-          for (var i = 0; i < settlements.length; i++)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-              decoration: BoxDecoration(
-                border: i == settlements.length - 1 ? null : Border(bottom: BorderSide(color: c.rule)),
+    final line = lineFor(settle);
+    return Semantics(
+      button: true,
+      label: 'Settle up, $line',
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        scale: 0.985,
+        child: Container(
+          key: const Key('settle-up-entry'),
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: c.surfaceRaised,
+            borderRadius: AppRadius.cardR,
+            border: Border.all(color: c.rule),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: c.surfaceSunken, shape: BoxShape.circle),
+                child: Icon(Icons.handshake_outlined, size: 20, color: c.ink),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      settlements[i].who,
-                      style: AppTypography.body.copyWith(color: c.ink),
-                    ),
-                  ),
-                  Text(
-                    rupees(settlements[i].amount),
-                    style: AppTypography.bodyStrong.copyWith(color: c.ink),
-                  ),
-                ],
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Settle up', style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                    const SizedBox(height: 2),
+                    Text(line, style: AppTypography.footnote.copyWith(color: c.ink2)),
+                  ],
+                ),
               ),
-            ),
-        ],
+              Icon(Icons.chevron_right_rounded, color: c.ink3),
+            ],
+          ),
+        ),
       ),
     );
   }

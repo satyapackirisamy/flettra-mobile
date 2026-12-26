@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
 import '../widgets/avatar.dart';
 import '../widgets/location_picker_sheet.dart';
+import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
 
 class CreatePostScreen extends StatefulWidget {
@@ -78,6 +79,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
         if (_location != null) 'locationName': _location,
       });
+      Haptic.success();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -128,8 +130,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 : AnimatedOpacity(
                     opacity: _canPost ? 1.0 : 0.45,
                     duration: const Duration(milliseconds: 200),
-                    child: GestureDetector(
+                    child: Pressable(
                       onTap: _canPost ? _submitPost : null,
+                      haptic: false,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
                         decoration: BoxDecoration(
@@ -146,7 +149,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, color: Colors.grey[100]),
+          child: Divider(height: 1, color: context.c.rule),
         ),
       ),
       body: Column(
@@ -248,7 +251,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           Container(
             decoration: BoxDecoration(
               color: context.c.surfaceRaised,
-              border: Border(top: BorderSide(color: Colors.grey[100]!)),
+              border: Border(top: BorderSide(color: context.c.rule)),
             ),
             padding: EdgeInsets.only(
               left: 16, right: 16, top: 10,
@@ -334,7 +337,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             if (!snap.hasData) {
               return Container(
                 width: width, height: height,
-                color: Colors.grey[100],
+                color: context.c.surfaceSunken,
                 child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
               );
             }
