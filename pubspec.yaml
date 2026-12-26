@@ -53,6 +53,11 @@ dependencies:
   record: ^6.2.1
   just_audio: ^0.10.6
   audio_session: ^0.2.4
+  # Quick signals on a live ride are read aloud ("Arjun says fuel stop") in
+  # the phone's own voice. It only plays sound: no permission on either
+  # platform. Android needs the TTS service named under <queries> in the
+  # manifest to find the phone's voice.
+  flutter_tts: ^4.2.5
 
 dev_dependencies:
   flutter_test:

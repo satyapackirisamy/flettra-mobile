@@ -28,8 +28,8 @@ enum PushDestination {
   /// The buddy list, where requests are answered.
   buddies,
 
-  /// A ride's full live map; the id is the ride. For an SOS, and for a
-  /// hazard reported on the road ahead.
+  /// A ride's full live map; the id is the ride. For an SOS, for a hazard
+  /// reported on the road ahead, and for a quick signal.
   liveMap,
 
   /// A ride's settle-up screen: who owes whom, and the Confirm button.
@@ -88,6 +88,10 @@ const String passportStampType = 'passport_stamp';
 /// related id is the ride.
 const String rideHazardType = 'ride_hazard';
 
+/// A quick signal ("Fuel stop", "Regroup") from someone on the same ride.
+/// Its related id is the ride. It has no row in the notification list.
+const String rideSignalType = 'ride_signal';
+
 /// Maps the `data` block of a push to the screen it should open.
 ///
 /// Chat pushes carry exactly one of `buddyId`, `rideId` or `groupId`. Every
@@ -116,8 +120,9 @@ PushTarget pushTargetFor(Map<String, dynamic> data) {
   }
 
   // A hazard reported on the road ahead opens that ride's live map, where
-  // its marker is. A `rideId` in the data must not turn it into a chat.
-  if (kind == rideHazardType) {
+  // its marker is; a quick signal opens it too, where its banner is. A
+  // `rideId` in the data must not turn either into a chat.
+  if (kind == rideHazardType || kind == rideSignalType) {
     final ride = read('relatedId') ?? read('rideId');
     return ride == null
         ? const PushTarget(PushDestination.none)

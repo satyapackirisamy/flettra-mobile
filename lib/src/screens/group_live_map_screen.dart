@@ -10,12 +10,15 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../services/api_hazards.dart';
 import '../services/api_service.dart';
+import '../services/api_signals.dart';
 import '../services/auth_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
 import '../services/ride_hazards.dart';
 import '../services/ride_talk.dart';
+import '../services/signal_feed.dart';
+import '../services/signal_speech.dart';
 import '../widgets/avatar.dart';
 import '../widgets/live/film_map.dart';
 import '../widgets/live/hazard_card.dart';
@@ -28,6 +31,8 @@ import '../widgets/live/map_look_sheet.dart';
 import '../widgets/live/pin_glide.dart';
 import '../widgets/live/poi_pin.dart';
 import '../widgets/live/ride_chat_page.dart';
+import '../widgets/live/signal_banner.dart';
+import '../widgets/live/signal_sheet.dart';
 import '../widgets/live/sos_sheet.dart';
 import '../widgets/live/talk_ring_pin.dart';
 import '../widgets/ride_talk/ride_talk_pill.dart';
@@ -37,6 +42,7 @@ import '../utils/live_route.dart';
 import '../utils/ride_schedule.dart';
 import '../utils/ride_talk_models.dart';
 import '../utils/road_hazard.dart';
+import '../utils/signal_models.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/user_display.dart';
 import '../utils/map_view_pref.dart';
@@ -75,6 +81,16 @@ class GroupLiveMapScreen extends StatefulWidget {
   /// For tests; the app's ride talk otherwise.
   final RideTalk? talk;
 
+  /// For tests; the real quick signal calls otherwise.
+  final SignalApi? signalApi;
+
+  /// For tests; the app's own reading aloud otherwise.
+  final SignalSpeech? signalSpeech;
+
+  /// For tests; the phone's clock otherwise. The quick signals keep time by
+  /// it: a banner's minute, and "2 min ago".
+  final DateTime Function()? signalClock;
+
   const GroupLiveMapScreen({
     super.key,
     required this.rideId,
@@ -88,6 +104,9 @@ class GroupLiveMapScreen extends StatefulWidget {
     this.sosActions,
     this.hazardApi,
     this.talk,
+    this.signalApi,
+    this.signalSpeech,
+    this.signalClock,
   });
 
   /// Off in widget tests, where Google's map cannot be drawn: a plain
@@ -120,6 +139,18 @@ class GroupLiveMapScreen extends StatefulWidget {
   static void debugTapHazard(String hazardId) {
     for (final s in _open.toList()) {
       if (s.mounted) s._selectHazard(hazardId);
+    }
+  }
+
+  /// A `rideSignal` or `rideSignalAck` as the ride's live room would send
+  /// it, for widget tests: there is no socket there.
+  @visibleForTesting
+  static void debugReceiveSignal(String event, dynamic data) {
+    for (final s in _open.toList()) {
+      if (!s.mounted) continue;
+      event == 'rideSignalAck'
+          ? s._signals?.receiveAck(data)
+          : s._signals?.receive(data);
     }
   }
 
@@ -474,6 +505,78 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   }
 
 
+  // ── Quick signals ─────────────────────────────────────────────────────────
+
+  /// "Fuel stop", "Regroup" and the rest, for the people on a ride that is
+  /// on the road: moving, or paused on the way. Null otherwise.
+  RideSignalFeed? _signals;
+  late final SignalSpeech _speech = widget.signalSpeech ?? SignalSpeech.instance;
+
+  static const Set<String> _onTheRoad = {'ongoing', 'paused'};
+
+  bool get _signalsOn =>
+      _ride != null && _isMember && _onTheRoad.contains(_status);
+
+  /// Brings the signals up when the ride is on the road, and puts them away
+  /// when it is not.
+  void _syncSignals() {
+    if (!mounted) return;
+    final feed = _signals;
+    if (_signalsOn && feed == null) {
+      _signals = RideSignalFeed(
+        rideId: widget.rideId,
+        api: widget.signalApi,
+        clock: widget.signalClock,
+        position: () => _mine ? _session.myPosition : null,
+        onFresh: _saySignal,
+      )..addListener(_onSignals);
+      unawaited(_signals!.refresh());
+      setState(() {});
+    } else if (!_signalsOn && feed != null) {
+      _signals = null;
+      feed
+        ..removeListener(_onSignals)
+        ..dispose();
+      setState(() {});
+    }
+  }
+
+  void _onSignals() {
+    if (mounted) setState(() {});
+  }
+
+  /// "Arjun says fuel stop", once. A screen reader announces the banner
+  /// itself, so the phone's voice stays out of its way.
+  void _saySignal(RideSignal signal) {
+    if (!mounted) return;
+    unawaited(_speech.sayOnce(
+      signal.id,
+      signal.kind.spoken(signal.senderName),
+      screenReader: MediaQuery.accessibleNavigationOf(context),
+    ));
+  }
+
+  /// Where the sender is now, else where they sent it from.
+  LivePoint? _signalPoint(RideSignal signal) =>
+      _members[signal.senderId]?.point ?? signal.position;
+
+  /// "Show on map" on a signal.
+  void _showSignal(RideSignal signal) {
+    final at = _signalPoint(signal);
+    if (at == null) return;
+    _mapController
+        ?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(at.lat, at.lng), 15));
+    if (_members.containsKey(signal.senderId)) {
+      setState(() => _selectedMemberId = signal.senderId);
+    }
+  }
+
+  void _openSignals() {
+    final feed = _signals;
+    if (feed == null) return;
+    showSignalSheet(context, feed: feed, speech: widget.signalSpeech);
+  }
+
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   /// The map runs the live ride: I am on it and it is moving. Anything else
@@ -672,6 +775,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     _rebuildMarkers();
     _followStatus();
     _syncHazards();
+    _syncSignals();
   }
 
   /// Live while the ride moves and I am on it; read-only otherwise. Runs on
@@ -708,6 +812,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       setState(() {});
     }
     _ensureOwnHazards();
+    _syncSignals();
   }
 
   /// Reads the ride again, in the background: a ride handed in may be old.
@@ -723,6 +828,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       if (status.isNotEmpty) _session.noteStatus(widget.rideId, status);
       _followStatus();
       _syncHazards();
+      _syncSignals();
     } catch (_) {
       // Offline: keep what the map has.
     } finally {
@@ -741,12 +847,22 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     var connectedBefore = false;
     live.socket.on('connect', (_) {
       live.socket.emit('joinRideLive', widget.rideId);
-      // Back after a gap: hazards reported meanwhile were missed.
-      if (connectedBefore && mounted) unawaited(_hazardStore?.refresh());
+      // Back after a gap: hazards reported meanwhile were missed, and
+      // signals sent meanwhile too.
+      if (connectedBefore && mounted) {
+        unawaited(_hazardStore?.refresh());
+        unawaited(_signals?.refresh());
+      }
       connectedBefore = true;
     });
     live.socket.on('roadHazard', (data) {
       if (mounted) _hazardStore?.receive(data);
+    });
+    live.socket.on('rideSignal', (data) {
+      if (mounted) _signals?.receive(data);
+    });
+    live.socket.on('rideSignalAck', (data) {
+      if (mounted) _signals?.receiveAck(data);
     });
     live.socket.on('rideStatus', (data) {
       if (!mounted || data is! Map) return;
@@ -758,7 +874,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     });
     live.leaveWhileAway(onBack: () {
       _reread();
-      if (mounted) unawaited(_hazardStore?.refresh());
+      if (mounted) {
+        unawaited(_hazardStore?.refresh());
+        unawaited(_signals?.refresh());
+      }
     });
     live.start();
   }
@@ -1153,7 +1272,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
 
   /// Back to the front: reports made while the app was away are read again.
   /// The session does the same for its own; the short gap keeps it to one.
-  void _onResume() => unawaited(_hazardStore?.refreshIfStale());
+  void _onResume() {
+    unawaited(_hazardStore?.refreshIfStale());
+    unawaited(_signals?.refresh());
+  }
 
   /// The layers button: dark map, light map or satellite.
   Future<void> _chooseLook() async {
@@ -1174,6 +1296,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     _lifecycle.dispose();
     _ownHazards?.removeListener(_onHazards);
     _ownHazards?.dispose();
+    _signals?.removeListener(_onSignals);
+    _signals?.dispose();
     _tick?.cancel();
     GroupLiveMapScreen._open.remove(this);
     _session.removeListener(_onSession);
@@ -1233,6 +1357,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     final hazardAhead =
         _mine && hazards != null && !placing ? _session.hazardAhead : null;
     final reduced = prefersReducedMotion(context);
+    final signals = placing ? null : _signals;
+    final signal = signals?.banner;
     _measurePanel();
     final look = _look;
     // On a live ride of mine the road behind me glows and the road ahead is
@@ -1441,6 +1567,39 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                       onDismiss: () => _session.dismissSos(sos.first),
                     ),
                   ],
+                  // A quick signal from someone on the ride. A newer one
+                  // takes its place.
+                  AnimatedSwitcher(
+                    duration: reduced ? Duration.zero : AppDuration.base,
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SizeTransition(
+                          sizeFactor: animation,
+                          axisAlignment: -1,
+                          child: child),
+                    ),
+                    child: signal == null
+                        ? const SizedBox(width: double.infinity)
+                        : Padding(
+                            key: ValueKey('signal-${signal.id}'),
+                            padding: const EdgeInsets.only(top: AppSpacing.xs),
+                            child: SignalBanner(
+                              signal: signal,
+                              now: signals?.now,
+                              where: signalWhere(
+                                me: _mine ? _session.myPosition : null,
+                                sender: _signalPoint(signal),
+                                line: route,
+                              ),
+                              onGotIt: () => signals?.gotIt(signal.id),
+                              onShow: _signalPoint(signal) == null
+                                  ? null
+                                  : () => _showSignal(signal),
+                            ),
+                          ),
+                  ),
                   if (hazardAhead != null &&
                       hazardAhead.hazard.id != _selectedHazardId) ...[
                     const SizedBox(height: AppSpacing.xs),
@@ -1519,13 +1678,17 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                     ),
                   ),
                 ),
-                if (hazards != null && !placing) ...[
+                if ((hazards != null || signals != null) && !placing) ...[
                   const SizedBox(height: AppSpacing.xs),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(end: AppSpacing.md),
-                      child: _ReportButton(onTap: _openReport),
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                    child: Row(
+                      children: [
+                        if (signals != null) _SignalButton(onTap: _openSignals),
+                        const Spacer(),
+                        if (hazards != null) _ReportButton(onTap: _openReport),
+                      ],
                     ),
                   ),
                 ],
@@ -2293,6 +2456,50 @@ class _SosButton extends StatelessWidget {
           child: Text('SOS',
               style: AppTypography.callout
                   .copyWith(color: c.onInk, fontWeight: FontWeight.w800)),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Signal": the dark button over the map that opens "Signal the group".
+class _SignalButton extends StatelessWidget {
+  const _SignalButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Signal the group',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const Key('live-signal-button'),
+        onTap: onTap,
+        scale: 0.94,
+        child: Container(
+          height: AppTouch.min,
+          padding: const EdgeInsetsDirectional.only(
+              start: AppSpacing.sm, end: AppSpacing.md),
+          decoration: BoxDecoration(
+            color: c.strong,
+            borderRadius: AppRadius.pillR,
+            boxShadow: [
+              BoxShadow(color: c.scrim.withValues(alpha: 0.22), blurRadius: 12),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.campaign_rounded, size: 20, color: c.highlight),
+              const SizedBox(width: AppSpacing.xxs + 2),
+              Text('Signal',
+                  style: AppTypography.callout
+                      .copyWith(color: c.onStrong, fontWeight: FontWeight.w700)),
+            ],
+          ),
         ),
       ),
     );

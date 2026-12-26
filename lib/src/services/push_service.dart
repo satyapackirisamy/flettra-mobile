@@ -17,12 +17,14 @@ import '../screens/ride_details_screen.dart';
 import '../screens/settle_up_screen.dart';
 import '../utils/push_routing.dart';
 import '../utils/push_tap_queue.dart';
+import '../utils/signal_models.dart';
 import '../widgets/group_chat_page.dart';
 import '../widgets/motion.dart';
 import '../screens/group_live_map_screen.dart';
 import 'api_service.dart';
 import 'live_ride_session.dart';
 import 'notification_service.dart';
+import 'signal_speech.dart';
 
 /// Push notifications: this phone's registration with the server, the banner
 /// shown while the app is open, and where a tapped notification leads.
@@ -187,7 +189,23 @@ class PushService {
     // A ride started, paused, finished or was called off: the live ride may
     // need to start or stop. This is how it hears without polling.
     final type = message.data['type']?.toString() ?? '';
-    if (type.startsWith('ride_') && type != 'ride_sos') {
+    if (type == rideSignalType) {
+      // A quick signal changes nothing about the ride. The ride's map, when
+      // it is the page in front, shows its own banner; anywhere else in the
+      // app it is this banner, and it is said aloud once (the map and this
+      // never both say it).
+      final rideId = message.data['relatedId']?.toString() ?? '';
+      if (GroupLiveMapScreen.isOnTop(rideId)) return;
+      final line = signalSpokenFor(message.data);
+      if (line != null) {
+        unawaited(SignalSpeech.instance.sayOnce(
+          message.data['signalId']?.toString() ?? '',
+          line,
+          screenReader: WidgetsBinding.instance.platformDispatcher
+              .accessibilityFeatures.accessibleNavigation,
+        ));
+      }
+    } else if (type.startsWith('ride_') && type != 'ride_sos') {
       unawaited(LiveRideSession.instance.refresh());
     }
     final overlay = _navigatorKey?.currentState?.overlay;
