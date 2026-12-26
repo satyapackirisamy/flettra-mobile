@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 // Its socket's onConnect is an extension that comes with this import.
 import 'package:socket_io_client/socket_io_client.dart';
 
+import '../utils/car_ride.dart';
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
 import '../utils/road_hazard.dart';
@@ -297,6 +298,10 @@ enum LiveSharing {
   /// [LiveRideSession.stillAfter]: nothing is sent until they move or tap
   /// "Share now". The position stream stays open to notice the move.
   asleep,
+
+  /// The ride does not use anyone's position: a car trip. The phone's
+  /// location is never read for it and nothing is sent.
+  notUsed,
 }
 
 /// What `POST /rides/:id/rest/end` came to.
@@ -635,10 +640,16 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// What the rider's own sharing amounts to. "On" only while a position can
   /// actually reach the server.
-  LiveSharing get sharing =>
-      _sharing == LiveSharing.on && _channel == null
-          ? (_connecting ? LiveSharing.checking : LiveSharing.offline)
-          : _sharing;
+  /// Whether the active ride shows where its riders are. A car trip does
+  /// not: its map is the route, hazards and weather only.
+  bool get sharesPositions => ridesWithLivePositions(_ride);
+
+  LiveSharing get sharing {
+    if (_rideId != null && !sharesPositions) return LiveSharing.notUsed;
+    return _sharing == LiveSharing.on && _channel == null
+        ? (_connecting ? LiveSharing.checking : LiveSharing.offline)
+        : _sharing;
+  }
 
   /// My own last fix with its time, for an SOS that must not pass an old
   /// position off as current.
@@ -1208,6 +1219,12 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _startLocation(int gen, {bool askFirst = false}) async {
     final id = _rideId;
     if (id == null) return;
+    // A car trip: the phone's location is never asked for or read.
+    if (!sharesPositions) {
+      _stopLocation();
+      _setSharing(LiveSharing.notUsed);
+      return;
+    }
     await _loadOff();
     if (gen != _gen) return;
     if (_sharingOff.contains(id)) {
@@ -1357,7 +1374,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   void _send(LiveFix f) {
     final id = _rideId;
     final ch = _channel;
-    if (id == null || ch == null) return;
+    if (id == null || ch == null || !sharesPositions) return;
     ch.emit('updateMemberLocation', {'rideId': id, 'lat': f.lat, 'lng': f.lng});
     _lastSentFix = (lat: f.lat, lng: f.lng, at: _clock());
   }
@@ -1383,6 +1400,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   /// asking cannot help. Only ever called from a rider's tap. True once
   /// sharing.
   Future<bool> turnOnLocation() async {
+    if (!sharesPositions) return false;
     final id = _rideId;
     if (id != null && _sharingOff.remove(id)) _saveOff();
     var access = await _safe(_location.access);
@@ -1477,6 +1495,11 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> askFromMap() async {
     final id = _rideId;
     if (id == null || _sharingOff.contains(id)) return;
+    // A car trip: nothing to ask. The phone's location is not used.
+    if (!sharesPositions) {
+      await _startLocation(_gen);
+      return;
+    }
     if (await _safe(_location.access) == LiveLocationAccess.denied) {
       await _startLocation(_gen, askFirst: true);
     } else {
@@ -1496,7 +1519,7 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   /// The "Share my location" switch for the active ride.
   Future<void> setSharing(bool on) async {
     final id = _rideId;
-    if (id == null) return;
+    if (id == null || !sharesPositions) return;
     if (on) {
       await turnOnLocation();
       return;
@@ -1521,7 +1544,8 @@ class LiveRideSession extends ChangeNotifier with WidgetsBindingObserver {
   // ── From the server ──────────────────────────────────────────────────────
 
   void _onLocations(dynamic data) {
-    if (data is! List) return;
+    // A car trip shows nobody's position, even one an older app still sends.
+    if (data is! List || !sharesPositions) return;
     final now = _clock();
     final entries = <Map>[for (final e in data) if (e is Map && e['userId'] != null) e];
 

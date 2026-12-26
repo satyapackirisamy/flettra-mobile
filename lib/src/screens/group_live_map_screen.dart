@@ -37,6 +37,7 @@ import '../widgets/live/sos_sheet.dart';
 import '../widgets/live/talk_ring_pin.dart';
 import '../widgets/ride_talk/ride_talk_pill.dart';
 import '../widgets/ride_talk/talking_ring.dart';
+import '../utils/car_ride.dart';
 import '../utils/lagging_riders.dart';
 import '../utils/live_route.dart';
 import '../utils/ride_schedule.dart';
@@ -514,8 +515,16 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
 
   static const Set<String> _onTheRoad = {'ongoing', 'paused'};
 
+  /// Not on a one-car trip: everyone is in the same cabin.
   bool get _signalsOn =>
-      _ride != null && _isMember && _onTheRoad.contains(_status);
+      _ride != null &&
+      _isMember &&
+      _onTheRoad.contains(_status) &&
+      ridesWithSignals(_ride);
+
+  /// A car trip: the map is the route and its hazards. Nobody's position
+  /// is read, sent or shown.
+  bool get _routeOnly => _ride != null && !ridesWithLivePositions(_ride);
 
   /// Brings the signals up when the ride is on the road, and puts them away
   /// when it is not.
@@ -1527,10 +1536,17 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                           border: Border.all(color: c.rule),
                         ),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const _PulseDot(),
+                          // A car trip has nobody sharing: it is the route.
+                          if (_routeOnly)
+                            Icon(Icons.route_outlined, size: 16, color: c.ink2)
+                          else
+                            const _PulseDot(),
                           const SizedBox(width: AppSpacing.xs),
                           Text(
-                            sharingLabel(_members.length, _riderCount),
+                            _routeOnly
+                                ? 'Route map'
+                                : sharingLabel(_members.length, _riderCount),
+                            key: const Key('live-hud-label'),
                             style: AppTypography.footnote.copyWith(
                                 color: c.ink, fontWeight: FontWeight.w700),
                           ),
@@ -1550,7 +1566,8 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                   ),
                   // Ride talk, for the riders of this ride: the way in, and
                   // who is talking.
-                  if (_isMember) ...[
+                  // Not on a one-car trip, where everyone can simply talk.
+                  if (_isMember && ridesWithSignals(_ride)) ...[
                     const SizedBox(height: AppSpacing.xs),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -1662,18 +1679,21 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                             ),
                           ),
                         ),
-                        const SizedBox(height: AppSpacing.xs),
                         // There was no way back to your own position once you
-                        // had panned away.
-                        Semantics(
-                          button: true,
-                          label: 'Centre on me',
-                          child: _mapButton(
-                            icon: Icons.my_location_rounded,
-                            onTap: _centreOnMe,
-                            iconColor: c.route,
+                        // had panned away. Not on a car trip: the map never
+                        // reads where this phone is.
+                        if (!_routeOnly) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          Semantics(
+                            button: true,
+                            label: 'Centre on me',
+                            child: _mapButton(
+                              icon: Icons.my_location_rounded,
+                              onTap: _centreOnMe,
+                              iconColor: c.route,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -1756,7 +1776,14 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                           duration: AppDuration.base,
                           child: _activeCategoryKey != null
                               ? _buildPoiContent()
-                              : _buildMemberStrip(),
+                              // Faces only where they say something: where
+                              // riders are, or who is talking between cars.
+                              : (_routeOnly && !ridesWithSignals(_ride))
+                                  ? const SizedBox(
+                                      key: ValueKey('no-members'),
+                                      width: double.infinity,
+                                      height: AppSpacing.sm)
+                                  : _buildMemberStrip(),
                         ),
                       ],
                     ),
@@ -1920,6 +1947,26 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// line about where it stands.
   Widget _buildShareRows() {
     final c = context.c;
+    if (_routeOnly) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md, AppSpacing.sm, AppSpacing.md, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.route_outlined, size: 18, color: c.ink2),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                  'Route and road hazards. A car trip does not share '
+                  "anyone's location.",
+                  key: const Key('live-route-only'),
+                  style: AppTypography.callout.copyWith(color: c.ink2)),
+            ),
+          ],
+        ),
+      );
+    }
     final readOnly = _readOnlyReason;
     if (readOnly != null) {
       return Padding(
@@ -1950,6 +1997,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       LiveSharing.checking => 'Checking your location',
       LiveSharing.asleep => "You've stopped. Sharing resumes when you move",
       LiveSharing.off ||
+      LiveSharing.notUsed ||
       LiveSharing.noPermission ||
       LiveSharing.servicesOff =>
         'Your location is off',
@@ -2063,7 +2111,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
-          children: NearbyPoiService.categories.entries.map((entry) {
+          children: NearbyPoiService.categories.entries
+              // A car has no use for a bike shop.
+              .where((entry) => !(_routeOnly && entry.value.label == 'Bike Shop'))
+              .map((entry) {
             final cat = entry.value;
             final isActive = _activeCategoryKey == cat.key;
             final isLoading = isActive && _poisLoading;
@@ -2315,7 +2366,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                 label: [
                   talking ?? (isMe ? 'You' : name),
                   if (dist != null) '${_formatDist(dist)} away',
-                  if (stopped) 'stopped' else if (!hasLoc) 'not sharing',
+                  if (stopped)
+                    'stopped'
+                  else if (!hasLoc && !_routeOnly)
+                    'not sharing',
                 ].join(', '),
                 excludeSemantics: true,
                 child: Pressable(
@@ -2346,7 +2400,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                         // the same 5 pt round the face, so nothing shifts.
                         Opacity(
                           key: ValueKey('live-strip-avatar-$uid'),
-                          opacity: hasLoc ? 1 : 0.5,
+                          opacity: hasLoc || _routeOnly ? 1 : 0.5,
                           child: Container(
                             width: 44,
                             height: 44,
@@ -2410,7 +2464,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                             style: AppTypography.caption.copyWith(
                                 color: c.ok, fontWeight: FontWeight.w700))
                       else
-                        Text(hasLoc ? '–' : 'Not sharing',
+                        Text(hasLoc || _routeOnly ? '–' : 'Not sharing',
                             style: AppTypography.caption.copyWith(color: c.ink3)),
                     ]),
                   ),

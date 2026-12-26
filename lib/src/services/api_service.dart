@@ -257,7 +257,10 @@ class ApiService {
         '/rides/$id',
         queryParameters: shareToken == null ? null : {'share': shareToken},
       );
-  Future<Response> requestJoinRide(String id) => _dio.post('/rides/$id/request');
+  /// Asks to join a ride. [details] is what a car trip also wants to know:
+  /// how many people, and whether they need seats or bring a car.
+  Future<Response> requestJoinRide(String id, {Map<String, dynamic>? details}) =>
+      _dio.post('/rides/$id/request', data: details);
   /// Takes back my own join request while the host has not answered.
   Future<Response> withdrawJoinRequest(String id) => _dio.delete('/rides/$id/request');
   /// I leave a ride I am on. Not for the host; allowed until the ride is

@@ -711,9 +711,13 @@ void main() {
 
       expect(textOf(tester, 'From'), 'Chennai');
       expect(textOf(tester, 'To'), 'Munnar');
+      // The plan is by car: its seats are the car trip's open seats.
+      expect(find.byKey(const ValueKey('seats-value')), findsNothing);
       expect(
-        tester.widget<Text>(find.byKey(const ValueKey('seats-value'))).data,
-        '5',
+        find.descendant(
+            of: find.byKey(const ValueKey('open-seats')),
+            matching: find.text('5')),
+        findsOneWidget,
       );
       expect(find.text('2 days'), findsOneWidget);
       // The ride takes the plan's name, shown on the notes row.
@@ -902,6 +906,174 @@ void main() {
       // The form closed as it does for any published ride.
       expect(find.text('open'), findsOneWidget);
       expect(find.text('Publish ride'), findsNothing);
+    });
+  });
+
+  group('a car trip', () {
+    Finder step(Key row, IconData icon) =>
+        find.descendant(of: find.byKey(row), matching: find.byIcon(icon));
+
+    Future<void> tapStep(WidgetTester tester, Key row, IconData icon) async {
+      await tester.ensureVisible(step(row, icon));
+      await tester.pumpAndSettle();
+      await tester.tap(step(row, icon));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    /// The car form is taller than the screen: the button is scrolled to.
+    /// It also asks for the description once, in its sheet, as any ride.
+    Future<void> publish(WidgetTester tester) async {
+      Future<void> tapPublish() async {
+        await tester.ensureVisible(find.text('Publish ride'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Publish ride'));
+        await tester.pumpAndSettle();
+      }
+
+      await tapPublish();
+      final about = find.widgetWithText(
+          TextField, "What's this trip about? Who should join?");
+      if (about.evaluate().isEmpty) return;
+      await tester.enterText(about, 'Two families, easy pace');
+      await tester.pump();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      await tapPublish();
+    }
+
+    Future<void> chooseCar(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Car'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Car'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a bike ride asks for seats only, as before', (tester) async {
+      await open(tester);
+      expect(find.byKey(const ValueKey('seats-value')), findsOneWidget);
+      expect(find.text('Cars'), findsNothing);
+      expect(find.text('People who join can'), findsNothing);
+    });
+
+    for (final entry
+        in {'light': AppTheme.light, 'dark': AppTheme.dark}.entries) {
+      testWidgets(
+          'choosing Car asks for cars, people and open seats (${entry.key})',
+          (tester) async {
+        await open(tester, theme: entry.value);
+        await chooseCar(tester);
+        expect(find.byKey(const ValueKey('seats-value')), findsNothing);
+        expect(find.text('Cars'), findsOneWidget);
+        expect(find.text('Going on this trip'), findsOneWidget);
+        expect(find.text('People already coming'), findsOneWidget);
+        expect(find.text('You and anyone with you'), findsOneWidget);
+        expect(find.text('Seats open to others'), findsOneWidget);
+        expect(find.text('People who join can'), findsOneWidget);
+        expect(find.text('Take a seat'), findsOneWidget);
+        expect(find.text('Bring a car'), findsOneWidget);
+        expect(find.text('Either'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('sends the cars, the people, the open seats and the way in',
+        (tester) async {
+      await open(tester);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await chooseCar(tester);
+      await tapStep(tester, const ValueKey('car-count'), Icons.add_rounded);
+      for (var i = 0; i < 3; i++) {
+        await tapStep(
+            tester, const ValueKey('people-count'), Icons.add_rounded);
+      }
+      await tester.ensureVisible(find.text('Either'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Either'));
+      await tester.pumpAndSettle();
+
+      await publish(tester);
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['transportMode'], 'car');
+      expect(sent['carCount'], 2);
+      expect(sent['peopleCount'], 4);
+      expect(sent['seatsAvailable'], 3);
+      expect(sent['joinMode'], 'either');
+    });
+
+    testWidgets('open seats can go to none, and it says what that means',
+        (tester) async {
+      await open(tester);
+      await chooseCar(tester);
+      for (var i = 0; i < 4; i++) {
+        await tapStep(
+            tester, const ValueKey('open-seats'), Icons.remove_rounded);
+      }
+      expect(find.text('0 keeps it to your group'), findsOneWidget);
+      await tester.ensureVisible(find.text('Either'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Either'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 means others bring their own car'), findsOneWidget);
+    });
+
+    testWidgets('a trip for people bringing cars offers no seats',
+        (tester) async {
+      await open(tester);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await chooseCar(tester);
+      await tester.ensureVisible(find.text('Bring a car'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bring a car'));
+      await tester.pumpAndSettle();
+      expect(find.text('Seats open to others'), findsNothing);
+
+      await publish(tester);
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['joinMode'], 'car');
+      expect(sent['seatsAvailable'], 0);
+    });
+
+    testWidgets('the people count starts at the host and the riders picked',
+        (tester) async {
+      await open(tester, members: [
+        {'id': 'u1', 'firstName': 'Asha'},
+        {'id': 'u2', 'firstName': 'Kabir'},
+      ]);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await chooseCar(tester);
+      // The host and the two picked: it cannot go below three.
+      await tapStep(
+          tester, const ValueKey('people-count'), Icons.remove_rounded);
+      await publish(tester);
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['peopleCount'], 3);
+      expect(sent['carCount'], 1);
+    });
+
+    testWidgets('going back to Bike sends none of it, and one seat or more',
+        (tester) async {
+      await open(tester);
+      await typeTown(tester, 'From', 'Chennai');
+      await typeTown(tester, 'To', 'Munnar');
+      await chooseCar(tester);
+      for (var i = 0; i < 4; i++) {
+        await tapStep(
+            tester, const ValueKey('open-seats'), Icons.remove_rounded);
+      }
+      await tester.ensureVisible(find.text('Bike'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bike'));
+      await tester.pumpAndSettle();
+      await publish(tester);
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['transportMode'], 'bike');
+      expect(sent['seatsAvailable'], 1);
+      for (final key in ['carCount', 'peopleCount', 'joinMode']) {
+        expect(sent.containsKey(key), isFalse, reason: key);
+      }
     });
   });
 }

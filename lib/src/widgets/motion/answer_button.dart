@@ -27,6 +27,8 @@ enum AnswerPhase {
 ///
 /// [onPressed] returns whether the call went through. A throw counts as a
 /// failure, so show the error yourself (a snackbar) before returning false.
+/// Null means nothing was tried (the rider backed out of a question the tap
+/// asked): the button goes back to rest with no tick and no shake.
 /// While busy only this button ignores taps: nothing else on the page is
 /// blocked. When [onPressed] is null and the button is at rest it shows its
 /// disabled look, with [disabledLabel] if given — so a bar whose state flips
@@ -62,8 +64,9 @@ class AnswerButton extends StatefulWidget {
 
   final String label;
 
-  /// The call. True when it went through.
-  final Future<bool> Function()? onPressed;
+  /// The call. True when it went through, false when it failed, null when
+  /// the rider backed out before anything was tried.
+  final Future<bool?> Function()? onPressed;
 
   /// Shown beside the tick after success. Plain and short: "Request sent",
   /// "Saved", "Sent". Null for a tick alone.
@@ -143,14 +146,16 @@ class AnswerButtonState extends State<AnswerButton>
       _phase = AnswerPhase.busy;
       _held = false;
     });
-    var ok = false;
+    bool? ok = false;
     try {
       ok = await call();
     } catch (_) {
       ok = false;
     }
     if (!mounted) return;
-    if (ok) {
+    if (ok == null) {
+      setState(() => _phase = AnswerPhase.idle);
+    } else if (ok) {
       Haptic.success();
       setState(() => _phase = AnswerPhase.done);
       _hold.forward(from: 0);

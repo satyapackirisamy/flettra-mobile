@@ -1,3 +1,4 @@
+import '../../utils/car_ride.dart';
 import '../../utils/rider_gender.dart';
 import '../../utils/ride_status.dart';
 
@@ -109,6 +110,8 @@ RideBarKind rideBarKind(
     return RideBarKind.declined;
   }
   if (requestStatus == 'pending') return RideBarKind.requestSent;
-  if (rideSeatsLeft(ride) <= 0) return RideBarKind.full;
+  // A car trip with no seat left still takes people who bring a car.
+  final carsWelcome = isCarRide(ride) && joinModeOf(ride).takesCars;
+  if (rideSeatsLeft(ride) <= 0 && !carsWelcome) return RideBarKind.full;
   return RideBarKind.request;
 }

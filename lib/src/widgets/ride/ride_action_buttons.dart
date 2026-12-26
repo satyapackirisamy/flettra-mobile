@@ -132,12 +132,16 @@ class RideActionButtons extends StatelessWidget {
     required this.onChat,
     required this.onExpenses,
     required this.onRiders,
+    this.ridersLabel = 'Riders',
   });
 
   final int unreadChat;
   final VoidCallback onChat;
   final VoidCallback onExpenses;
   final VoidCallback onRiders;
+
+  /// "People" on a car trip.
+  final String ridersLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -176,8 +180,8 @@ class RideActionButtons extends StatelessWidget {
                   key: const Key('ride-action-riders'),
                   index: 2,
                   icon: _Glyph.riders,
-                  label: 'Riders',
-                  semanticLabel: 'Riders',
+                  label: ridersLabel,
+                  semanticLabel: ridersLabel,
                   onTap: onRiders,
                 ),
               ),

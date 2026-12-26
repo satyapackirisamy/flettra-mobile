@@ -7,10 +7,22 @@ import '../utils/api_errors.dart';
 import 'motion.dart';
 import 'settle/pill_button.dart';
 
-/// Asks before something that cannot be taken back, and does it.
+/// What the filled button of a confirmation looks like.
+enum ConfirmTone {
+  /// The warning colour: something that cannot be taken back.
+  danger,
+
+  /// The lime fill: going ahead with something ordinary, asked about only
+  /// because of when it is being done.
+  go,
+}
+
+/// Asks before something that cannot be taken back, or that is being done at
+/// an unusual time, and does it.
 ///
-/// A title, the consequences as [lines], a filled button in the warning
-/// colour and an outlined way out. The filled button runs [onConfirm] itself:
+/// A title, an optional [fact] in a chip (what the question turns on), the
+/// consequences as [lines], a filled button in the [tone]'s colour and an
+/// outlined way out. The filled button runs [onConfirm] itself:
 /// it shows a spinner and ignores taps while the call runs, and the sheet
 /// closes only once it went through. A failure stays on the sheet, in the
 /// server's own words when it gave any, else [failure].
@@ -24,6 +36,9 @@ Future<bool> showConfirmActionSheet(
   required String cancelLabel,
   required Future<void> Function() onConfirm,
   required String failure,
+  String? fact,
+  IconData? factIcon,
+  ConfirmTone tone = ConfirmTone.danger,
 }) async {
   final done = await showModalBottomSheet<bool>(
     context: context,
@@ -36,6 +51,9 @@ Future<bool> showConfirmActionSheet(
       cancelLabel: cancelLabel,
       onConfirm: onConfirm,
       failure: failure,
+      fact: fact,
+      factIcon: factIcon,
+      tone: tone,
     ),
   );
   return done == true;
@@ -50,6 +68,9 @@ class ConfirmActionSheet extends StatefulWidget {
     required this.cancelLabel,
     required this.onConfirm,
     required this.failure,
+    this.fact,
+    this.factIcon,
+    this.tone = ConfirmTone.danger,
   });
 
   final String title;
@@ -58,6 +79,11 @@ class ConfirmActionSheet extends StatefulWidget {
   final String cancelLabel;
   final Future<void> Function() onConfirm;
   final String failure;
+
+  /// One short fact shown in a chip under the title, with [factIcon].
+  final String? fact;
+  final IconData? factIcon;
+  final ConfirmTone tone;
 
   @override
   State<ConfirmActionSheet> createState() => _ConfirmActionSheetState();
@@ -91,6 +117,7 @@ class _ConfirmActionSheetState extends State<ConfirmActionSheet> {
   Widget build(BuildContext context) {
     final c = context.c;
     final failed = _failed;
+    final fact = widget.fact;
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -105,6 +132,14 @@ class _ConfirmActionSheetState extends State<ConfirmActionSheet> {
               child: Text(widget.title,
                   style: AppTypography.title.copyWith(color: c.ink)),
             ),
+            if (fact != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _FactChip(text: fact, icon: widget.factIcon),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+            ],
             for (final line in widget.lines) ...[
               const SizedBox(height: AppSpacing.xs),
               Text(line, style: AppTypography.body.copyWith(color: c.ink2)),
@@ -118,8 +153,11 @@ class _ConfirmActionSheetState extends State<ConfirmActionSheet> {
               ),
             ],
             const SizedBox(height: AppSpacing.lg),
-            _DangerButton(
-                label: widget.confirmLabel, busy: _busy, onTap: _confirm),
+            _ConfirmButton(
+                label: widget.confirmLabel,
+                tone: widget.tone,
+                busy: _busy,
+                onTap: _confirm),
             const SizedBox(height: AppSpacing.xs),
             PillButton(
               label: widget.cancelLabel,
@@ -133,22 +171,61 @@ class _ConfirmActionSheetState extends State<ConfirmActionSheet> {
   }
 }
 
-/// The filled button of a confirmation: the warning colour, with the same
-/// foreground the SOS button puts on it.
-class _DangerButton extends StatelessWidget {
-  const _DangerButton({
+/// The one fact a confirmation turns on: when the ride leaves, how many
+/// riders are on it.
+class _FactChip extends StatelessWidget {
+  const _FactChip({required this.text, this.icon});
+
+  final String text;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+      decoration: BoxDecoration(
+          color: c.surfaceSunken, borderRadius: AppRadius.chipR),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: c.ink2),
+            const SizedBox(width: AppSpacing.xs),
+          ],
+          Flexible(
+            child: Text(text,
+                style: AppTypography.callout
+                    .copyWith(color: c.ink, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The filled button of a confirmation. Danger is the warning colour, with
+/// the same foreground the SOS button puts on it; go is the lime fill.
+class _ConfirmButton extends StatelessWidget {
+  const _ConfirmButton({
     required this.label,
+    required this.tone,
     required this.busy,
     required this.onTap,
   });
 
   final String label;
+  final ConfirmTone tone;
   final bool busy;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final danger = tone == ConfirmTone.danger;
+    final fill = danger ? c.bad : c.highlight;
+    final ink = danger ? c.onInk : c.onHighlight;
     return Semantics(
       button: true,
       enabled: !busy,
@@ -165,17 +242,16 @@ class _DangerButton extends StatelessWidget {
               horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
           alignment: Alignment.center,
           decoration:
-              BoxDecoration(color: c.bad, borderRadius: AppRadius.pillR),
+              BoxDecoration(color: fill, borderRadius: AppRadius.pillR),
           child: busy
               ? SizedBox.square(
                   dimension: AppSpacing.md,
-                  child:
-                      CircularProgressIndicator(strokeWidth: 2, color: c.onInk),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: ink),
                 )
               : Text(label,
                   textAlign: TextAlign.center,
                   style: AppTypography.bodyStrong
-                      .copyWith(color: c.onInk, fontWeight: FontWeight.w700)),
+                      .copyWith(color: ink, fontWeight: FontWeight.w700)),
         ),
       ),
     );

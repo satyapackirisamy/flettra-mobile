@@ -1,3 +1,4 @@
+import '../utils/car_ride.dart';
 import '../utils/ride_price.dart';
 import 'dart:async';
 
@@ -1764,9 +1765,13 @@ class _NextRideTicket extends StatelessWidget {
                                     ],
                                     Expanded(
                                       child: Text(
-                                          others <= 0
-                                              ? 'Just you so far'
-                                              : 'You + $others riding',
+                                          // A car trip counts people,
+                                          // the host's own group included.
+                                          peopleCountOf(ride) != null
+                                              ? goingLabel(peopleCountOf(ride)!)
+                                              : others <= 0
+                                                  ? 'Just you so far'
+                                                  : 'You + $others riding',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: AppTypography.footnote

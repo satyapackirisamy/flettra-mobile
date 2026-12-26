@@ -162,6 +162,101 @@ class _StepButton extends StatelessWidget {
   }
 }
 
+/// One count on a line of its own: what it is, a line about it, and a minus
+/// and a plus. The car trip form uses three of these in one card.
+class CountStepperRow extends StatelessWidget {
+  const CountStepperRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.hint,
+    this.min = 1,
+    this.max = 20,
+    this.fewerLabel = 'One fewer',
+    this.moreLabel = 'One more',
+  });
+
+  final String label;
+  final String? hint;
+  final int value;
+  final int min;
+  final int max;
+  final ValueChanged<int> onChanged;
+  final String fewerLabel;
+  final String moreLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              label: hint == null ? label : '$label. $hint',
+              value: '$value',
+              child: ExcludeSemantics(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: AppTypography.callout.copyWith(
+                          color: c.ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (hint != null)
+                        Text(
+                          hint!,
+                          style: AppTypography.footnote.copyWith(color: c.ink3),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          _StepButton(
+            icon: Icons.remove_rounded,
+            label: fewerLabel,
+            onTap: value > min ? () => onChanged(value - 1) : null,
+          ),
+          ExcludeSemantics(
+            child: SizedBox(
+              width: 28,
+              child: Text(
+                '$value',
+                textAlign: TextAlign.center,
+                style: AppTypography.heading.copyWith(color: c.ink),
+              ),
+            ),
+          ),
+          _StepButton(
+            icon: Icons.add_rounded,
+            label: moreLabel,
+            onTap: value < max ? () => onChanged(value + 1) : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A hairline between the rows of one card.
+class FormRule extends StatelessWidget {
+  const FormRule({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      Container(height: 1, color: context.c.rule);
+}
+
 /// One choice in a [SegmentedChoice].
 class SegmentOption<T> {
   const SegmentOption({required this.value, required this.label, this.icon});

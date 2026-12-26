@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'car_ride.dart';
+
 String _statusOf(dynamic ride) =>
     ride is Map ? (ride['status'] ?? '').toString().toLowerCase() : '';
 
@@ -79,5 +81,7 @@ String rideStartedLabel(dynamic ride, {DateTime? now}) {
 String rideRidingLabel(dynamic ride) {
   final passengers = ride is Map ? ride['passengers'] : null;
   final n = 1 + (passengers is List ? passengers.length : 0);
+  // A car trip counts people, not accounts: a family is one joiner.
+  if (isCarRide(ride)) return goingLabel(peopleCountOf(ride) ?? n);
   return '$n riding';
 }

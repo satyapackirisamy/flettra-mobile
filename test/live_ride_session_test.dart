@@ -24,6 +24,66 @@ void main() {
 
   Future<void> settle() => pumpEventQueue();
 
+  group('a car trip', () {
+    Map<String, dynamic> carRide({int cars = 2}) => fakeRide(
+        extra: {'transportMode': 'car', 'carCount': cars, 'peopleCount': 4});
+
+    test('joins the room for hazards and status, and never reads location',
+        () async {
+      myRides = [carRide()];
+      await session.start();
+      await settle();
+      expect(session.rideId, 'ride-1');
+      expect(session.sharesPositions, isFalse);
+      expect(session.sharing, LiveSharing.notUsed);
+      expect(channels.single.sentOf('joinRideLive'), ['ride-1']);
+      expect(location.watches, 0);
+      expect(location.listening, isFalse);
+      expect(location.requests, 0);
+
+      // Opening the full map asks for nothing either.
+      session.hold(carRide());
+      await session.askFromMap();
+      await settle();
+      expect(location.requests, 0);
+      expect(location.watches, 0);
+      expect(await session.turnOnLocation(), isFalse);
+      await session.setSharing(true);
+      await settle();
+      expect(location.watches, 0);
+      expect(channels.single.sentOf('updateMemberLocation'), isEmpty);
+      expect(session.sharing, LiveSharing.notUsed);
+    });
+
+    test("shows nobody's position, even one an older app still sends",
+        () async {
+      myRides = [carRide()];
+      await session.start();
+      await settle();
+      channels.single.receive('memberLocations', [
+        {
+          'userId': 'host-1',
+          'lat': 12.9,
+          'lng': 77.6,
+          'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        },
+      ]);
+      await settle();
+      expect(session.members, isEmpty);
+    });
+
+    test('a bike ride on the same phone shares as it always has', () async {
+      myRides = [
+        fakeRide(extra: {'transportMode': 'bike'}),
+      ];
+      await session.start();
+      await settle();
+      expect(session.sharesPositions, isTrue);
+      expect(session.sharing, LiveSharing.on);
+      expect(location.listening, isTrue);
+    });
+  });
+
   group('starting and stopping', () {
     test('runs for the ongoing ride I am on: joins its room and shares', () async {
       await session.start();
