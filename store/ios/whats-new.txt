@@ -1,7 +1,6 @@
-A dark theme, with a short tour to pick your look.
+Three new things for group rides, and a new welcome tour.
 
-• Dark theme: choose Light, Dark or System. A quick tour after you update lets you try each one before you apply it
-• Change it any time under You, Settings, Appearance
-• Notifications: filters for Unread, Rides and Social, your next ride at the top, and Accept or Decline right in the list
-• AI ride plans you can change: edit any day yourself, or ask for changes in your own words
-• Itineraries no longer show unrelated photos
+• Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map. Your group sees it and hears it.
+• Medical card: add your blood group, allergies and medicines, and choose to show them to riders on your rides.
+• Packing list: see who brings the puncture kit, and tick off your own gear.
+• A new welcome tour for new riders.
