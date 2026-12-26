@@ -1,9 +1,7 @@
-Safer group rides, and a new map.
+A dark theme, and a better notifications page.
 
-• Women-only and men-only rides: only the riders they are for can see them and ask to join. Tell us once which fits you; it is never shown on your profile
-• Leave a ride: plans changed? Leave any time before the ride ends. Expenses you already share stay in Settle up
-• Hosts can remove a rider from their ride
-• Take back a join request the host has not answered yet
-• Blocked riders: see who you blocked and unblock them, under Account
-• Ride reminders the evening before and an hour before you set off
-• A dark map with a glowing route, and a switch for Dark, Light or Satellite
+• Dark theme: choose Light, Dark or Auto from the side menu
+• Notifications: filters for Unread, Rides and Social, your next ride at the top, and Accept or Decline right in the list
+• AI ride plans you can change: edit any day yourself, or ask for changes in your own words
+• Itineraries no longer show unrelated photos
+• Fixes for itinerary errors
