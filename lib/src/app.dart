@@ -215,7 +215,7 @@ class _AuthCheckState extends State<AuthCheck> {
           _Gate.signedOut => const OnboardingScreen(),
           _Gate.onboarding => const OnboardingScreen(isPostAuth: true),
           _Gate.admin => const AdminDashboardScreen(),
-          _Gate.home => const MainScreen(),
+          _Gate.home => const MainScreen(fromLaunch: true),
         },
       ),
     );

@@ -1,6 +1,6 @@
-A dark theme, and a better notifications page.
-• Dark theme: choose Light, Dark or Auto from the side menu
+A dark theme, with a short tour to pick your look.
+• Dark theme: choose Light, Dark or System, and try each before you apply it
+• Change it any time under You, Settings, Appearance
 • Notifications: filters, your next ride at the top, and Accept or Decline right in the list
 • AI ride plans you can change: edit any day yourself, or ask for changes in your own words
 • Itineraries no longer show unrelated photos
-• Fixes for itinerary errors

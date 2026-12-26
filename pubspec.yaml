@@ -1,7 +1,7 @@
 name: flettra_mobile
 description: Flettra mobile application.
 publish_to: 'none'
-version: 1.0.18+29
+version: 1.0.19+30
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -65,6 +65,7 @@ flutter:
     - assets/privacy_policy.html
     - assets/branding/app_icon.png
     - assets/branding/logo_mark.png
+    - assets/whats_new/theme_hero.jpg
   fonts:
     - family: DMSans
       fonts:

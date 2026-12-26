@@ -10,9 +10,11 @@ import '../services/auth_service.dart';
 import '../services/cloudinary_service.dart';
 import '../services/my_gender.dart';
 import '../services/rides_changed.dart';
+import '../services/whats_new.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../theme/theme_controller.dart';
 import '../utils/blocked_riders.dart';
 import '../utils/post_format.dart';
 import '../utils/rider_gender.dart';
@@ -949,6 +951,14 @@ void showYouSettings(BuildContext context) {
           fadeThroughRoute(const AccountScreen(onDeleteAccount: _confirmDeleteAccount)),
         );
       },
+      onAppearance: () {
+        Navigator.pop(sheet);
+        WhatsNew.openAppearance(context);
+      },
+      onWhatsNew: () {
+        Navigator.pop(sheet);
+        WhatsNew.open(context);
+      },
     ),
   );
 }
@@ -1155,6 +1165,8 @@ class YouSettingsSheet extends StatelessWidget {
     required this.onPlans,
     required this.onAccount,
     required this.onSignOut,
+    this.onAppearance,
+    this.onWhatsNew,
     this.plans = plansEnabled,
     this.version,
   });
@@ -1165,6 +1177,12 @@ class YouSettingsSheet extends StatelessWidget {
   /// Opens the Account screen, where Delete account lives.
   final VoidCallback onAccount;
   final VoidCallback onSignOut;
+
+  /// Opens the theme picker. The row is left out when this is null.
+  final VoidCallback? onAppearance;
+
+  /// Opens the "What's new" guide. The row is left out when this is null.
+  final VoidCallback? onWhatsNew;
 
   /// Whether the Plans row shows. Fixed at compile time; tests pass it.
   final bool plans;
@@ -1196,12 +1214,29 @@ class YouSettingsSheet extends StatelessWidget {
               subtitle: supportEmail,
               onTap: onHelp,
             ),
+            if (onAppearance != null)
+              // Says which theme is on, and follows a change made elsewhere.
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: themeController,
+                builder: (context, mode, _) => SettingsRow(
+                  icon: Icons.dark_mode_outlined,
+                  title: 'Appearance',
+                  subtitle: ThemeController.label(mode),
+                  onTap: onAppearance!,
+                ),
+              ),
             ...plansSettingsRows(context, enabled: plans, onOpen: onPlans),
             SettingsRow(
               icon: Icons.manage_accounts_outlined,
               title: 'Account',
               onTap: onAccount,
             ),
+            if (onWhatsNew != null)
+              SettingsRow(
+                icon: Icons.auto_awesome_outlined,
+                title: "What's new",
+                onTap: onWhatsNew!,
+              ),
             const Divider(indent: AppSpacing.md, endIndent: AppSpacing.md),
             SettingsRow(
               icon: Icons.logout_rounded,

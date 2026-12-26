@@ -324,11 +324,11 @@ class _SideMenuState extends State<SideMenu> {
   }
 }
 
-/// Light, Dark or Auto, on one track under the menu's "Theme" row.
+/// Light, Dark or System, on one track under the menu's "Theme" row.
 ///
 /// Reads and writes [themeController], the app's one appearance setting, so
 /// the whole app changes on the tap with the menu still open, and the choice
-/// is remembered. "Auto" is [ThemeMode.system]: it follows the phone.
+/// is remembered. "System" is [ThemeMode.system]: it follows the phone.
 class SideMenuThemeSwitch extends StatelessWidget {
   const SideMenuThemeSwitch({super.key});
 
@@ -361,8 +361,8 @@ class SideMenuThemeSwitch extends StatelessWidget {
           ),
           SlidingSegment(
             value: ThemeMode.system,
-            label: 'Auto',
-            spokenAs: 'Auto theme, follows the phone',
+            label: 'System',
+            spokenAs: 'System theme, follows the phone',
           ),
         ],
       ),
