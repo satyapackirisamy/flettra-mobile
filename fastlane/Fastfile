@@ -368,6 +368,52 @@ platform :ios do
     UI.success("#{shots.length} screenshots uploaded for #{name}")
   end
 
+  # Signs in to the App Store Connect API for calls the stock actions do not
+  # cover, and returns the app.
+  def asc_app(key)
+    require "spaceship"
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.from(hash: key)
+    app = Spaceship::ConnectAPI::App.find(APP_ID)
+    UI.user_error!("#{APP_ID} was not found on App Store Connect") unless app
+    app
+  end
+
+  desc "Read-only: where each recent App Store version stands (live, waiting for review, being edited)"
+  lane :review do
+    app = asc_app(asc_key)
+    platform = Spaceship::ConnectAPI::Platform::IOS
+    versions = app.get_app_store_versions(filter: { platform: platform }, limit: 5)
+                  .sort_by { |v| Gem::Version.new(v.version_string) }
+    versions.each do |v|
+      build = v.build ? " (build #{v.build.version})" : ""
+      UI.message("#{v.version_string}#{build}: #{v.app_version_state || v.app_store_state}")
+    end
+    waiting = app.get_in_progress_review_submission(platform: platform)
+    UI.message(waiting ? "A review submission is in progress: #{waiting.state}" : "No review submission in progress")
+  end
+
+  # Only one version can be in review at a time. To send a newer one, the
+  # version that is waiting has to come out first; `notes` then renames it to
+  # the pubspec version and `submit` sends it with the new build.
+  desc "Take the version that is waiting for App Store review out of review, so a newer one can be submitted. Changes nothing that is live"
+  lane :withdraw do |options|
+    app = asc_app(asc_key)
+    platform = Spaceship::ConnectAPI::Platform::IOS
+    submission = app.get_in_progress_review_submission(platform: platform)
+    UI.user_error!("Nothing is waiting for review") unless submission
+    confirm_outward!("This takes the version now waiting for App Store review out of review", options)
+
+    submission.cancel_submission
+    UI.message("Asked App Store Connect to cancel the review submission")
+    40.times do
+      break if app.get_in_progress_review_submission(platform: platform).nil?
+      UI.message("Waiting for the cancellation to take effect...")
+      sleep(15)
+    end
+    UI.user_error!("The submission is still in review after ten minutes. Check App Store Connect") if app.get_in_progress_review_submission(platform: platform)
+    UI.success("Nothing is in review now")
+  end
+
   # `submit` below leaves the listing text alone, and a new App Store version
   # starts with the previous version's What's New. This sets it from the file
   # and reads it back, because a lost save once sent the old notes to review.
