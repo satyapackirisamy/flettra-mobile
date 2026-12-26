@@ -131,7 +131,7 @@ class _RegistrationScreenState extends State<RegistrationScreen>
           style: AppTypography.dmSans(
               fontSize: 13, fontWeight: FontWeight.w600),
         ),
-        backgroundColor: context.c.ink,
+        backgroundColor: context.c.strong,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         margin: const EdgeInsets.all(16),

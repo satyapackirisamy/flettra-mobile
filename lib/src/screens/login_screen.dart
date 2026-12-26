@@ -293,7 +293,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, style: AppTypography.dmSans(fontSize: 13, fontWeight: FontWeight.w600)),
-        backgroundColor: context.c.ink,
+        backgroundColor: context.c.strong,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         margin: const EdgeInsets.all(16),

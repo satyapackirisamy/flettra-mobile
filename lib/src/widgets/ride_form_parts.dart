@@ -212,7 +212,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                       vertical: AppSpacing.xxs,
                     ),
                     decoration: BoxDecoration(
-                      color: option.value == value ? c.ink : c.surfaceSunken,
+                      color: option.value == value ? c.solid : c.surfaceSunken,
                       borderRadius: AppRadius.pillR,
                     ),
                     child: ExcludeSemantics(
@@ -223,7 +223,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                             Icon(
                               option.icon,
                               size: 18,
-                              color: option.value == value ? c.onInk : c.ink2,
+                              color: option.value == value ? c.onSolid : c.ink2,
                             ),
                             const SizedBox(width: AppSpacing.xxs + 2),
                           ],
@@ -235,7 +235,7 @@ class SegmentedChoice<T> extends StatelessWidget {
                               style: AppTypography.callout.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color:
-                                    option.value == value ? c.onInk : c.ink2,
+                                    option.value == value ? c.onSolid : c.ink2,
                               ),
                             ),
                           ),

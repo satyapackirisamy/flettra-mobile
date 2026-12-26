@@ -202,8 +202,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             _RoundAction(
               icon: Icons.mic_rounded,
               label: 'Add an expense by voice',
-              fill: c.ink,
-              ink: Theme.of(context).brightness == Brightness.light ? c.highlight : c.onInk,
+              fill: c.strong,
+              ink: c.highlight,
               onTap: _speak,
             ),
             _RoundAction(

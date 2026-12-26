@@ -9,12 +9,29 @@ import 'rider_stats.dart' show formatCount;
 /// The longest sentence the planner accepts; the server enforces the same.
 const int maxPlanPromptLength = 300;
 
+/// The shortest and longest change a rider can ask of a plan. The server
+/// enforces the same.
+const int minPlanChangeLength = 4;
+const int maxPlanChangeLength = 300;
+
+/// What a day edited by hand may hold. These are the server's own ceilings:
+/// anything past them it cuts off when the plan is next sent to it.
+const int maxPlanDayTitleLength = 80;
+const int maxPlanNoteLength = 140;
+const int maxPlanNoteTimeLength = 12;
+const int maxPlanNotesPerDay = 5;
+
 int _int(dynamic value, [int fallback = 0]) {
   if (value is num) return value.round();
   return int.tryParse('${value ?? ''}') ?? fallback;
 }
 
 String _text(dynamic value) => value is String ? value.trim() : '';
+
+/// [value] on one line with single spaces, the way the server stores a
+/// plan's words.
+String cleanPlanText(String value) =>
+    value.replaceAll(RegExp(r'\s+'), ' ').trim();
 
 /// One line of a day: an optional hour and what to do.
 class PlanNote {
@@ -26,6 +43,8 @@ class PlanNote {
 
   /// "5:00 am · Leave before the traffic", or just the text.
   String get line => time.isEmpty ? text : '$time · $text';
+
+  Map<String, dynamic> toJson() => {'time': time, 'text': text};
 }
 
 class PlanDay {
@@ -41,8 +60,26 @@ class PlanDay {
   final int distanceKm;
   final List<PlanNote> notes;
 
-  /// "Day 1 · Chennai to Dindigul".
-  String get heading => 'Day $day · $title';
+  /// "Day 1 · Chennai to Dindigul", or just "Day 1" for a day with no title
+  /// of its own.
+  String get heading => title == 'Day $day' ? title : 'Day $day · $title';
+
+  /// This day with the title and notes a rider wrote by hand. The day's
+  /// number and distance stay as they were.
+  PlanDay edited({required String title, required List<PlanNote> notes}) =>
+      PlanDay(
+        day: day,
+        title: title.isEmpty ? 'Day $day' : title,
+        distanceKm: distanceKm,
+        notes: List.unmodifiable(notes),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'day': day,
+        'title': title,
+        'distanceKm': distanceKm,
+        'notes': [for (final note in notes) note.toJson()],
+      };
 
   /// "420 km", or empty for a day spent in one place.
   String get distanceLabel =>
@@ -144,6 +181,49 @@ class RidePlan {
     );
   }
 
+  /// This plan with the day at [index] swapped for [day]: a rider's edit by
+  /// hand. Everything else is kept.
+  RidePlan withDay(int index, PlanDay day) => RidePlan(
+        title: title,
+        about: about,
+        origin: origin,
+        destination: destination,
+        bike: bike,
+        days: days,
+        riders: riders,
+        distanceKm: distanceKm,
+        perHeadInr: perHeadInr,
+        startDate: startDate,
+        dayPlans: [
+          for (var i = 0; i < dayPlans.length; i++)
+            i == index ? day : dayPlans[i],
+        ],
+        tips: tips,
+      );
+
+  /// The plan in the shape the server sent it, so it can be sent back for a
+  /// change. [RidePlan.from] reads this back to the same plan.
+  Map<String, dynamic> toJson() {
+    final start = startDate;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return {
+      'title': title,
+      'about': about,
+      'origin': origin,
+      'destination': destination,
+      'transportMode': bike ? 'bike' : 'car',
+      'days': days,
+      'riders': riders,
+      'distanceKm': distanceKm,
+      'perHeadInr': perHeadInr,
+      'startDate': start == null
+          ? null
+          : '${start.year.toString().padLeft(4, '0')}-${two(start.month)}-${two(start.day)}',
+      'dayPlans': [for (final day in dayPlans) day.toJson()],
+      'tips': [...tips],
+    };
+  }
+
   String get distanceLabel => '${formatCount(distanceKm)} km';
   String get daysLabel => '$days';
 
@@ -195,10 +275,18 @@ String plansLeftLabel(int remaining) {
   return '$remaining ${remaining == 1 ? 'plan' : 'plans'} left today';
 }
 
+/// How many changes to a plan are left today, in words: "3 changes left
+/// today". A change counts as one of the day's plans.
+String changesLeftLabel(int remaining) =>
+    '$remaining ${remaining == 1 ? 'change' : 'changes'} left today';
+
 /// What to tell the rider when the planner fails, from the HTTP status and the
 /// server's own message. The server already writes these for people, so its
 /// words are used when it sent any.
-String plannerErrorMessage(int? status, dynamic body) {
+///
+/// With [change] the request was for a change to a plan rather than a new
+/// one, and the two lines written here say so.
+String plannerErrorMessage(int? status, dynamic body, {bool change = false}) {
   final message = body is Map ? body['message'] : null;
   final text = message is List
       ? message.join(', ')
@@ -206,10 +294,19 @@ String plannerErrorMessage(int? status, dynamic body) {
   if (text.isNotEmpty && status != null && status >= 400 && status < 600) {
     // A validation list from the server reads like code; say it plainly.
     if (message is List || text.contains('prompt')) {
-      return 'Say where you are riding from and to, and for how many days.';
+      return change
+          ? 'Say what should change.'
+          : 'Say where you are riding from and to, and for how many days.';
+    }
+    // The server's own limit on tries a minute answers in its framework's
+    // words, not the app's.
+    if (text.startsWith('ThrottlerException')) {
+      return 'Too many tries in a minute. Wait a moment and try again.';
     }
     return text;
   }
   if (status == null) return 'No connection. Check your signal and try again.';
-  return "Couldn't make a plan just now. Try again in a moment.";
+  return change
+      ? "Couldn't change the plan just now. Try again in a moment."
+      : "Couldn't make a plan just now. Try again in a moment.";
 }

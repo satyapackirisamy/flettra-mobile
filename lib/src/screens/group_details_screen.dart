@@ -208,7 +208,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                             decoration: BoxDecoration(color: context.c.surfaceRaised.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
                             child: Text('PRIVATE', style: AppTypography.dmSans(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
                           ),
-                        Text(_group!['name'] ?? 'Group', style: AppTypography.dmSans(fontSize: 26, fontWeight: FontWeight.w800, color: context.c.onBrand)),
+                        Text(_group!['name'] ?? 'Group', style: AppTypography.dmSans(fontSize: 26, fontWeight: FontWeight.w800, color: context.c.onPhotoChip)),
                         const SizedBox(height: 4),
                         Row(
                           children: [

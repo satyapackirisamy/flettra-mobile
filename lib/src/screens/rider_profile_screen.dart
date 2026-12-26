@@ -473,7 +473,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
     // The cover is the one dark block. Status bar icons take the opposite
     // tone of whatever colour it has in this theme.
     final coverIsDark =
-        ThemeData.estimateBrightnessForColor(c.ink) == Brightness.dark;
+        ThemeData.estimateBrightnessForColor(c.strong) == Brightness.dark;
     final topInset = MediaQuery.paddingOf(context).top;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -483,7 +483,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
         children: [
           // The page scrolls below the status bar, so the pinned tab bar
           // never sits behind the clock. This strip carries the cover up.
-          Container(height: topInset, color: c.ink),
+          Container(height: topInset, color: c.strong),
           Expanded(
             child: MediaQuery.removePadding(
               context: context,
@@ -567,7 +567,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
             Container(
               height: 112,
               width: double.infinity,
-              color: c.ink,
+              color: c.strong,
               alignment: Alignment.topCenter,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
               child: Row(
@@ -1251,10 +1251,10 @@ class _CoverButton extends StatelessWidget {
             height: 36,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: c.onInk.withValues(alpha: 0.16),
+              color: c.onStrong.withValues(alpha: 0.16),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, size: 18, color: c.onInk),
+            child: Icon(icon, size: 18, color: c.onStrong),
           ),
         ),
       ),
@@ -1559,7 +1559,7 @@ class _PointsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final rank = stats.rank;
-    final soft = c.onInk.withValues(alpha: 0.72);
+    final soft = c.onStrong.withValues(alpha: 0.72);
 
     return Semantics(
       button: true,
@@ -1577,7 +1577,7 @@ class _PointsCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(AppSpacing.md),
           decoration:
-              BoxDecoration(color: c.ink, borderRadius: AppRadius.cardR),
+              BoxDecoration(color: c.strong, borderRadius: AppRadius.cardR),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1619,7 +1619,7 @@ class _PointsCard extends StatelessWidget {
                 value: stats.points.toDouble(),
                 builder: (context, value) => Text(
                   formatCount(value.round()),
-                  style: AppTypography.hero.copyWith(color: c.onInk),
+                  style: AppTypography.hero.copyWith(color: c.onStrong),
                 ),
               ),
             ],

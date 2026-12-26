@@ -515,10 +515,8 @@ class _VoiceExpenseState extends State<_VoiceExpense> {
   }
 }
 
-/// Lime on the dark ink of the light theme. In the dark theme ink is the pale
-/// tone, where lime would vanish, so the plain on-ink colour is used.
-Color _onInkAccent(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.light ? context.c.highlight : context.c.onInk;
+/// Lime on the dark card, in both themes.
+Color _onInkAccent(BuildContext context) => context.c.highlight;
 
 /// The sentence as it was heard, on the app's dark ink so it reads as a quote
 /// and not as a field.
@@ -533,7 +531,7 @@ class _YouSaid extends StatelessWidget {
     final accent = _onInkAccent(context);
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.cardR),
+      decoration: BoxDecoration(color: c.strong, borderRadius: AppRadius.cardR),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -545,7 +543,7 @@ class _YouSaid extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.xxs),
-          Text('"$said"', style: AppTypography.body.copyWith(color: c.onInk)),
+          Text('"$said"', style: AppTypography.body.copyWith(color: c.onStrong)),
         ],
       ),
     );
@@ -639,7 +637,7 @@ class _MicPulseState extends State<_MicPulse> with SingleTickerProviderStateMixi
       child: Container(
         width: 72,
         height: 72,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: c.ink),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: c.strong),
         child: Icon(
           widget.active ? Icons.stop_rounded : Icons.mic_rounded,
           size: 30,

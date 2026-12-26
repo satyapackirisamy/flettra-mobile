@@ -247,7 +247,7 @@ void main() {
       await tester.pump();
       // One frame, no animation left running.
       expect(_thumb(tester).center.dx, closeTo(_slot(tester, 2), 0.01));
-      expect(_colorOf(tester, 'Ongoing'), FlettraColors.light.onInk);
+      expect(_colorOf(tester, 'Ongoing'), FlettraColors.light.onSolid);
       expect(_colorOf(tester, 'All'), FlettraColors.light.ink2);
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(tester.binding.transientCallbackCount, 0);
@@ -292,14 +292,14 @@ void main() {
         final thumb = tester
             .widget<DecoratedBox>(find.byKey(SlidingSegments.thumbKey))
             .decoration as BoxDecoration;
-        expect(thumb.color, c.ink);
+        expect(thumb.color, c.solid);
 
-        // On the thumb: on-ink. Off it: the second ink. Lime is never text.
-        expect(_colorOf(tester, 'All'), c.onInk);
+        // On the thumb: its on-colour. Off it: the second ink. Lime is never text.
+        expect(_colorOf(tester, 'All'), c.onSolid);
         expect(_colorOf(tester, 'My rides'), c.ink2);
         expect(_colorOf(tester, 'Ongoing'), c.ink2);
         // Counts are quieter than their labels.
-        expect(_colorOf(tester, '13'), c.onInk.withValues(alpha: 0.7));
+        expect(_colorOf(tester, '13'), c.onSolid.withValues(alpha: 0.7));
         expect(_colorOf(tester, '11'), c.ink3);
         for (final text in ['All', 'My rides', 'Ongoing', '13', '11', '3']) {
           expect(_colorOf(tester, text), isNot(c.highlight));
@@ -352,9 +352,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       final mid = _colorOf(tester, 'My rides');
       expect(mid, isNot(c.ink2));
-      expect(mid, isNot(c.onInk));
+      expect(mid, isNot(c.onSolid));
       await tester.pump(const Duration(milliseconds: 110));
-      expect(_colorOf(tester, 'My rides'), c.onInk);
+      expect(_colorOf(tester, 'My rides'), c.onSolid);
       expect(_colorOf(tester, 'All'), c.ink2);
       await tester.pumpAndSettle();
     });

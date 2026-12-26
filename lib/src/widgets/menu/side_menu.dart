@@ -9,11 +9,13 @@ import '../../services/api_service.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
+import '../../theme/theme_controller.dart';
 import '../../utils/ride_filters.dart';
 import '../../utils/ride_status.dart';
 import '../../utils/user_display.dart';
 import '../avatar.dart';
 import '../motion.dart';
+import '../sliding_segments.dart';
 import 'side_menu_route.dart';
 
 export 'side_menu_route.dart';
@@ -217,6 +219,19 @@ class _SideMenuState extends State<SideMenu> {
                 const SizedBox(height: AppSpacing.md),
                 Divider(height: 1, thickness: 1, color: c.rule),
                 const SizedBox(height: AppSpacing.xs),
+                // A sun while the app is showing light, a moon while dark.
+                SideMenuRow(
+                  icon: Theme.of(context).brightness == Brightness.dark
+                      ? Icons.dark_mode_outlined
+                      : Icons.light_mode_outlined,
+                  label: 'Theme',
+                  quiet: true,
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+                  child: SideMenuThemeSwitch(),
+                ),
                 SideMenuRow(
                   icon: Icons.settings_outlined,
                   label: 'Settings',
@@ -309,15 +324,62 @@ class _SideMenuState extends State<SideMenu> {
   }
 }
 
+/// Light, Dark or Auto, on one track under the menu's "Theme" row.
+///
+/// Reads and writes [themeController], the app's one appearance setting, so
+/// the whole app changes on the tap with the menu still open, and the choice
+/// is remembered. "Auto" is [ThemeMode.system]: it follows the phone.
+class SideMenuThemeSwitch extends StatelessWidget {
+  const SideMenuThemeSwitch({super.key});
+
+  /// How tall the track is drawn. The touch target is taller.
+  static const double trackHeight = 40;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeController,
+      builder: (context, mode, _) => SlidingSegments<ThemeMode>(
+        selected: mode,
+        // The control gives the selection haptic itself.
+        onChanged: themeController.set,
+        height: trackHeight,
+        trackColor: c.surfaceSunken,
+        segments: const [
+          SlidingSegment(
+            value: ThemeMode.light,
+            label: 'Light',
+            icon: Icons.light_mode_rounded,
+            spokenAs: 'Light theme',
+          ),
+          SlidingSegment(
+            value: ThemeMode.dark,
+            label: 'Dark',
+            icon: Icons.dark_mode_rounded,
+            spokenAs: 'Dark theme',
+          ),
+          SlidingSegment(
+            value: ThemeMode.system,
+            label: 'Auto',
+            spokenAs: 'Auto theme, follows the phone',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A row of the side menu. A main row has its icon in a soft brand square and
 /// a medium label; a [quiet] one, at the bottom, a plain grey icon and a
-/// regular label.
+/// regular label. With no [onTap] it is a label for what sits under it, not a
+/// button.
 class SideMenuRow extends StatelessWidget {
   const SideMenuRow({
     super.key,
     required this.icon,
     required this.label,
-    required this.onTap,
+    this.onTap,
     this.badge,
     this.quiet = false,
     this.color,
@@ -325,7 +387,9 @@ class SideMenuRow extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+
+  /// Null draws the row as a plain label that does nothing when tapped.
+  final VoidCallback? onTap;
   final String? badge;
   final bool quiet;
 
@@ -339,7 +403,7 @@ class SideMenuRow extends StatelessWidget {
     final c = context.c;
     final badge = this.badge;
     return Semantics(
-      button: true,
+      button: onTap != null,
       label: badge == null ? label : '$label, $badge',
       excludeSemantics: true,
       child: Pressable(

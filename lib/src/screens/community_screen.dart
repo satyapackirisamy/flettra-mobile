@@ -206,7 +206,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                       width: 9,
                       height: 9,
                       decoration: BoxDecoration(
-                        color: c.brand,
+                        color: c.bad,
                         shape: BoxShape.circle,
                         border: Border.all(color: c.surface, width: 2),
                       ),

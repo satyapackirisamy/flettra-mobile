@@ -542,10 +542,16 @@ class _ChatScreenState extends State<ChatScreen> {
   /// by colour alone.
   Widget _buildHeader() {
     final c = context.c;
-    final onBrand = c.onBrand;
+    // A whole header in lime is too loud in Nightshift and hides the status
+    // bar, so there it sits on the page colour with ordinary text.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final onBrand = dark ? c.ink : c.onBrand;
 
     return Container(
-      color: c.brand,
+      decoration: BoxDecoration(
+        color: dark ? c.surface : c.brand,
+        border: dark ? Border(bottom: BorderSide(color: c.rule)) : null,
+      ),
       child: SafeArea(
         bottom: false,
         child: Padding(
@@ -747,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
-            color: context.c.ink3,
+            color: context.c.ruleSoft,
             borderRadius: BorderRadius.circular(20),
           ),
           child: Text(
@@ -841,7 +847,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   // Yours on the brand colour, theirs on grey: told apart
                   // by fill. Both used to be white with a hairline.
                   decoration: BoxDecoration(
-                    color: isMe ? context.c.brand : context.c.surfaceSunken,
+                    color: isMe
+                        ? context.c.brand
+                        : (Theme.of(context).brightness == Brightness.dark ? context.c.rule : context.c.surfaceSunken),
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(16),
                       topRight: const Radius.circular(16),

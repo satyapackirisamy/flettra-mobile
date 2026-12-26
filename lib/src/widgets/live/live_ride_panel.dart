@@ -113,7 +113,7 @@ class LiveRidePanel extends StatelessWidget {
             s.sharing == LiveSharing.servicesOff);
     // Still for a while: my own sending has stopped until I move.
     final asleep = mine && s.sharing == LiveSharing.asleep;
-    final muted = c.onInk.withValues(alpha: 0.72);
+    final muted = c.onStrong.withValues(alpha: 0.72);
     final sharingCount = mine ? s.sharingCount : 0;
 
     return Column(
@@ -211,7 +211,7 @@ class LiveRidePanel extends StatelessWidget {
                   child: Text(
                     'Ride paused. Location sharing is off until the host resumes.',
                     key: const Key('live-paused-line'),
-                    style: AppTypography.footnote.copyWith(color: c.onInk),
+                    style: AppTypography.footnote.copyWith(color: c.onStrong),
                   ),
                 ),
               ],
@@ -231,13 +231,13 @@ class LiveRidePanel extends StatelessWidget {
                     next.isStop ? 'Next stop, ${next.name}' : 'To ${next.name}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTypography.footnote.copyWith(color: c.onInk),
+                    style: AppTypography.footnote.copyWith(color: c.onStrong),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Text(formatKm(next.km),
                     style: AppTypography.footnote
-                        .copyWith(color: c.onInk, fontWeight: FontWeight.w700)),
+                        .copyWith(color: c.onStrong, fontWeight: FontWeight.w700)),
               ],
             ),
           ),
@@ -251,7 +251,7 @@ class LiveRidePanel extends StatelessWidget {
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text('Turn on location to share yours',
-                      style: AppTypography.footnote.copyWith(color: c.onInk)),
+                      style: AppTypography.footnote.copyWith(color: c.onStrong)),
                 ),
                 _PillButton(
                   label: 'Turn on',
@@ -273,7 +273,7 @@ class LiveRidePanel extends StatelessWidget {
                   child: Text(
                       "You've stopped. Sharing resumes when you move.",
                       key: const Key('live-asleep-line'),
-                      style: AppTypography.footnote.copyWith(color: c.onInk)),
+                      style: AppTypography.footnote.copyWith(color: c.onStrong)),
                 ),
                 _PillButton(
                   label: 'Share now',

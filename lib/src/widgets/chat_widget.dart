@@ -594,7 +594,11 @@ class _ChatWidgetState extends State<ChatWidget> {
           : const EdgeInsets.fromLTRB(
               AppSpacing.sm + 1, AppSpacing.xs + 1, AppSpacing.sm + 1, AppSpacing.xs),
       decoration: BoxDecoration(
-        color: isMe ? c.brand : c.surfaceSunken,
+        // The recessed grey is the page itself in Nightshift, so the bubble
+        // takes the lighter hairline tone there to stay visible.
+        color: isMe
+            ? c.brand
+            : (Theme.of(context).brightness == Brightness.dark ? c.rule : c.surfaceSunken),
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(16),
           topRight: const Radius.circular(16),

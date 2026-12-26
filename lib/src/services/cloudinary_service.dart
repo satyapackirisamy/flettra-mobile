@@ -37,7 +37,7 @@ class CloudinaryService {
               Container(
                 width: 36, height: 4,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE5E5E5),
+                  color: context.c.rule,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),

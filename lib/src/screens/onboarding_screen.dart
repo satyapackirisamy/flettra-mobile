@@ -252,7 +252,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final activeColor = (_slides[_currentPage]['color'] as Color?) ?? context.c.brand;
 
     return Scaffold(
-      backgroundColor: context.c.ink,
+      backgroundColor: context.c.strong,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -273,7 +273,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   SafeNetworkImage(
                     url: slide['image'] as String,
                     fit: BoxFit.cover,
-                    errorWidget: Container(color: context.c.ink),
+                    errorWidget: Container(color: context.c.strong),
                   ),
                   
                   // Gradient Overlay

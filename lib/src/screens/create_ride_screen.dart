@@ -24,7 +24,6 @@ import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
 import '../widgets/meeting_point_field.dart';
 import '../widgets/route_picker.dart';
-import 'ride_plan_screen.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -244,14 +243,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   /// still describes this ride, otherwise what the two dates work out to.
   int get _days => _planStillFits ? _plan!.days : _calculatedDuration;
 
-  /// Shows a plan and, when the rider takes it, fills the form from it.
-  /// Everything it fills stays editable.
-  Future<void> _reviewPlan(RidePlan plan) async {
-    final use = await Navigator.of(context).push<bool>(
-      slideUpRoute<bool>(RidePlanScreen(plan: plan)),
-    );
-    if (use != true || !mounted) return;
-
+  /// Fills the form from the plan the rider took with "Use this plan": the
+  /// plan as it was on "Your plan" at that moment, their own edits and any
+  /// rewrites included. Everything it fills stays editable.
+  void _usePlan(RidePlan plan) {
     final now = DateTime.now();
     final day = plan.startDate;
     // Rides leave early: 6 am on the day named, or tomorrow when none was.
@@ -363,22 +358,32 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       });
 
       // Saved as the ride's itinerary so joiners see the same day-by-day
-      // plan. The ride is already created, so a failure here is not an error
-      // for the rider: the host can still write the days on the ride page.
+      // plan. The ride is already created, so a failure here does not undo
+      // it: the host is told, and can still write the days on the ride page.
+      var planSaved = true;
       if (_planStillFits) {
         final body = created.data;
         final ride = body is Map && body['data'] is Map ? body['data'] : body;
         final rideId = ride is Map ? ride['id'] : null;
-        if (rideId != null) {
+        if (rideId == null) {
+          planSaved = false;
+        } else {
           try {
             await _apiService.client
                 .patch('/itinerary/ride/$rideId', data: _plan!.asItinerary);
-          } catch (_) {}
+          } catch (_) {
+            planSaved = false;
+          }
         }
       }
 
       if (!mounted) return false;
-      showSuccess(context, 'Ride created successfully!');
+      if (planSaved) {
+        showSuccess(context, 'Ride created successfully!');
+      } else {
+        showError(context,
+            'Ride published, but the plan could not be saved. Add it from the ride page.');
+      }
       return true;
     } on DioException catch (e) {
       if (mounted) {
@@ -484,7 +489,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Shown only when the server has planning on.
-              PlanRidePill(onPlan: _reviewPlan, api: widget.plannerApi),
+              PlanRidePill(onPlan: _usePlan, api: widget.plannerApi),
               _routeCard(),
               // Takes no room unless the server has routes for these towns.
               RoutePicker(

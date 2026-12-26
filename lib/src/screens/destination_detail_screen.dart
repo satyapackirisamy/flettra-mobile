@@ -351,9 +351,9 @@ class _Hero extends StatelessWidget {
                 end: Alignment.bottomCenter,
                 stops: const [0, 0.35, 1],
                 colors: [
-                  c.ink.withValues(alpha: 0.35),
-                  c.ink.withValues(alpha: 0),
-                  c.ink.withValues(alpha: 0.82),
+                  c.photoChip.withValues(alpha: 0.35),
+                  c.photoChip.withValues(alpha: 0),
+                  c.photoChip.withValues(alpha: 0.82),
                 ],
               ),
             ),
@@ -400,12 +400,12 @@ class _Hero extends StatelessWidget {
                 Semantics(
                   header: true,
                   child: Text(name,
-                      style: AppTypography.hero.copyWith(color: c.onInk)),
+                      style: AppTypography.hero.copyWith(color: c.onPhotoChip)),
                 ),
                 if (whereLine.isNotEmpty)
                   Text(whereLine,
                       style: AppTypography.callout
-                          .copyWith(color: c.onInk.withValues(alpha: 0.86))),
+                          .copyWith(color: c.onPhotoChip.withValues(alpha: 0.86))),
               ],
             ),
           ),
@@ -992,12 +992,12 @@ class _Photos extends StatelessWidget {
                     ),
                     if (last)
                       ColoredBox(
-                        color: c.ink.withValues(alpha: 0.55),
+                        color: c.photoChip.withValues(alpha: 0.55),
                         child: Center(
                           child: ExcludeSemantics(
                             child: Text('+$more',
                                 style: AppTypography.heading
-                                    .copyWith(color: c.onInk)),
+                                    .copyWith(color: c.onPhotoChip)),
                           ),
                         ),
                       ),

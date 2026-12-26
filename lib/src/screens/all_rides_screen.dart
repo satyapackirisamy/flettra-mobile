@@ -422,9 +422,9 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md - 2),
               decoration: BoxDecoration(
-                color: selected ? c.ink : c.surfaceRaised,
+                color: selected ? c.solid : c.surfaceRaised,
                 borderRadius: AppRadius.pillR,
-                border: Border.all(color: selected ? c.ink : c.rule),
+                border: Border.all(color: selected ? c.solid : c.rule),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -439,12 +439,12 @@ class _AllRidesScreenState extends State<AllRidesScreen> {
                   ],
                   Text(scope.label,
                       style: AppTypography.callout.copyWith(
-                          color: selected ? c.onInk : c.ink2, fontWeight: FontWeight.w600)),
+                          color: selected ? c.onSolid : c.ink2, fontWeight: FontWeight.w600)),
                   if (count > 0) ...[
                     const SizedBox(width: AppSpacing.xxs + 2),
                     Text('$count',
                         style: AppTypography.callout.copyWith(
-                            color: (selected ? c.onInk : c.ink3)
+                            color: (selected ? c.onSolid : c.ink3)
                                 .withValues(alpha: selected ? 0.65 : 1))),
                   ],
                 ],

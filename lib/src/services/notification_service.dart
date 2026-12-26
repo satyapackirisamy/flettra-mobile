@@ -85,26 +85,26 @@ class NotificationService {
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: context.c.ink,
+                color: context.c.strong,
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 12, offset: const Offset(0, 4))],
               ),
               child: Row(
                 children: [
-                  Icon(Icons.directions_car_rounded, color: context.c.brand, size: 24),
+                  Icon(Icons.directions_car_rounded, color: context.c.highlight, size: 24),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+                        Text(title, style: TextStyle(color: context.c.onStrong, fontWeight: FontWeight.w800, fontSize: 14)),
                         const SizedBox(height: 2),
-                        Text(body, style: TextStyle(color: context.c.ink3, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        Text(body, style: TextStyle(color: context.c.onStrong.withValues(alpha: 0.72), fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
                       ],
                     ),
                   ),
-                  Icon(Icons.chevron_right, color: context.c.ink3, size: 20),
+                  Icon(Icons.chevron_right, color: context.c.onStrong.withValues(alpha: 0.6), size: 20),
                 ],
               ),
             ),

@@ -14,10 +14,19 @@ class SlidingSegment<T> {
     required this.label,
     this.count,
     this.dot,
+    this.icon,
+    this.spokenAs,
   });
 
   final T value;
   final String label;
+
+  /// A small icon before the label, in the label's colour. Null for none.
+  final IconData? icon;
+
+  /// What a screen reader says in place of the label, when the label alone
+  /// ("Auto") would not say enough. Null reads the label.
+  final String? spokenAs;
 
   /// A figure after the label, drawn a little quieter than it. Null for none.
   final int? count;
@@ -27,7 +36,8 @@ class SlidingSegment<T> {
   final Color? dot;
 
   /// What a screen reader says: "My rides, 11".
-  String get spoken => count == null ? label : '$label, $count';
+  String get spoken =>
+      spokenAs ?? (count == null ? label : '$label, $count');
 }
 
 /// A row of equal choices on one track, with a dark thumb that slides under
@@ -41,13 +51,15 @@ class SlidingSegment<T> {
 /// Every segment is as wide as the others. When the labels do not fit (a
 /// narrow phone, large text) they all scale down together, so no label is
 /// cut and none ends up a different size from its neighbours. The track is
-/// drawn [trackHeight] tall inside a touch target of at least [AppTouch.min].
+/// drawn [height] tall inside a touch target of at least [AppTouch.min].
 class SlidingSegments<T> extends StatefulWidget {
   const SlidingSegments({
     super.key,
     required this.segments,
     required this.selected,
     required this.onChanged,
+    this.height = trackHeight,
+    this.trackColor,
   }) : assert(segments.length > 1);
 
   final List<SlidingSegment<T>> segments;
@@ -56,6 +68,13 @@ class SlidingSegments<T> extends StatefulWidget {
   /// drawn.
   final T selected;
   final ValueChanged<T> onChanged;
+
+  /// How tall this one's track is drawn: [trackHeight] unless told otherwise.
+  /// The touch target stays at least [AppTouch.min] whatever this is.
+  final double height;
+
+  /// The track's fill. Null is the raised surface the Home filters sit on.
+  final Color? trackColor;
 
   /// How tall the track is drawn.
   static const double trackHeight = AppTouch.iosMin;
@@ -83,6 +102,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
   /// Room between the track's edge and the thumb.
   static const double _inset = AppSpacing.xxs;
   static const double _dot = 7;
+  static const double _icon = 16;
   static const double _gap = AppSpacing.xxs + 2;
   static const double _labelPad = AppSpacing.xs;
 
@@ -150,6 +170,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
     }
 
     return (s.dot == null ? 0 : _dot + _gap) +
+        (s.icon == null ? 0 : _icon + _gap) +
         of(s.label, _labelStyle) +
         (s.count == null ? 0 : _gap + of('${s.count}', _countStyle));
   }
@@ -173,10 +194,10 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
     widest = widest.ceilToDouble() + 1;
 
     final track = Container(
-      height: SlidingSegments.trackHeight,
+      height: widget.height,
       padding: const EdgeInsets.all(_inset),
       decoration: BoxDecoration(
-        color: c.surfaceRaised,
+        color: widget.trackColor ?? c.surfaceRaised,
         borderRadius: AppRadius.pillR,
         border: Border.all(color: c.rule),
       ),
@@ -207,7 +228,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
                 child: DecoratedBox(
                   key: SlidingSegments.thumbKey,
                   decoration: BoxDecoration(
-                    color: c.ink,
+                    color: c.solid,
                     borderRadius: AppRadius.pillR,
                   ),
                 ),
@@ -224,6 +245,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
                       labelStyle: _labelStyle,
                       countStyle: _countStyle,
                       dot: _dot,
+                      icon: _icon,
                       gap: _gap,
                       pad: _labelPad,
                     ),
@@ -236,9 +258,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
     );
 
     return SizedBox(
-      height: SlidingSegments.trackHeight > AppTouch.min
-          ? SlidingSegments.trackHeight
-          : AppTouch.min,
+      height: widget.height > AppTouch.min ? widget.height : AppTouch.min,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -275,7 +295,7 @@ class _SlidingSegmentsState<T> extends State<SlidingSegments<T>>
   }
 }
 
-/// A segment's dot, label and count, in the colours of its state. The colours
+/// A segment's dot, icon, label and count, in the colours of its state. The colours
 /// cross-fade when the state changes; nothing here moves.
 class _SegmentLabel<T> extends StatelessWidget {
   const _SegmentLabel({
@@ -286,6 +306,7 @@ class _SegmentLabel<T> extends StatelessWidget {
     required this.labelStyle,
     required this.countStyle,
     required this.dot,
+    required this.icon,
     required this.gap,
     required this.pad,
   });
@@ -299,6 +320,7 @@ class _SegmentLabel<T> extends StatelessWidget {
   final TextStyle labelStyle;
   final TextStyle countStyle;
   final double dot;
+  final double icon;
   final double gap;
   final double pad;
 
@@ -323,11 +345,11 @@ class _SegmentLabel<T> extends StatelessWidget {
                   duration: fade,
                   curve: Curves.easeOut,
                   builder: (context, t, _) {
-                    final ink = Color.lerp(c.ink2, c.onInk, t)!;
+                    final ink = Color.lerp(c.ink2, c.onSolid, t)!;
                     // About seven tenths of the label's strength: the next
                     // ink down at rest, a thinned on-ink over the thumb.
                     final quiet = Color.lerp(
-                        c.ink3, c.onInk.withValues(alpha: 0.7), t)!;
+                        c.ink3, c.onSolid.withValues(alpha: 0.7), t)!;
                     return Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -338,6 +360,10 @@ class _SegmentLabel<T> extends StatelessWidget {
                             decoration: BoxDecoration(
                                 color: segment.dot, shape: BoxShape.circle),
                           ),
+                          SizedBox(width: gap),
+                        ],
+                        if (segment.icon != null) ...[
+                          Icon(segment.icon, size: icon, color: ink),
                           SizedBox(width: gap),
                         ],
                         Text(segment.label,

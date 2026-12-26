@@ -52,8 +52,8 @@ Future<bool?> showPaidConfirmSheet(
                         : AnswerButton(
                             label: 'Yes, mark as paid',
                             doneLabel: 'Marked as paid',
-                            background: c.ink,
-                            foreground: c.onInk,
+                            background: c.solid,
+                            foreground: c.onSolid,
                             borderRadius: AppRadius.pillR,
                             textStyle: AppTypography.bodyStrong.copyWith(fontWeight: FontWeight.w700),
                             onPressed: () async {

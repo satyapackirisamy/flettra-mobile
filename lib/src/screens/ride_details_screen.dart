@@ -612,7 +612,14 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       }
     } catch (e) {
       if (mounted) {
-        showError(context, 'Could not plan the itinerary: $e');
+        showError(
+          context,
+          serverMessage(
+            e,
+            fallback:
+                "Couldn't write the itinerary just now. Please try again in a minute.",
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isGenerating = false);
@@ -1162,7 +1169,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return PopupMenuButton<String>(
       tooltip: 'Ride options',
       padding: EdgeInsets.zero,
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+      shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.cardR, side: BorderSide(color: c.rule)),
       color: c.surfaceRaised,
       onSelected: (value) {
         if (value == 'leave') {
@@ -1187,7 +1195,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return PopupMenuButton<String>(
       tooltip: 'Ride options',
       padding: EdgeInsets.zero,
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+      shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.cardR, side: BorderSide(color: c.rule)),
       color: c.surfaceRaised,
       onSelected: (value) async {
         // Opened from a card, the menu is there before the ride has loaded.
@@ -2091,7 +2100,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           PopupMenuButton<String>(
             tooltip: 'Options for $name',
             padding: EdgeInsets.zero,
-            shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardR),
+            shape: RoundedRectangleBorder(
+                borderRadius: AppRadius.cardR,
+                side: BorderSide(color: c.rule)),
             color: c.surfaceRaised,
             constraints: const BoxConstraints(minWidth: 200),
             onSelected: (value) {
@@ -2766,8 +2777,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         height: AppTouch.min,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         borderRadius: AppRadius.pillR,
-        background: c.ink,
-        foreground: c.highlight,
+        // Black with lime words in Daylight; the lime button in Nightshift.
+        background: c.solid,
+        foreground: Theme.of(context).brightness == Brightness.dark ? c.onSolid : c.highlight,
         disabledBackground: c.surfaceSunken,
         disabledForeground: c.ink2,
         textStyle: AppTypography.bodyStrong

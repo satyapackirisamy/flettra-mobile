@@ -112,7 +112,8 @@ void main() {
 
   testWidgets('a short body at a large text size can still need Read more',
       (tester) async {
-    const message = 'Meet at the toll plaza.';
+    // Two lines at the usual size, three once the letters are twice as big.
+    const message = 'Meet at the toll plaza before six.';
     await show(tester, [_row('n1', 'payment', 'Meeting point', message)]);
     expect(find.byKey(NotificationTileText.readMoreKey), findsNothing);
 

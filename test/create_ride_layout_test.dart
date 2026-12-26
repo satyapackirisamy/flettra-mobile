@@ -8,11 +8,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flettra_mobile/src/screens/create_ride_screen.dart';
+import 'package:flettra_mobile/src/screens/ride_plan_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/services/my_gender.dart';
 import 'package:flettra_mobile/src/services/places_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/utils/ride_plan.dart';
+import 'package:flettra_mobile/src/widgets/plan_day_edit_sheet.dart';
 import 'package:flettra_mobile/src/widgets/plan_ride_box.dart';
 import 'package:flettra_mobile/src/widgets/route_picker.dart';
 import 'package:flettra_mobile/src/utils/route_options.dart';
@@ -46,6 +48,9 @@ class _FakeServer implements HttpClientAdapter {
   final List<String> calls = [];
   final Map<String, dynamic> bodies = {};
 
+  /// Saving a ride's itinerary answers with a server error while this is set.
+  bool itineraryFails = false;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -60,6 +65,15 @@ class _FakeServer implements HttpClientAdapter {
         bytes.addAll(chunk);
       }
       if (bytes.isNotEmpty) bodies[key] = jsonDecode(utf8.decode(bytes));
+    }
+    if (itineraryFails && options.path.startsWith('/itinerary/')) {
+      return ResponseBody.fromString(
+        jsonEncode({'statusCode': 500, 'message': 'Internal server error'}),
+        500,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
     }
     final data = options.path == '/rides' ? {'id': 'ride-1'} : [];
     return ResponseBody.fromString(
@@ -87,7 +101,54 @@ class _FakePlanner extends PlannerApi {
   @override
   Future<PlannerAnswer> plan(String prompt) async =>
       PlannerAnswer(plan: _plan, remaining: 2);
+
+  /// What "Rewrite plan" sent: the plan as the server would get it.
+  final List<Map<String, dynamic>> revised = [];
+
+  @override
+  Future<PlannerAnswer> revise(RidePlan plan, String change) async {
+    revised.add(plan.toJson());
+    return PlannerAnswer(plan: _rewritten, remaining: 1);
+  }
 }
+
+/// What the fake planner rewrites any plan into: a day longer, and to
+/// another town.
+final RidePlan _rewritten = RidePlan.from({
+  'title': 'Chennai to Thekkady',
+  'about': 'Highway south, then the ghat to Thekkady and a morning in Periyar.',
+  'origin': 'Chennai',
+  'destination': 'Thekkady',
+  'transportMode': 'car',
+  'riders': 6,
+  'distanceKm': 640,
+  'perHeadInr': 5100,
+  'startDate': '',
+  'dayPlans': [
+    {
+      'title': 'Chennai to Madurai',
+      'distanceKm': 460,
+      'notes': [
+        {'time': '5:00 am', 'text': 'Leave before the Tambaram traffic'},
+      ],
+    },
+    {
+      'title': 'Madurai to Thekkady',
+      'distanceKm': 140,
+      'notes': [
+        {'time': '', 'text': 'Kumily ghat after breakfast'},
+      ],
+    },
+    {
+      'title': 'Thekkady',
+      'distanceKm': 0,
+      'notes': [
+        {'time': '6:30 am', 'text': 'Jeep safari in Periyar'},
+      ],
+    },
+  ],
+  'tips': ['Book the safari a day ahead'],
+})!;
 
 final RidePlan _plan = RidePlan.from({
   'title': 'Chennai to Munnar',
@@ -153,6 +214,7 @@ void main() {
     double textScale = 1,
     ThemeData? theme,
     bool planner = true,
+    PlannerApi? plannerApi,
     List<dynamic>? members,
     RouteFetcher routes = const RouteFetcher(),
   }) async {
@@ -175,7 +237,8 @@ void main() {
             child: TextButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => CreateRideScreen(
-                  plannerApi: _FakePlanner(available: planner),
+                  plannerApi:
+                      plannerApi ?? _FakePlanner(available: planner),
                   selectedMembers: members,
                   routeFetcher: routes,
                 ),
@@ -677,6 +740,168 @@ void main() {
       final days = itinerary['dailyPlan'] as List;
       expect(days, hasLength(2));
       expect(days.first['title'], 'Chennai to Dindigul');
+    });
+      /// From the form to "Your plan", with the fake planner's plan on it.
+    Future<void> makePlan(WidgetTester tester) async {
+      await tester.tap(find.text('Plan it for me in one sentence'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byType(TextField).last, 'Chennai to Munnar by car, 2 days');
+      await tester.tap(find.text('Make a plan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your plan'), findsOneWidget);
+    }
+
+    Future<void> usePlan(WidgetTester tester) async {
+      await tester.tap(find.text('Use this plan'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(find.byType(RidePlanScreen), findsNothing);
+      // "Plan added" stays up for a few seconds, and the next message waits
+      // its turn behind it: let it go, as a host reading the form would.
+      expect(find.text('Plan added. Check the dates, then publish.'),
+          findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Plan added. Check the dates, then publish.'),
+          findsNothing);
+    }
+
+    testWidgets('a day edited by hand is what the form takes and what is '
+        'saved with the ride', (tester) async {
+      await open(tester);
+      await makePlan(tester);
+
+      await tester.tap(find.byTooltip('Edit day 1'));
+      await tester.pumpAndSettle();
+      Finder dayField(int index) => find
+          .descendant(
+            of: find.byType(PlanDayEditSheet),
+            matching: find.byType(TextField),
+          )
+          .at(index);
+      await tester.enterText(dayField(0), 'Chennai to Trichy');
+      await tester.enterText(dayField(1), '4:30 am');
+      await tester.enterText(dayField(2), 'Leave from Guindy');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Day 1 · Chennai to Trichy'), findsOneWidget);
+
+      await usePlan(tester);
+      // The towns and the rest of the form are the plan's, as before.
+      expect(textOf(tester, 'From'), 'Chennai');
+      expect(textOf(tester, 'To'), 'Munnar');
+
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      expect(server.calls, contains('POST /rides'));
+      final itinerary =
+          server.bodies['PATCH /itinerary/ride/ride-1'] as Map<String, dynamic>;
+      final days = itinerary['dailyPlan'] as List;
+      expect(days, hasLength(2));
+      expect(days.first, {
+        'day': 1,
+        'title': 'Chennai to Trichy',
+        'activities': [
+          {'time': '4:30 am', 'description': 'Leave from Guindy'},
+        ],
+      });
+      // The day that was not touched is as the planner wrote it.
+      expect(days.last['title'], 'Dindigul to Munnar');
+      expect(find.text('Ride created successfully!'), findsOneWidget);
+    });
+
+    testWidgets('a rewritten plan is what the form takes and what is saved '
+        'with the ride', (tester) async {
+      final planner = _FakePlanner();
+      await open(tester, plannerApi: planner);
+      await makePlan(tester);
+
+      final list = find.descendant(
+          of: find.byType(RidePlanScreen), matching: find.byType(ListView));
+      await tester.drag(list, const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+            of: find.byType(RidePlanScreen), matching: find.byType(TextField)),
+        'Go to Thekkady instead, with a jeep safari',
+      );
+      await tester.tap(find.text('Rewrite plan'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(planner.revised.single['destination'], 'Munnar');
+      expect(find.text('Plan updated'), findsOneWidget);
+
+      await usePlan(tester);
+      expect(textOf(tester, 'From'), 'Chennai');
+      expect(textOf(tester, 'To'), 'Thekkady');
+      expect(find.text('3 days'), findsOneWidget);
+      expect(find.text('Chennai to Thekkady'), findsOneWidget);
+
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      final sent = server.bodies['POST /rides'] as Map<String, dynamic>;
+      expect(sent['name'], 'Chennai to Thekkady');
+      expect(sent['destination'], 'Thekkady');
+      expect(sent['duration'], 3);
+      expect(sent['pricePerSeat'], 5100);
+      expect(sent['rules'], 'Book the safari a day ahead');
+      final itinerary =
+          server.bodies['PATCH /itinerary/ride/ride-1'] as Map<String, dynamic>;
+      expect(itinerary, _rewritten.asItinerary);
+      expect((itinerary['dailyPlan'] as List).last['title'], 'Thekkady');
+    });
+
+    testWidgets('"Start over" comes back to the sentence and leaves the form '
+        'alone', (tester) async {
+      await open(tester);
+      await makePlan(tester);
+
+      await tester.tap(find.text('Start over'));
+      await tester.pumpAndSettle();
+      expect(find.text('This plan will be discarded.'), findsOneWidget);
+      await tester.tap(find.text('Start over').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RidePlanScreen), findsNothing);
+      expect(find.byType(PlanRideSheet), findsOneWidget);
+      expect(
+          tester
+              .widget<TextField>(find.descendant(
+                  of: find.byType(PlanRideSheet),
+                  matching: find.byType(TextField)))
+              .controller!
+              .text,
+          'Chennai to Munnar by car, 2 days');
+      // Nothing was taken from the plan that was dropped.
+      expect(textOf(tester, 'From'), '');
+      expect(textOf(tester, 'To'), '');
+    });
+
+    testWidgets('when the plan cannot be saved the ride is still published, '
+        'and the host is told', (tester) async {
+      server.itineraryFails = true;
+      await open(tester);
+      await makePlan(tester);
+      await usePlan(tester);
+
+      await tester.tap(find.text('Publish ride'));
+      await tester.pumpAndSettle();
+
+      // The ride went out, and the save of its plan was tried.
+      expect(server.calls.where((c) => c == 'POST /rides'), hasLength(1));
+      expect(server.calls, contains('PATCH /itinerary/ride/ride-1'));
+      expect(
+        find.text('Ride published, but the plan could not be saved. '
+            'Add it from the ride page.'),
+        findsOneWidget,
+      );
+      expect(find.text('Ride created successfully!'), findsNothing);
+      // The form closed as it does for any published ride.
+      expect(find.text('open'), findsOneWidget);
+      expect(find.text('Publish ride'), findsNothing);
     });
   });
 }

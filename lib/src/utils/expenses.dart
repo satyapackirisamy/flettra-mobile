@@ -38,7 +38,11 @@ enum ExpenseCategory {
   /// [other] is the quiet one, so the named categories carry the chart.
   Color color(FlettraColors c) => switch (this) {
         fuel => c.brand,
-        stay => c.highlight,
+        // In Nightshift the brand is the lime too, so Stay takes a deeper
+        // tone of it there or the two slices could not be told apart.
+        stay => c.brand == c.highlight
+            ? Color.lerp(c.highlight, c.onHighlight, 0.5)!
+            : c.highlight,
         food => c.route,
         tolls => c.warn,
         repairs => c.bad,

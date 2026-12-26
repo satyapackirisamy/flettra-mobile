@@ -427,8 +427,8 @@ class _WindowBody extends StatelessWidget {
                         width: 24,
                         height: 24,
                         decoration:
-                            BoxDecoration(color: c.ink, shape: BoxShape.circle),
-                        child: Icon(Icons.close_rounded, size: 14, color: c.onInk),
+                            BoxDecoration(color: c.photoChip, shape: BoxShape.circle),
+                        child: Icon(Icons.close_rounded, size: 14, color: c.onPhotoChip),
                       ),
                     ),
                   ),

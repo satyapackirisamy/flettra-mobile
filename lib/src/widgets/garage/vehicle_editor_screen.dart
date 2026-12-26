@@ -334,21 +334,21 @@ class _TypeSegments extends StatelessWidget {
                         minHeight: AppTouch.min - AppSpacing.xs),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: type == value ? c.ink : c.surfaceSunken,
+                      color: type == value ? c.solid : c.surfaceSunken,
                       borderRadius: AppRadius.pillR,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(vehicleIcon(type),
-                            size: 18, color: type == value ? c.onInk : c.ink2),
+                            size: 18, color: type == value ? c.onSolid : c.ink2),
                         const SizedBox(width: AppSpacing.xs),
                         Flexible(
                           child: Text(type.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppTypography.bodyStrong.copyWith(
-                                  color: type == value ? c.onInk : c.ink2)),
+                                  color: type == value ? c.onSolid : c.ink2)),
                         ),
                       ],
                     ),

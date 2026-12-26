@@ -591,7 +591,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                 decoration: BoxDecoration(
                   color: context.c.surfaceRaised,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFF0E8E6)),
+                  border: Border.all(color: context.c.rule),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

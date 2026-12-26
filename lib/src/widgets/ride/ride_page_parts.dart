@@ -52,9 +52,9 @@ class RideRoundButton extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                    color: quiet ? c.surfaceSunken : c.ink,
+                    color: quiet ? c.surfaceSunken : c.photoChip,
                     shape: BoxShape.circle),
-                child: Icon(icon, size: 18, color: quiet ? c.ink : c.onInk),
+                child: Icon(icon, size: 18, color: quiet ? c.ink : c.onPhotoChip),
               ),
             ),
           ),
@@ -77,7 +77,7 @@ class RideHeroChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final (Color fill, Color ink) = switch (tone) {
-      RideChipTone.dark => (c.ink, c.onInk),
+      RideChipTone.dark => (c.photoChip, c.onPhotoChip),
       RideChipTone.lime => (c.highlight, c.onHighlight),
       RideChipTone.quiet => (c.surfaceRaised, c.ink2),
       RideChipTone.bad => (c.badWash, c.bad),
@@ -809,12 +809,12 @@ class RideLiveCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final muted = c.onInk.withValues(alpha: 0.72);
+    final muted = c.onStrong.withValues(alpha: 0.72);
     final header = <Widget>[
       Text(dayLabel, style: AppTypography.footnote.copyWith(color: muted)),
       if (headline != null) ...[
         const SizedBox(height: 2),
-        Text(headline!, style: AppTypography.title.copyWith(color: c.onInk)),
+        Text(headline!, style: AppTypography.title.copyWith(color: c.onStrong)),
       ],
       if (progress != null) ...[
         const SizedBox(height: AppSpacing.sm),
@@ -826,7 +826,7 @@ class RideLiveCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 6,
-              backgroundColor: c.onInk.withValues(alpha: 0.18),
+              backgroundColor: c.onStrong.withValues(alpha: 0.18),
               valueColor: AlwaysStoppedAnimation(c.highlight),
             ),
           ),
@@ -858,7 +858,7 @@ class RideLiveCard extends StatelessWidget {
       return ClipRRect(
         borderRadius: AppRadius.panelR,
         child: ColoredBox(
-          color: c.ink,
+          color: c.strong,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -880,7 +880,7 @@ class RideLiveCard extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.panelR),
+      decoration: BoxDecoration(color: c.strong, borderRadius: AppRadius.panelR),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

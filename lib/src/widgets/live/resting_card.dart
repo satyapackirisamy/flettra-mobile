@@ -79,7 +79,7 @@ class _RestingCardState extends State<RestingCard> {
   Widget build(BuildContext context) {
     final c = context.c;
     final rest = widget.rest;
-    final muted = c.onInk.withValues(alpha: 0.72);
+    final muted = c.onStrong.withValues(alpha: 0.72);
     final next = rest.nextDay;
     final note = rest.note;
     final primary = _stillRiding ? 'Still riding' : 'Start day ${next!.day} now';
@@ -89,7 +89,7 @@ class _RestingCardState extends State<RestingCard> {
       key: const Key('resting-card'),
       borderRadius: AppRadius.panelR,
       child: ColoredBox(
-        color: c.ink,
+        color: c.strong,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
           child: Column(
@@ -100,7 +100,7 @@ class _RestingCardState extends State<RestingCard> {
                 const SizedBox(height: 2),
               ],
               Text(rest.headline,
-                  style: AppTypography.title.copyWith(color: c.onInk)),
+                  style: AppTypography.title.copyWith(color: c.onStrong)),
               const SizedBox(height: AppSpacing.xs),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,7 +110,7 @@ class _RestingCardState extends State<RestingCard> {
                   Expanded(
                     child: Text(rest.sharingLine,
                         key: const Key('resting-line'),
-                        style: AppTypography.footnote.copyWith(color: c.onInk)),
+                        style: AppTypography.footnote.copyWith(color: c.onStrong)),
                   ),
                 ],
               ),
@@ -147,7 +147,7 @@ class _RestingCardState extends State<RestingCard> {
               ],
               if (note != null) ...[
                 const SizedBox(height: AppSpacing.sm),
-                Divider(height: 1, color: c.onInk.withValues(alpha: 0.14)),
+                Divider(height: 1, color: c.onStrong.withValues(alpha: 0.14)),
                 const SizedBox(height: AppSpacing.sm),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -157,7 +157,7 @@ class _RestingCardState extends State<RestingCard> {
                     Expanded(
                       child: Text(note.line,
                           key: const Key('resting-note'),
-                          style: AppTypography.footnote.copyWith(color: c.onInk)),
+                          style: AppTypography.footnote.copyWith(color: c.onStrong)),
                     ),
                   ],
                 ),
@@ -200,7 +200,7 @@ class _CardButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final fg = filled ? c.onHighlight : c.onInk;
+    final fg = filled ? c.onHighlight : c.onStrong;
     return Semantics(
       button: true,
       enabled: onTap != null,
@@ -218,7 +218,7 @@ class _CardButton extends StatelessWidget {
             borderRadius: AppRadius.pillR,
             border: filled
                 ? null
-                : Border.all(color: c.onInk.withValues(alpha: 0.32)),
+                : Border.all(color: c.onStrong.withValues(alpha: 0.32)),
           ),
           child: Center(
             widthFactor: 1,

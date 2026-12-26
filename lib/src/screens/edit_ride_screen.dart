@@ -666,9 +666,9 @@ class _EditRideScreenState extends State<EditRideScreen> {
       child: Container(
         height: 200,
         decoration: BoxDecoration(
-          color: Colors.grey[100],
+          color: context.c.surfaceSunken,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: hasImage ? Colors.transparent : context.c.ink3),
+          border: Border.all(color: hasImage ? Colors.transparent : context.c.rule),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(20),
@@ -825,6 +825,9 @@ class _EditRideScreenState extends State<EditRideScreen> {
     return DropdownButtonFormField<T>(
       key: key,
       value: value,
+      // The open list needs to stand off the page; in Nightshift the page
+      // and the raised surface are the same colour.
+      dropdownColor: Theme.of(context).brightness == Brightness.dark ? context.c.strong : context.c.surfaceRaised,
       style: AppTypography.dmSans(fontWeight: FontWeight.w500, fontSize: 14, color: context.c.ink),
       decoration: InputDecoration(
         labelText: label,

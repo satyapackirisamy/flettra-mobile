@@ -813,7 +813,7 @@ class _Chip extends StatelessWidget {
               height: 38,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               decoration: BoxDecoration(
-                color: selected ? c.ink : c.surfaceSunken,
+                color: selected ? c.solid : c.surfaceSunken,
                 borderRadius: AppRadius.pillR,
               ),
               // Sized to the label: an `alignment` here would stretch the
@@ -823,7 +823,7 @@ class _Chip extends StatelessWidget {
                 child: Text(
                   label,
                   style: AppTypography.bodyStrong
-                      .copyWith(color: selected ? c.onInk : c.ink),
+                      .copyWith(color: selected ? c.onSolid : c.ink),
                 ),
               ),
             ),

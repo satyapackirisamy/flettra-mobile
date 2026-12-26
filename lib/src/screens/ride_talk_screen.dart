@@ -609,7 +609,7 @@ class _NowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final muted = c.onInk.withValues(alpha: 0.72);
+    final muted = c.onStrong.withValues(alpha: 0.72);
     final playing = talk.playing;
     final floor = talk.floor;
     final others = talk.others.length;
@@ -690,7 +690,7 @@ class _NowCard extends StatelessWidget {
     return ClipRRect(
       borderRadius: AppRadius.panelR,
       child: ColoredBox(
-        color: c.ink,
+        color: c.strong,
         child: Padding(
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md, vertical: AppSpacing.lg),
@@ -705,7 +705,7 @@ class _NowCard extends StatelessWidget {
                         height: 64,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: c.onInk.withValues(alpha: 0.10),
+                          color: c.onStrong.withValues(alpha: 0.10),
                         ),
                         child: Icon(Icons.graphic_eq_rounded,
                             size: 28, color: muted),
@@ -721,7 +721,7 @@ class _NowCard extends StatelessWidget {
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.title.copyWith(color: c.onInk),
+                  style: AppTypography.title.copyWith(color: c.onStrong),
                 ),
               ),
               const SizedBox(height: 2),
@@ -756,7 +756,7 @@ class _NowCard extends StatelessWidget {
                           const SizedBox(width: AppSpacing.xxs),
                           Text('Skip',
                               style: AppTypography.callout.copyWith(
-                                  color: c.onInk,
+                                  color: c.onStrong,
                                   fontWeight: FontWeight.w600)),
                         ],
                       ),
@@ -797,7 +797,7 @@ class _Face extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           border: Border.all(
-              color: c.onInk.withValues(alpha: 0.24),
+              color: c.onStrong.withValues(alpha: 0.24),
               width: TalkRingLook.width),
         ),
         child: child,

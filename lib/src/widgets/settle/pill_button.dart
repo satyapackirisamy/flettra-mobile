@@ -7,7 +7,7 @@ import '../motion.dart';
 
 /// How a [PillButton] is drawn.
 enum PillStyle {
-  /// Ink fill, [FlettraColors.onInk] text: the one thing to do.
+  /// [FlettraColors.solid] fill, [FlettraColors.onSolid] text: the one thing to do.
   primary,
 
   /// Hairline outline: a second choice.
@@ -49,9 +49,9 @@ class PillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final enabled = onTap != null && !busy;
-    final fill = style == PillStyle.primary ? c.ink : Colors.transparent;
+    final fill = style == PillStyle.primary ? c.solid : Colors.transparent;
     final fg = style == PillStyle.primary
-        ? c.onInk
+        ? c.onSolid
         : danger
             ? c.bad
             : c.ink;

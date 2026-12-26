@@ -267,14 +267,26 @@ class MatchText extends StatelessWidget {
     if (query.trim().isEmpty) {
       return Text(text, maxLines: maxLines, overflow: TextOverflow.ellipsis, style: style);
     }
-    final mark = markColor ?? context.c.highlight.withValues(alpha: 0.55);
+    // In Daylight a soft lime sits behind the dark letters. In Nightshift the
+    // letters are pale, so the marker is the full lime with dark letters on
+    // it, as on the best-match card.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final mark = markColor ??
+        (dark
+            ? context.c.highlight
+            : context.c.highlight.withValues(alpha: 0.55));
     return Text.rich(
       TextSpan(children: [
         for (final part in highlightParts(text, query))
           TextSpan(
             text: part.text,
             style: part.hit
-                ? TextStyle(backgroundColor: mark, fontWeight: FontWeight.w700)
+                ? TextStyle(
+                    backgroundColor: mark,
+                    color: dark && markColor == null
+                        ? context.c.onHighlight
+                        : null,
+                    fontWeight: FontWeight.w700)
                 : null,
           ),
       ]),

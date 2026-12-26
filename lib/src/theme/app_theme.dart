@@ -15,6 +15,7 @@ abstract final class AppTheme {
   static ThemeData get dark => _build(FlettraColors.dark, Brightness.dark);
 
   static ThemeData _build(FlettraColors c, Brightness brightness) {
+    final dark = brightness == Brightness.dark;
     final scheme = ColorScheme(
       brightness: brightness,
       primary: c.brand,
@@ -228,9 +229,9 @@ abstract final class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: c.ink,
-        contentTextStyle: AppTypography.body.copyWith(color: c.surface),
-        actionTextColor: c.brand,
+        backgroundColor: c.strong,
+        contentTextStyle: AppTypography.body.copyWith(color: c.onStrong),
+        actionTextColor: c.highlight,
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipR),
         elevation: AppElevation.raised,
         insetPadding: const EdgeInsets.all(AppSpacing.md),
@@ -272,13 +273,21 @@ abstract final class AppTheme {
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(color: c.brand),
       switchTheme: SwitchThemeData(
+        // In Nightshift an off switch needs a thumb and an edge of its own:
+        // the surface colours there are too close to the track to be seen.
         thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? Colors.white : c.surface,
+          (s) => s.contains(WidgetState.selected)
+              ? (dark ? c.onBrand : Colors.white)
+              : (dark ? c.ink2 : c.surface),
         ),
         trackColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected) ? c.ok : c.rule,
         ),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (s) => dark && !s.contains(WidgetState.selected)
+              ? c.ink3
+              : Colors.transparent,
+        ),
       ),
       // ── Components Material renders from its own defaults ────────────────
       //
@@ -319,13 +328,21 @@ abstract final class AppTheme {
         backgroundColor: c.surfaceRaised,
         dialBackgroundColor: c.surfaceSunken,
         dialHandColor: c.brand,
-        // These three take a plain Color in this Flutter version, not a
-        // WidgetStateProperty.
-        dialTextColor: c.ink,
-        hourMinuteColor: c.surfaceSunken,
-        hourMinuteTextColor: c.ink,
-        dayPeriodColor: c.brandWash,
-        dayPeriodTextColor: c.brand,
+        // These take a plain Color; a WidgetStateColor is one, and the picker
+        // asks it for the selected state. Without that the chosen hour is
+        // drawn in the text colour on the hand, which cannot be read in
+        // Nightshift, and AM looks the same as PM.
+        dialTextColor: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? c.onBrand : c.ink),
+        hourMinuteColor: WidgetStateColor.resolveWith((s) =>
+            s.contains(WidgetState.selected) ? c.brandWash : c.surfaceSunken),
+        hourMinuteTextColor: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? c.brand : c.ink),
+        dayPeriodColor: WidgetStateColor.resolveWith((s) =>
+            s.contains(WidgetState.selected) ? c.brand : c.surfaceRaised),
+        dayPeriodTextColor: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? c.onBrand : c.ink2),
+        dayPeriodBorderSide: BorderSide(color: c.rule),
         entryModeIconColor: c.ink2,
         helpTextStyle: AppTypography.footnote.copyWith(color: c.ink3),
         shape: RoundedRectangleBorder(
@@ -368,10 +385,10 @@ abstract final class AppTheme {
 
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: c.ink,
+          color: c.strong,
           borderRadius: AppRadius.chipR,
         ),
-        textStyle: AppTypography.footnote.copyWith(color: c.surface),
+        textStyle: AppTypography.footnote.copyWith(color: c.onStrong),
       ),
 
       sliderTheme: SliderThemeData(

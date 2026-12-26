@@ -149,7 +149,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, color: Colors.grey[100]),
+          child: Divider(height: 1, color: context.c.rule),
         ),
       ),
       body: Column(
@@ -251,7 +251,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           Container(
             decoration: BoxDecoration(
               color: context.c.surfaceRaised,
-              border: Border(top: BorderSide(color: Colors.grey[100]!)),
+              border: Border(top: BorderSide(color: context.c.rule)),
             ),
             padding: EdgeInsets.only(
               left: 16, right: 16, top: 10,
@@ -337,7 +337,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             if (!snap.hasData) {
               return Container(
                 width: width, height: height,
-                color: Colors.grey[100],
+                color: context.c.surfaceSunken,
                 child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
               );
             }

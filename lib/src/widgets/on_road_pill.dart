@@ -29,7 +29,7 @@ class OnRoadPill extends StatelessWidget {
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.sm - 1, vertical: AppSpacing.xs - 1),
           decoration:
-              BoxDecoration(color: c.ink, borderRadius: AppRadius.pillR),
+              BoxDecoration(color: c.photoChip, borderRadius: AppRadius.pillR),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -39,13 +39,13 @@ class OnRoadPill extends StatelessWidget {
                 decoration: BoxDecoration(
                     color: text == label
                         ? c.highlight
-                        : c.onInk.withValues(alpha: 0.5),
+                        : c.onPhotoChip.withValues(alpha: 0.5),
                     shape: BoxShape.circle),
               ),
               const SizedBox(width: AppSpacing.xxs + 2),
               Text(text,
                   style: AppTypography.footnote
-                      .copyWith(color: c.onInk, fontWeight: FontWeight.w600)),
+                      .copyWith(color: c.onPhotoChip, fontWeight: FontWeight.w600)),
             ],
           ),
         ),

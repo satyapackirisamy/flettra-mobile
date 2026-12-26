@@ -150,14 +150,14 @@ class _Segment extends StatelessWidget {
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
           decoration: BoxDecoration(
-            color: selected ? c.ink : c.surfaceSunken,
+            color: selected ? c.solid : c.surfaceSunken,
             borderRadius: AppRadius.pillR,
           ),
           child: Text(
             label,
             textAlign: TextAlign.center,
             style: AppTypography.bodyStrong
-                .copyWith(color: selected ? c.onInk : c.ink2),
+                .copyWith(color: selected ? c.onSolid : c.ink2),
           ),
         ),
       ),

@@ -1880,14 +1880,14 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
         width: AppTouch.min,
         height: AppTouch.min,
         decoration: BoxDecoration(
-          color: active ? c.ink : c.surfaceRaised.withValues(alpha: 0.96),
+          color: active ? c.solid : c.surfaceRaised.withValues(alpha: 0.96),
           shape: BoxShape.circle,
-          border: Border.all(color: active ? c.ink : c.rule),
+          border: Border.all(color: active ? c.solid : c.rule),
           boxShadow: [
             BoxShadow(color: c.scrim.withValues(alpha: 0.18), blurRadius: 12),
           ],
         ),
-        child: Icon(icon, size: 20, color: active ? c.onInk : (iconColor ?? c.ink)),
+        child: Icon(icon, size: 20, color: active ? c.onSolid : (iconColor ?? c.ink)),
       ),
     );
   }

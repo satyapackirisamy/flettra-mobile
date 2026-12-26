@@ -111,7 +111,7 @@ class _RatingDialogState extends State<RatingDialog> {
                     child: Icon(
                       star <= _rating ? Icons.star_rounded : Icons.star_border_rounded,
                       size: 40,
-                      color: star <= _rating ? const Color(0xFFFBBF24) : context.c.rule,
+                      color: star <= _rating ? const Color(0xFFFBBF24) : context.c.ink3,
                     ),
                   ),
                 );

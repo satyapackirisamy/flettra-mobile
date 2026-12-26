@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flettra_mobile/src/screens/buddies_screen.dart';
 import 'package:flettra_mobile/src/screens/garage_screen.dart';
@@ -17,7 +18,9 @@ import 'package:flettra_mobile/src/screens/ride_list_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/theme/flettra_colors.dart';
+import 'package:flettra_mobile/src/theme/theme_controller.dart';
 import 'package:flettra_mobile/src/widgets/menu/side_menu.dart';
+import 'package:flettra_mobile/src/widgets/sliding_segments.dart';
 
 /// The side menu opened from Home's menu button, and the My rides page it
 /// leads to. Every request is answered by [_FakeServer]; nothing leaves the
@@ -112,6 +115,38 @@ Future<void> _pump(WidgetTester tester, Widget home,
   await tester.pumpAndSettle();
 }
 
+/// [home] under an app that follows [themeController], as the real one does,
+/// so a change of theme reaches every page that is open.
+Future<void> _pumpThemed(WidgetTester tester, Widget home,
+    {Size size = const Size(390, 844), double textScale = 1}) async {
+  tester.view.physicalSize = size * 3;
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ValueListenableBuilder<ThemeMode>(
+    valueListenable: themeController,
+    builder: (context, mode, _) => MaterialApp(
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: mode,
+      builder: (context, app) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: app!,
+      ),
+      home: home,
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+/// The tap target of one choice on the menu's theme switch.
+Finder _choice(ThemeMode mode) => find.descendant(
+    of: find.byType(SideMenuThemeSwitch),
+    matching: find.byKey(SlidingSegments.segmentKey(mode)));
+
+bool _isChosen(WidgetTester tester, ThemeMode mode) =>
+    tester.widget<Semantics>(_choice(mode)).properties.selected == true;
+
 /// Home, from fixed rides, signed in as [_me].
 Widget _home() => RideListScreen(
       previewRides: [_ride('h1', 'Konkan coast loop')],
@@ -137,6 +172,8 @@ void main() {
             .accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     FlutterSecureStorage.setMockInitialValues({'user_id': 'me'});
+    SharedPreferences.setMockInitialValues({});
+    themeController.value = ThemeController.defaultMode;
     ApiService.wakeRetryPause = Duration.zero;
     PackageInfo.setMockInitialValues(
       appName: 'Flettra',
@@ -154,6 +191,7 @@ void main() {
         .clearAccessibilityFeaturesTestValue();
     ApiService.debugAdapter = null;
     ApiService.wakeRetryPause = const Duration(seconds: 2);
+    themeController.value = ThemeController.defaultMode;
   });
 
   group('side menu', () {
@@ -179,7 +217,7 @@ void main() {
       });
     }
 
-    testWidgets('has the three rows and the three quiet ones, and nothing else',
+    testWidgets('has the three rows and the four quiet ones, and nothing else',
         (tester) async {
       await _pump(tester, _home());
       await _openMenu(tester);
@@ -192,6 +230,7 @@ void main() {
         ('My rides', false),
         ('Buddies', false),
         ('Garage', false),
+        ('Theme', true),
         ('Settings', true),
         ('Help and support', true),
         ('Sign out', true),
@@ -459,6 +498,255 @@ void main() {
       for (final row in find.byType(SideMenuRow).evaluate()) {
         expect(tester.getSize(find.byWidget(row.widget)).height,
             greaterThanOrEqualTo(48));
+      }
+    });
+  });
+
+  group('theme switch', () {
+    testWidgets('sits under the Theme row, above Settings, with three choices',
+        (tester) async {
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+
+      expect(_inMenu('Theme'), findsOneWidget);
+      for (final label in ['Light', 'Dark', 'Auto']) {
+        expect(
+            find.descendant(
+                of: find.byType(SideMenuThemeSwitch),
+                matching: find.text(label)),
+            findsOneWidget,
+            reason: label);
+      }
+      // Light and Dark carry a small sun and moon; Auto is words only.
+      Finder inSwitch(IconData icon) => find.descendant(
+          of: find.byType(SideMenuThemeSwitch), matching: find.byIcon(icon));
+      expect(inSwitch(Icons.light_mode_rounded), findsOneWidget);
+      expect(inSwitch(Icons.dark_mode_rounded), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(SideMenuThemeSwitch),
+              matching: find.byType(Icon)),
+          findsNWidgets(2));
+
+      final row = tester.getRect(find.widgetWithText(SideMenuRow, 'Theme'));
+      final control = tester.getRect(find.byType(SideMenuThemeSwitch));
+      final settings =
+          tester.getRect(find.widgetWithText(SideMenuRow, 'Settings'));
+      expect(control.top, greaterThanOrEqualTo(row.bottom));
+      expect(settings.top, greaterThanOrEqualTo(control.bottom));
+      // Inset to the menu's 16 margin on both sides of the 312 panel.
+      expect(control.left, 16);
+      expect(control.right, closeTo(296, 0.5));
+
+      // The Theme row names the control; it is not a button itself.
+      final theme = tester
+          .widget<SideMenuRow>(find.widgetWithText(SideMenuRow, 'Theme'));
+      expect(theme.onTap, isNull);
+      expect(theme.quiet, isTrue);
+    });
+
+    testWidgets('the chosen one is what the app is set to', (tester) async {
+      // Nothing stored: the app opens in Daylight.
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+      expect(_isChosen(tester, ThemeMode.light), isTrue);
+      expect(_isChosen(tester, ThemeMode.dark), isFalse);
+      expect(_isChosen(tester, ThemeMode.system), isFalse);
+      expect(
+          tester
+              .widget<SideMenuRow>(find.widgetWithText(SideMenuRow, 'Theme'))
+              .icon,
+          Icons.light_mode_outlined);
+    });
+
+    testWidgets('opens on Dark, with a moon, for a rider who chose dark',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'appearance_mode': 'dark'});
+      await tester.runAsync(themeController.load);
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+
+      expect(_isChosen(tester, ThemeMode.dark), isTrue);
+      expect(_isChosen(tester, ThemeMode.light), isFalse);
+      expect(
+          tester
+              .widget<SideMenuRow>(find.widgetWithText(SideMenuRow, 'Theme'))
+              .icon,
+          Icons.dark_mode_outlined);
+    });
+
+    testWidgets('Dark turns the whole app dark, keeps the menu open and is '
+        'remembered', (tester) async {
+      final haptics = <Object?>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+      haptics.clear();
+      Brightness of(Type page) =>
+          Theme.of(tester.element(find.byType(page))).brightness;
+      expect(of(SideMenu), Brightness.light);
+      expect(of(RideListScreen), Brightness.light);
+
+      await tester.tap(_choice(ThemeMode.dark));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(themeController.value, ThemeMode.dark);
+      // One selection click for the choice, and nothing else.
+      expect(haptics, ['HapticFeedbackType.selectionClick']);
+      // Still open, and both it and the page under it changed.
+      expect(find.byType(SideMenu), findsOneWidget);
+      expect(of(SideMenu), Brightness.dark);
+      expect(of(RideListScreen), Brightness.dark);
+      expect(_isChosen(tester, ThemeMode.dark), isTrue);
+      expect(_isChosen(tester, ThemeMode.light), isFalse);
+      expect(
+          tester
+              .widget<SideMenuRow>(find.widgetWithText(SideMenuRow, 'Theme'))
+              .icon,
+          Icons.dark_mode_outlined);
+
+      // Stored where the app reads its appearance from at launch.
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('appearance_mode'), 'dark');
+      final next = ThemeController();
+      await next.load();
+      expect(next.value, ThemeMode.dark);
+    });
+
+    testWidgets('Auto follows the phone, and Light comes back',
+        (tester) async {
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+
+      await tester.tap(_choice(ThemeMode.system));
+      await tester.pumpAndSettle();
+      expect(themeController.value, ThemeMode.system);
+      expect(_isChosen(tester, ThemeMode.system), isTrue);
+      expect(find.byType(SideMenu), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('appearance_mode'), 'system');
+
+      // The phone turns dark: the app follows it.
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(find.byType(SideMenu))).brightness,
+          Brightness.dark);
+
+      await tester.tap(_choice(ThemeMode.light));
+      await tester.pumpAndSettle();
+      expect(themeController.value, ThemeMode.light);
+      expect(Theme.of(tester.element(find.byType(SideMenu))).brightness,
+          Brightness.light);
+      expect(prefs.getString('appearance_mode'), 'light');
+    });
+
+    testWidgets('the track is a sunken pill 40 tall with an ink thumb, and '
+        'every choice is 48 tall to the touch', (tester) async {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        themeController.value = mode;
+        await _pumpThemed(tester, _home());
+        await _openMenu(tester);
+        final c = mode == ThemeMode.dark
+            ? FlettraColors.dark
+            : FlettraColors.light;
+
+        final track = tester.widget<Container>(find
+            .descendant(
+                of: find.byType(SideMenuThemeSwitch),
+                matching: find.byType(Container))
+            .first);
+        final box = track.decoration! as BoxDecoration;
+        expect(box.color, c.surfaceSunken);
+        expect(box.border, Border.all(color: c.rule));
+        expect(tester.getSize(find.byWidget(track)).height, 40);
+
+        final thumb = tester.widget<DecoratedBox>(find.descendant(
+            of: find.byType(SideMenuThemeSwitch),
+            matching: find.byKey(SlidingSegments.thumbKey)));
+        expect((thumb.decoration as BoxDecoration).color, c.solid);
+
+        for (final choice in ThemeMode.values) {
+          final size = tester.getSize(_choice(choice));
+          expect(size.height, greaterThanOrEqualTo(48), reason: '$choice');
+          expect(size.width, greaterThanOrEqualTo(44), reason: '$choice');
+        }
+        final chosen = tester.widget<Text>(find.descendant(
+            of: find.byType(SideMenuThemeSwitch),
+            matching: find.text(mode == ThemeMode.dark ? 'Dark' : 'Light')));
+        expect(chosen.style?.color, c.onSolid);
+        expect(chosen.style?.fontWeight, FontWeight.w600);
+        final other = tester.widget<Text>(find.descendant(
+            of: find.byType(SideMenuThemeSwitch),
+            matching: find.text('Auto')));
+        expect(other.style?.color, c.ink2);
+
+        // Close it for the next theme.
+        await tester.tapAt(const Offset(370, 400));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('says what each choice is, and which is on', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _pumpThemed(tester, _home());
+      await _openMenu(tester);
+
+      expect(
+          tester.getSemantics(_choice(ThemeMode.light)),
+          matchesSemantics(
+            label: 'Light theme',
+            isButton: true,
+            isSelected: true,
+            hasSelectedState: true,
+            isInMutuallyExclusiveGroup: true,
+            hasTapAction: true,
+          ));
+      expect(
+          tester.getSemantics(_choice(ThemeMode.system)),
+          matchesSemantics(
+            label: 'Auto theme, follows the phone',
+            isButton: true,
+            hasSelectedState: true,
+            isInMutuallyExclusiveGroup: true,
+            hasTapAction: true,
+          ));
+      handle.dispose();
+    });
+
+    testWidgets('the menu still fits a small phone at the largest text, and '
+        'scrolls to its last line', (tester) async {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        themeController.value = mode;
+        await _pumpThemed(tester, _home(),
+            size: const Size(320, 568), textScale: 1.3);
+        await _openMenu(tester);
+        expect(tester.takeException(), isNull, reason: '$mode');
+
+        // Nothing in the switch is cut: it is as wide as the panel allows.
+        final control = tester.getRect(find.byType(SideMenuThemeSwitch));
+        expect(control.left, 16);
+        expect(control.right, closeTo(320 * 0.8 - 16, 0.5));
+
+        await tester.ensureVisible(_inMenu('Flettra 1.0.13'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$mode');
+        expect(
+            tester.getRect(_inMenu('Flettra 1.0.13')).bottom,
+            lessThanOrEqualTo(568));
+
+        await tester.tapAt(const Offset(300, 300));
+        await tester.pumpAndSettle();
       }
     });
   });

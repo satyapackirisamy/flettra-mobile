@@ -49,7 +49,7 @@ NotificationIconStyle notificationIconStyle(FlettraColors c, Map<dynamic, dynami
   final rideUpdate = type is String && type.startsWith('ride_') && type != 'ride_request';
   if (!rideUpdate &&
       (title.contains('group') || title.contains('join') && !title.contains('ride'))) {
-    return NotificationIconStyle(Icons.groups_rounded, const Color(0xFF7C3AED), c.routeWash);
+    return NotificationIconStyle(Icons.groups_rounded, c.route, c.routeWash);
   }
 
   switch (type) {
@@ -60,7 +60,7 @@ NotificationIconStyle notificationIconStyle(FlettraColors c, Map<dynamic, dynami
     case 'settlement':
       return NotificationIconStyle(Icons.account_balance_wallet_outlined, c.brand, c.brandWash);
     case 'buddy_request':
-      return NotificationIconStyle(Icons.person_add_rounded, const Color(0xFF2563EB), c.routeWash);
+      return NotificationIconStyle(Icons.person_add_rounded, c.route, c.routeWash);
     case 'buddy_accepted':
       return NotificationIconStyle(Icons.people_rounded, c.ok, c.okWash);
     case 'ride_request':
@@ -83,9 +83,9 @@ NotificationIconStyle notificationIconStyle(FlettraColors c, Map<dynamic, dynami
     case 'ride_finish_prompt':
       return NotificationIconStyle(Icons.flag_rounded, c.brand, c.warnWash);
     case 'rating_received':
-      return NotificationIconStyle(Icons.star_rounded, const Color(0xFFFBBF24), c.warnWash);
+      return NotificationIconStyle(Icons.star_rounded, c.warn, c.warnWash);
     case 'payment':
-      return NotificationIconStyle(Icons.payment_rounded, const Color(0xFF2563EB), c.routeWash);
+      return NotificationIconStyle(Icons.payment_rounded, c.route, c.routeWash);
     default:
       return NotificationIconStyle(Icons.notifications_rounded, c.ink3, c.surfaceSunken);
   }

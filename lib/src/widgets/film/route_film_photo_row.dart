@@ -174,12 +174,12 @@ class _PickedTile extends StatelessWidget {
                       width: 22,
                       height: 22,
                       decoration: BoxDecoration(
-                        color: c.ink,
+                        color: c.photoChip,
                         shape: BoxShape.circle,
                         border: Border.all(color: c.surface, width: 2),
                       ),
                       child:
-                          Icon(Icons.close_rounded, size: 13, color: c.onInk),
+                          Icon(Icons.close_rounded, size: 13, color: c.onPhotoChip),
                     ),
                   ),
                 ),

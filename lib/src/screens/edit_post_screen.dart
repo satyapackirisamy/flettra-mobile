@@ -244,7 +244,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
                                       if (!snap.hasData) {
                                         return Container(
                                           width: 140, height: 140,
-                                          decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(16)),
+                                          decoration: BoxDecoration(color: context.c.surfaceSunken, borderRadius: BorderRadius.circular(16)),
                                           child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
                                         );
                                       }

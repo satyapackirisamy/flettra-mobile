@@ -509,6 +509,7 @@ class RideListScreenState extends State<RideListScreen> {
   Widget _buildHeadline() {
     final c = context.c;
     final style = AppTypography.hero.copyWith(color: c.ink);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     // A long name would push the question off the line; drop it instead.
     final showName = _hasRealName && _userName.length <= 12;
     final tail = showName ? ', $_userName?' : '?';
@@ -534,8 +535,11 @@ class RideListScreenState extends State<RideListScreen> {
                     Positioned(
                       left: -AppSpacing.xxs,
                       right: -AppSpacing.xxs,
-                      bottom: AppSpacing.xxs,
-                      height: AppSpacing.sm + 2,
+                      // A highlighter stroke behind the word in Daylight; in
+                      // Nightshift the word is lime itself and the stroke
+                      // thins to an underline, or it would hide the word.
+                      bottom: dark ? -2 : AppSpacing.xxs,
+                      height: dark ? 4 : AppSpacing.sm + 2,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: c.highlight,
@@ -544,7 +548,7 @@ class RideListScreenState extends State<RideListScreen> {
                         ),
                       ),
                     ),
-                    Text('next', style: style),
+                    Text('next', style: style.copyWith(color: c.accentText)),
                   ],
                 ),
                 Flexible(
@@ -1497,13 +1501,13 @@ class _SeatsPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm - 1, vertical: AppSpacing.xs - 1),
       decoration: BoxDecoration(
-        color: full ? c.ink : c.surfaceRaised.withValues(alpha: 0.93),
+        color: full ? c.photoChip : c.surfaceRaised.withValues(alpha: 0.93),
         borderRadius: AppRadius.pillR,
       ),
       child: Text(
         full ? 'Full' : (seats == 1 ? '1 seat left' : '$seats seats left'),
         style: AppTypography.footnote.copyWith(
-            color: full ? c.onInk : c.ink, fontWeight: FontWeight.w600),
+            color: full ? c.onPhotoChip : c.ink, fontWeight: FontWeight.w600),
       ),
     );
   }

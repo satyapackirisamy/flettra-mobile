@@ -123,7 +123,7 @@ class _PointsCard extends StatelessWidget {
     final rank = stats.rank;
     // The card is the one dark block on the page. Its text is the palette's
     // "on ink" colour, softened for the two supporting lines.
-    final soft = c.onInk.withValues(alpha: 0.72);
+    final soft = c.onStrong.withValues(alpha: 0.72);
 
     return Semantics(
       button: true,
@@ -144,7 +144,7 @@ class _PointsCard extends StatelessWidget {
             horizontal: AppSpacing.md,
             vertical: AppSpacing.md,
           ),
-          decoration: BoxDecoration(color: c.ink, borderRadius: AppRadius.cardR),
+          decoration: BoxDecoration(color: c.strong, borderRadius: AppRadius.cardR),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -164,7 +164,7 @@ class _PointsCard extends StatelessWidget {
                 value: stats.points.toDouble(),
                 builder: (context, value) => Text(
                   formatCount(value.round()),
-                  style: AppTypography.hero.copyWith(color: c.onInk),
+                  style: AppTypography.hero.copyWith(color: c.onStrong),
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -226,7 +226,7 @@ class _ProgressBar extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ColoredBox(color: c.onInk.withValues(alpha: 0.16)),
+            ColoredBox(color: c.onStrong.withValues(alpha: 0.16)),
             TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0, end: value.clamp(0.0, 1.0)),
               duration: prefersReducedMotion(context)
