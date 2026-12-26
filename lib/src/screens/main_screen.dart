@@ -8,6 +8,7 @@ import '../services/push_service.dart';
 import '../services/ride_talk.dart';
 import '../services/ride_tracker.dart';
 import '../theme/flettra_colors.dart';
+import '../services/whats_new.dart';
 import '../widgets/live/live_float_window.dart';
 import '../widgets/main_dock.dart';
 import '../widgets/motion.dart';
@@ -27,7 +28,12 @@ import 'timeline_screen.dart';
 /// obvious; the full ride list is now reached from "See all" on the Rides tab.
 /// "Groups" and "Profile" are renamed to the words the product actually uses.
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+  const MainScreen({super.key, this.fromLaunch = false});
+
+  /// True when the app opened straight here with a session it already had:
+  /// a rider who had the app before, which is who the "What's new" guide is
+  /// for. Someone who has just signed in gets it marked as seen instead.
+  final bool fromLaunch;
 
   /// Shows a tab of the shell from a page opened on top of it, which has no
   /// way to reach the shell's own state. [refresh] reloads that tab's list,
@@ -99,6 +105,14 @@ class _MainScreenState extends State<MainScreen> {
     // Ride talk comes back on for a ride the rider had it on for. It only
     // listens: the microphone waits for the talk button.
     unawaited(RideTalk.instance.start());
+    if (widget.fromLaunch) {
+      // After the first frame, so the guide rises over a drawn Home.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(WhatsNew.showIfDue(context));
+      });
+    } else {
+      unawaited(WhatsNew.markSeen());
+    }
   }
 
   /// Taps on the lock-screen tracker, which open that ride's live map.

@@ -509,7 +509,7 @@ void main() {
       await _openMenu(tester);
 
       expect(_inMenu('Theme'), findsOneWidget);
-      for (final label in ['Light', 'Dark', 'Auto']) {
+      for (final label in ['Light', 'Dark', 'System']) {
         expect(
             find.descendant(
                 of: find.byType(SideMenuThemeSwitch),
@@ -688,7 +688,7 @@ void main() {
         expect(chosen.style?.fontWeight, FontWeight.w600);
         final other = tester.widget<Text>(find.descendant(
             of: find.byType(SideMenuThemeSwitch),
-            matching: find.text('Auto')));
+            matching: find.text('System')));
         expect(other.style?.color, c.ink2);
 
         // Close it for the next theme.
@@ -715,7 +715,7 @@ void main() {
       expect(
           tester.getSemantics(_choice(ThemeMode.system)),
           matchesSemantics(
-            label: 'Auto theme, follows the phone',
+            label: 'System theme, follows the phone',
             isButton: true,
             hasSelectedState: true,
             isInMutuallyExclusiveGroup: true,

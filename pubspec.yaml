@@ -65,6 +65,7 @@ flutter:
     - assets/privacy_policy.html
     - assets/branding/app_icon.png
     - assets/branding/logo_mark.png
+    - assets/whats_new/theme_hero.jpg
   fonts:
     - family: DMSans
       fonts:
