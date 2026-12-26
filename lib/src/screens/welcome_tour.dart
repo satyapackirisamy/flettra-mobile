@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
 
 /// The tour a new rider sees once, right after their first sign-in: four
@@ -691,76 +692,13 @@ class _Stars extends StatelessWidget {
 
 // ─── Fixed pieces ────────────────────────────────────────────────────────────
 
-/// The flat lime F and the wordmark, written straight on the picture.
+/// The logo and the name, written straight on the picture.
 class _Brand extends StatelessWidget {
   const _Brand();
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Semantics(
-      label: 'Flettra',
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CustomPaint(
-            size: const Size(23, 22),
-            painter: _FMarkPainter(c.highlight),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'FLETTRA',
-            style: AppTypography.dmSans(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              fontStyle: FontStyle.italic,
-              letterSpacing: 0.6,
-              color: c.onPhotoChip,
-              shadows: const [Shadow(color: Color(0x66000000), blurRadius: 8)],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A leaning F in two pieces: the top bar, and the stem with its arm.
-class _FMarkPainter extends CustomPainter {
-  const _FMarkPainter(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Drawn upright on a 100 × 100 grid, then leaned to the right.
-    const lean = 0.30;
-    Offset p(double x, double y) => Offset(
-        (x + (100 - y) * lean) / (100 + 100 * lean) * size.width,
-        y / 100 * size.height);
-    Path shape(List<Offset> points) => Path()..addPolygon(points, true);
-
-    final paint = Paint()
-      ..color = color
-      ..isAntiAlias = true;
-    canvas
-      ..drawPath(
-          shape([p(8, 6), p(100, 6), p(100, 34), p(8, 34)]), paint)
-      ..drawPath(
-          shape([
-            p(8, 44),
-            p(76, 44),
-            p(76, 68),
-            p(40, 68),
-            p(40, 96),
-            p(8, 96),
-          ]),
-          paint);
-  }
-
-  @override
-  bool shouldRepaint(_FMarkPainter oldDelegate) => oldDelegate.color != color;
+  Widget build(BuildContext context) =>
+      BrandWordmark(color: context.c.onPhotoChip, onPicture: true);
 }
 
 class _SkipPill extends StatelessWidget {
