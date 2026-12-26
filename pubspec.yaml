@@ -66,6 +66,10 @@ flutter:
     - assets/branding/app_icon.png
     - assets/branding/logo_mark.png
     - assets/whats_new/theme_hero.jpg
+    - assets/welcome/ride.webp
+    - assets/welcome/crew.webp
+    - assets/welcome/mark.webp
+    - assets/welcome/back.webp
   fonts:
     - family: DMSans
       fonts:

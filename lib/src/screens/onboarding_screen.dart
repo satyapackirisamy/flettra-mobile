@@ -4,6 +4,7 @@ import '../theme/app_typography.dart';
 import 'dart:async';
 import 'login_screen.dart';
 import 'main_screen.dart';
+import 'welcome_tour.dart';
 import '../services/api_service.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/motion.dart';
@@ -22,30 +23,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _currentPage = 0;
   Timer? _timer;
-  bool _completing = false;
-
-  static const List<Map<String, dynamic>> _tutorialSlides = [
-    {
-      'icon': Icons.directions_car_rounded,
-      'title': 'Create & Join Rides',
-      'description': 'Share your commute or find travel buddies heading the same way. Save money and make friends!',
-    },
-    {
-      'icon': Icons.groups_rounded,
-      'title': 'Join Travel Circles',
-      'description': 'Connect with groups based on your route, workplace, or interests. Plan trips together!',
-    },
-    {
-      'icon': Icons.analytics_rounded,
-      'title': 'Track Your Impact',
-      'description': 'See your travel stats, earn compass points, and climb the leaderboard. Every ride counts!',
-    },
-    {
-      'icon': Icons.star_rounded,
-      'title': 'Rate & Review',
-      'description': 'Build trust in the community by rating your travel companions after each ride.',
-    },
-  ];
 
   final List<Map<String, dynamic>> _slides = [
     {
@@ -98,155 +75,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     super.dispose();
   }
 
+  /// Marks the new-account tour as done and opens the app. Throws when the
+  /// server could not be reached; the tour says so and stays.
   Future<void> _completeOnboarding() async {
-    setState(() => _completing = true);
-    try {
-      await ApiService().completeOnboarding();
-      if (mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          fadeThroughRoute(const MainScreen()),
-          (route) => false,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to complete onboarding: $e')),
-        );
-        setState(() => _completing = false);
-      }
-    }
-  }
-
-  Widget _buildPostAuthOnboarding() {
-    final slide = _tutorialSlides[_currentPage];
-    // One accent across every slide. The per-slide colours were leftovers
-    // from the retired indigo palette and made the intro look like four
-    // different products.
-    final color = context.c.brand;
-    final isLast = _currentPage == _tutorialSlides.length - 1;
-
-    return Scaffold(
-      backgroundColor: context.c.surface,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Progress indicators
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
-              child: Row(
-                children: List.generate(_tutorialSlides.length, (i) {
-                  return Expanded(
-                    child: Container(
-                      height: 4,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      decoration: BoxDecoration(
-                        color: i <= _currentPage ? color : context.c.rule,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-            // Skip button
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: _completing ? null : _completeOnboarding,
-                child: Text('Skip', style: AppTypography.dmSans(color: context.c.ink3, fontWeight: FontWeight.w700)),
-              ),
-            ),
-            // Content
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: _tutorialSlides.length,
-                onPageChanged: (index) => setState(() => _currentPage = index),
-                itemBuilder: (context, index) {
-                  final s = _tutorialSlides[index];
-                  // The slides carry no colour of their own any more: one
-                  // accent for all of them. This used to read s['color'],
-                  // which is null, and the failed cast greyed out the page.
-                  final c = color;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 120, height: 120,
-                          decoration: BoxDecoration(
-                            color: c.withOpacity(0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(s['icon'] as IconData, size: 56, color: c),
-                        ),
-                        const SizedBox(height: 40),
-                        // The page itself follows the finger; only its words
-                        // settle in once it arrives.
-                        FadeSlideIn(
-                          child: Text(
-                            s['title'] as String,
-                            textAlign: TextAlign.center,
-                            style: AppTypography.dmSans(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -1),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        FadeSlideIn(
-                          offset: 20,
-                          child: Text(
-                            s['description'] as String,
-                            textAlign: TextAlign.center,
-                            style: AppTypography.dmSans(fontSize: 15, color: context.c.ink2, fontWeight: FontWeight.w600, height: 1.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            // Bottom button
-            Padding(
-              padding: const EdgeInsets.all(32),
-              child: SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _completing
-                      ? null
-                      : () {
-                          if (isLast) {
-                            _completeOnboarding();
-                          } else {
-                            _pageController.nextPage(
-                              duration: const Duration(milliseconds: 400),
-                              curve: Curves.easeInOut,
-                            );
-                          }
-                        },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: color,
-                    foregroundColor: context.c.onBrand,
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                  ),
-                  child: Text(
-                    _completing ? 'Getting ready...' : isLast ? 'Get Started' : 'Next',
-                    style: AppTypography.dmSans(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    await ApiService().completeOnboarding();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      fadeThroughRoute(const MainScreen()),
+      (route) => false,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isPostAuth) return _buildPostAuthOnboarding();
+    if (widget.isPostAuth) return WelcomeTour(onFinish: _completeOnboarding);
 
     // Current active color
     final activeColor = (_slides[_currentPage]['color'] as Color?) ?? context.c.brand;
