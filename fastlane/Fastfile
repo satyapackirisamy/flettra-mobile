@@ -243,10 +243,18 @@ platform :ios do
 
   def build_ios_ipa
     assert_prod_api_url!
+    started = Time.now
     run_flutter("build", "ipa", *release_build_args("ios"))
     assert_symbols_written!("ios")
     ipa = Dir[File.join(ROOT, "build", "ios", "ipa", "*.ipa")].max_by { |f| File.mtime(f) }
     UI.user_error!("flutter build ipa finished but produced no .ipa. A missing Apple Distribution certificate is the usual cause") unless ipa
+    # `flutter build ipa` exits 0 when the archive builds and only the export
+    # fails, leaving the previous release's IPA as the newest one. Taking it
+    # would file this build's symbols under the old version and upload a
+    # duplicate.
+    if File.mtime(ipa) < started
+      UI.user_error!("The export step failed: the newest IPA (#{File.basename(ipa)}, #{File.mtime(ipa)}) is from an earlier build. \"No Accounts\" in the output above means Xcode has no Apple account signed in (Xcode > Settings > Accounts)")
+    end
     assert_binary_uses_prod_api!(ipa, "Payload/Runner.app/Frameworks/App.framework/App")
     warn_if_xcode_renumbered(ipa)
     ipa
