@@ -256,6 +256,13 @@ void main() {
       expect(await WhatsNew.isDue(), isTrue);
     });
 
+    test('a rider who saw the tour as a popup, before car trips, gets it again',
+        () async {
+      SharedPreferences.setMockInitialValues(
+          {'whats_new_seen': 'ride-tools-2026-12'});
+      expect(await WhatsNew.isDue(), isTrue);
+    });
+
     testWidgets('opens once, then never again', (tester) async {
       SharedPreferences.setMockInitialValues({});
       await _phone(tester);
@@ -272,7 +279,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FeaturesTour), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
       WhatsNew.showIfDue(home);
       await tester.pumpAndSettle();

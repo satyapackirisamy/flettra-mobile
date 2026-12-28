@@ -5,6 +5,7 @@ import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/theme/flettra_colors.dart';
 import 'package:flettra_mobile/src/theme/theme_controller.dart';
 import 'package:flettra_mobile/src/widgets/brand_wordmark.dart';
+import 'package:flettra_mobile/src/widgets/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,28 +50,39 @@ Future<void> _open(WidgetTester tester,
 }
 
 Future<void> _next(WidgetTester tester) async {
-  final label = find.text('Next').evaluate().isNotEmpty
-      ? find.text('Next')
-      : find.text("See what's new");
-  await tester.tap(label);
+  await tester.tap(find.text('Next'));
   await tester.pumpAndSettle();
 }
 
 Color _ground(WidgetTester tester) => tester
-    .widget<Material>(find.byKey(const ValueKey('features-tour-card')))
-    .color!;
+    .widget<Scaffold>(find.byKey(const ValueKey('features-tour-page')))
+    .backgroundColor!;
 
-Finder get _closeButton => find.byIcon(Icons.close_rounded);
+/// Goes forward to the page whose headline starts with [line].
+Future<void> _goTo(WidgetTester tester, String line) async {
+  for (var i = 0; i < FeaturesTour.pageCount; i++) {
+    if (find.text(line).evaluate().isNotEmpty) return;
+    await _next(tester);
+  }
+  expect(find.text(line), findsOneWidget);
+}
 
 void main() {
   group('the features tour', () {
-    testWidgets('has four pages, one for each new thing', (tester) async {
+    testWidgets('has five pages: an opening and one for each new thing',
+        (tester) async {
       await _open(tester);
-      expect(find.text('Three new things'), findsOneWidget);
-      expect(find.text('for group rides.'), findsOneWidget);
+      expect(find.text('Four new things'), findsOneWidget);
+      expect(find.text('for your next trip.'), findsOneWidget);
+      expect(find.text('Car trips'), findsOneWidget);
       expect(find.text('Quick signals'), findsOneWidget);
       expect(find.text('Medical card'), findsOneWidget);
       expect(find.text('Packing list'), findsOneWidget);
+
+      await _next(tester);
+      expect(find.text('Going by car?'), findsOneWidget);
+      expect(find.text('Plan it here.'), findsOneWidget);
+      expect(find.text('Chennai to Munnar'), findsOneWidget);
 
       await _next(tester);
       expect(find.text('Say it with'), findsOneWidget);
@@ -84,41 +96,39 @@ void main() {
       expect(find.text('Who brings the'), findsOneWidget);
       expect(find.text('puncture kit?'), findsOneWidget);
       expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('Next'), findsNothing);
     });
 
-    testWidgets('is a card over the screen behind, not a page',
-        (tester) async {
+    testWidgets('is a page of its own that fills the screen', (tester) async {
       await _open(tester);
-      // The screen it opened from is still drawn behind the scrim.
-      expect(find.text('open'), findsOneWidget);
-      final card = tester.getSize(find.byKey(const ValueKey('features-tour-card')));
-      expect(card.width, lessThan(390));
-      expect(card.height, lessThan(844 * 0.8));
+      // The screen it opened from is covered, not dimmed.
+      expect(find.text('open').hitTestable(), findsNothing);
+      expect(tester.getSize(find.byKey(const ValueKey('features-tour-page'))),
+          const Size(390, 844));
       expect(ModalRoute.of(tester.element(find.byType(FeaturesTour))),
-          isA<PopupRoute<void>>());
+          isA<TaskPageRoute<void>>());
     });
 
-    testWidgets('a tap outside the card closes it', (tester) async {
-      await _open(tester);
-      await _next(tester);
-      await tester.tapAt(const Offset(195, 30));
-      await tester.pumpAndSettle();
-      expect(find.byType(FeaturesTour), findsNothing);
+    testWidgets('on a tablet the pages stay a column, not a stretched phone',
+        (tester) async {
+      await _open(tester, size: const Size(1024, 1366));
+      expect(tester.getSize(find.byType(PageView)).width,
+          FeaturesTour.maxWidth);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('is light for a rider on Light and dark for one on Dark',
         (tester) async {
       await _open(tester, mode: ThemeMode.light);
       expect(_ground(tester), FlettraColors.light.surfaceSunken);
-      expect(_ground(tester), isNot(FlettraColors.dark.surface));
       final lightWords =
-          tester.widget<Text>(find.text('Three new things')).style!.color;
+          tester.widget<Text>(find.text('Four new things')).style!.color;
       expect(lightWords, FlettraColors.light.ink);
 
       await _open(tester, mode: ThemeMode.dark);
-      expect(_ground(tester), FlettraColors.dark.surface);
+      expect(_ground(tester), FlettraColors.dark.surfaceSunken);
       final darkWords =
-          tester.widget<Text>(find.text('Three new things')).style!.color;
+          tester.widget<Text>(find.text('Four new things')).style!.color;
       expect(darkWords, FlettraColors.dark.ink);
       expect(darkWords, isNot(lightWords));
     });
@@ -127,13 +137,51 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await _open(tester, mode: ThemeMode.system);
-      expect(_ground(tester), FlettraColors.dark.surface);
+      expect(_ground(tester), FlettraColors.dark.surfaceSunken);
+    });
+
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('the lime line is dark words on lime (${mode.name})',
+          (tester) async {
+        await _open(tester, mode: mode);
+        final c = mode == ThemeMode.dark
+            ? FlettraColors.dark
+            : FlettraColors.light;
+        final marked = find.text('for your next trip.');
+        expect(tester.widget<Text>(marked).style!.color, c.onHighlight);
+        final stroke = tester.widget<DecoratedBox>(find
+            .ancestor(of: marked, matching: find.byType(DecoratedBox))
+            .first);
+        expect((stroke.decoration as BoxDecoration).color, c.highlight);
+      });
+    }
+
+    testWidgets('accepting the group fills the sample car trip',
+        (tester) async {
+      await _open(tester);
+      await _goTo(tester, 'Going by car?');
+      expect(find.text('9 going'), findsOneWidget);
+      expect(find.text('3 open seats'), findsOneWidget);
+      expect(find.text('Needs 3 seats'), findsOneWidget);
+
+      await tester.tap(find.text('Accept'));
+      await tester.pumpAndSettle();
+      expect(find.text('12 going'), findsOneWidget);
+      expect(find.text('Full'), findsOneWidget);
+      expect(find.text('Joined'), findsOneWidget);
+      expect(find.text('3 open seats'), findsNothing);
+
+      // It keeps its answer when the rider swipes away and back.
+      await _next(tester);
+      await tester.drag(find.byType(PageView), const Offset(300, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('12 going'), findsOneWidget);
     });
 
     testWidgets('tapping a signal shows it in the sample banner',
         (tester) async {
       await _open(tester);
-      await _next(tester);
+      await _goTo(tester, 'Say it with');
       await tester.tap(find.text('Regroup'));
       await tester.pumpAndSettle();
       expect(find.text('Arjun: Regroup'), findsOneWidget);
@@ -143,9 +191,7 @@ void main() {
     testWidgets('the packing sample answers a claim and a tick',
         (tester) async {
       await _open(tester);
-      await _next(tester);
-      await _next(tester);
-      await _next(tester);
+      await _goTo(tester, 'Who brings the');
       expect(find.text('4 of 6'), findsOneWidget);
       expect(find.text('2 of 6'), findsOneWidget);
 
@@ -158,32 +204,52 @@ void main() {
       expect(find.text('3 of 6'), findsOneWidget);
     });
 
-    testWidgets('a screen reader gets Close and each feature as its own item',
+    testWidgets('a screen reader gets Skip and each feature as its own item',
         (tester) async {
       final handle = tester.ensureSemantics();
       await _open(tester);
-      expect(find.bySemanticsLabel('Close'), findsOneWidget);
+      expect(find.bySemanticsLabel('Skip'), findsOneWidget);
+      expect(find.bySemanticsLabel('Car trips. Cars, people and open seats'),
+          findsOneWidget);
       expect(find.bySemanticsLabel('Quick signals. One tap on the live map'),
           findsOneWidget);
-      expect(find.bySemanticsLabel('Three new things for group rides.'),
+      expect(find.bySemanticsLabel('Four new things for your next trip.'),
           findsOneWidget);
       handle.dispose();
     });
 
-    testWidgets('the close button leaves from any page', (tester) async {
+    testWidgets('each sample that answers a tap is its own item, not the page',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await _open(tester);
+      await _goTo(tester, 'Going by car?');
+      final accept =
+          find.bySemanticsLabel('Priya and 2 more need 3 seats. Accept');
+      expect(accept, findsOneWidget);
+      expect(tester.getSemantics(accept).rect.height, lessThan(120));
+
+      await _goTo(tester, 'Your medical card,');
+      final share = find.bySemanticsLabel('Show to riders on my rides');
+      expect(tester.getSemantics(share).rect.height, lessThan(120));
+
+      await _goTo(tester, 'Who brings the');
+      final claim = find.bySemanticsLabel("First aid kit. I'll bring it");
+      expect(tester.getSemantics(claim).rect.height, lessThan(120));
+      handle.dispose();
+    });
+
+    testWidgets('Skip leaves from any page', (tester) async {
       await _open(tester);
       await _next(tester);
       await _next(tester);
-      await tester.tap(_closeButton);
+      await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
       expect(find.byType(FeaturesTour), findsNothing);
     });
 
     testWidgets('Got it on the last page closes it', (tester) async {
       await _open(tester);
-      await _next(tester);
-      await _next(tester);
-      await _next(tester);
+      await _goTo(tester, 'Who brings the');
       await tester.tap(find.text('Got it'));
       await tester.pumpAndSettle();
       expect(find.byType(FeaturesTour), findsNothing);

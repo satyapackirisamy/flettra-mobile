@@ -1,5 +1,6 @@
-Three new things for group rides, and a new welcome tour.
-• Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map. Your group sees it and hears it.
-• Medical card: add your blood group, allergies and medicines, and choose to show them to riders on your rides.
+Car trips, and three new things for group rides.
+• Car trips: say how many cars and people are going. Others can ask for seats, or come in their own car.
+• Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map.
+• Medical card: add your blood group, allergies and medicines, and choose to show them to riders with you.
 • Packing list: see who brings the puncture kit, and tick off your own gear.
-• A new welcome tour for new riders.
+• A check before a ride is started or cancelled.

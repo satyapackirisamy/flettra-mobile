@@ -7,12 +7,11 @@ import '../utils/signal_models.dart';
 import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
 
-/// The "What's new" tour for quick signals, the medical card and the shared
-/// packing list: an opening page and one page for each, with a small sample
-/// of the feature to try on every page.
+/// The "What's new" tour for car trips, quick signals, the medical card and
+/// the shared packing list: an opening page and one page for each, with a
+/// small sample of the feature to try on every page.
 ///
-/// It is a card over the dimmed app, not a page of its own, so it reads as a
-/// note about the app and not as one of its screens. Open it with
+/// It is a page of its own that fills the screen. Open it with
 /// [showFeaturesTour].
 ///
 /// It is drawn from the app's own theme, so a rider on Light gets the light
@@ -22,60 +21,20 @@ import '../widgets/motion.dart';
 class FeaturesTour extends StatefulWidget {
   const FeaturesTour({super.key});
 
-  static const int pageCount = 4;
+  static const int pageCount = 5;
 
-  /// The card's largest size. A small phone gets a smaller card, and the
-  /// samples shrink to fit it.
-  static const double maxWidth = 400;
-  static const double maxHeight = 640;
+  /// The widest the pages are drawn, so a tablet gets a column and not a
+  /// stretched phone.
+  static const double maxWidth = 520;
 
   @override
   State<FeaturesTour> createState() => _FeaturesTourState();
 }
 
-/// Opens the tour as a card over [context]'s screen.
-Future<void> showFeaturesTour(BuildContext context) => Navigator.of(context)
-    .push(FeaturesTourRoute(scrim: context.c.scrim));
-
-/// The tour's route: a card that fades and grows in over a dimmed scrim.
-///
-/// A [PopupRoute], not a page: the screen behind stays visible, and the
-/// floating live-map window steps aside as it does for a sheet. A tap on the
-/// scrim, the close button and the system back all close it.
-class FeaturesTourRoute extends PopupRoute<void> {
-  FeaturesTourRoute({required Color scrim}) : _scrim = scrim;
-
-  final Color _scrim;
-
-  @override
-  Color? get barrierColor => _scrim;
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  String? get barrierLabel => "Close what's new";
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 260);
-
-  @override
-  Widget buildPage(BuildContext context, Animation<double> animation,
-          Animation<double> secondaryAnimation) =>
-      const FeaturesTour();
-
-  @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation,
-      Animation<double> secondaryAnimation, Widget child) {
-    final fade = FadeTransition(opacity: animation, child: child);
-    if (prefersReducedMotion(context)) return fade;
-    return ScaleTransition(
-      scale: Tween<double>(begin: 0.94, end: 1).animate(
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-      child: fade,
-    );
-  }
-}
+/// Opens the tour over [context]'s screen. It comes up from the bottom like
+/// the app's other full-screen tasks, and the floating live map stays off it.
+Future<void> showFeaturesTour(BuildContext context) =>
+    Navigator.of(context).push(slideUpRoute<void>(const FeaturesTour()));
 
 class _FeaturesTourState extends State<FeaturesTour> {
   final PageController _pages = PageController();
@@ -83,6 +42,7 @@ class _FeaturesTourState extends State<FeaturesTour> {
 
   // The samples' state. It lives here so a page keeps its answer when the
   // rider swipes away and back.
+  bool _accepted = false;
   SignalKind _signal = SignalKind.fuelStop;
   bool _shared = true;
   bool _claimed = false;
@@ -112,62 +72,88 @@ class _FeaturesTourState extends State<FeaturesTour> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final dark = Theme.of(context).brightness == Brightness.dark;
 
-    return SafeArea(
-      minimum: const EdgeInsets.all(AppSpacing.lg),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-              maxWidth: FeaturesTour.maxWidth,
-              maxHeight: FeaturesTour.maxHeight),
-          child: Material(
-            key: const ValueKey('features-tour-card'),
-            color: dark ? c.surface : c.surfaceSunken,
-            borderRadius: BorderRadius.circular(AppRadius.feature),
-            clipBehavior: Clip.antiAlias,
+    return Scaffold(
+      key: const ValueKey('features-tour-page'),
+      backgroundColor: c.surfaceSunken,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: FeaturesTour.maxWidth),
             child: Column(
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg, AppSpacing.xs, AppSpacing.xs, 0),
+                  child: SizedBox(
+                    height: 48,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child:
+                                  BrandWordmark(color: c.ink, markSize: 28),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        _SkipButton(onTap: _close),
+                      ],
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: PageView(
                     controller: _pages,
                     onPageChanged: (i) => setState(() => _page = i),
                     children: [
-                      _TourPage(
-                        onClose: _close,
-                        line: 'Three new things',
-                        marked: 'for group rides.',
-                        words: 'Talk less, ride safer, pack smarter.',
-                        sample: const _IntroSample(),
+                      const _TourPage(
+                        line: 'Four new things',
+                        marked: 'for your next trip.',
+                        words: 'By bike or by car: talk less, ride safer, '
+                            'pack smarter.',
+                        sample: _IntroSample(),
                       ),
                       _TourPage(
-                        onClose: _close,
+                        line: 'Going by car?',
+                        marked: 'Plan it here.',
+                        words: 'Say how many cars and people. Others can ask '
+                            'for seats, or come in their own car.',
+                        sample: _CarSample(
+                          accepted: _accepted,
+                          onAccept: () =>
+                              setState(() => _accepted = !_accepted),
+                        ),
+                      ),
+                      _TourPage(
                         line: 'Say it with',
                         marked: 'one tap.',
                         words: 'Tap Signal on the live map. Your group sees it '
-                          'and hears it.',
+                            'and hears it.',
                         sample: _SignalSample(
                           kind: _signal,
                           onPick: (k) => setState(() => _signal = k),
                         ),
                       ),
                       _TourPage(
-                        onClose: _close,
                         line: 'Your medical card,',
                         marked: 'when it matters.',
                         words: 'Add it in You, Settings. You choose if riders '
-                          'with you can see it.',
+                            'with you can see it.',
                         sample: _MedicalSample(
                           shared: _shared,
                           onToggle: () => setState(() => _shared = !_shared),
                         ),
                       ),
                       _TourPage(
-                        onClose: _close,
                         line: 'Who brings the',
                         marked: 'puncture kit?',
                         words: 'Claim what the group needs one of, and tick off '
-                          'your own gear.',
+                            'your own gear.',
                         sample: _PackingSample(
                           claimed: _claimed,
                           helmet: _helmet,
@@ -195,11 +181,7 @@ class _FeaturesTourState extends State<FeaturesTour> {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerRight,
                             child: _NextButton(
-                              label: switch (_page) {
-                                0 => "See what's new",
-                                3 => 'Got it',
-                                _ => 'Next',
-                              },
+                              label: _last ? 'Got it' : 'Next',
                               onTap: _last ? _close : () => _go(_page + 1),
                             ),
                           ),
@@ -219,17 +201,15 @@ class _FeaturesTourState extends State<FeaturesTour> {
 
 // ─── One page ────────────────────────────────────────────────────────────────
 
-/// A dark panel with the logo and a sample on it, and the words below.
+/// A sample in the upper part of the page, and the words below it.
 class _TourPage extends StatelessWidget {
   const _TourPage({
-    required this.onClose,
     required this.line,
     required this.marked,
     required this.words,
     required this.sample,
   });
 
-  final VoidCallback onClose;
   final String line;
   final String marked;
   final String words;
@@ -240,90 +220,62 @@ class _TourPage extends StatelessWidget {
     final c = context.c;
     // A narrow phone gets a smaller headline, so two lines stay two lines.
     final narrow = MediaQuery.sizeOf(context).width < 360;
-    final headline = _headline(narrow ? 21 : 24);
-    return Column(
-      children: [
-        Expanded(
-          flex: 13,
-          child: ColoredBox(
-            color: c.strong,
+    final headline = _headline(narrow ? 22 : 26);
+    return LayoutBuilder(
+      builder: (context, page) => Column(
+        children: [
+          // The sample takes the room the words leave. It keeps its own size
+          // on a tall phone and shrinks as one piece on a short one or at
+          // large text.
+          Expanded(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md, AppSpacing.sm, AppSpacing.sm, AppSpacing.md),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: 44,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: BrandWordmark(
-                                  color: c.onStrong, markSize: 28),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        _CloseButton(onTap: onClose),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  // The sample keeps its own size on a tall phone and
-                  // shrinks as one piece on a short one or at large text.
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: AppSpacing.xxs),
-                      child: LayoutBuilder(
-                        builder: (context, box) => FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: SizedBox(width: box.maxWidth, child: sample),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, AppSpacing.sm),
+              child: LayoutBuilder(
+                builder: (context, box) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(width: box.maxWidth, child: sample),
+                ),
               ),
             ),
           ),
-        ),
-        Expanded(
-          flex: 7,
-          child: Align(
-            alignment: Alignment.topLeft,
+          // The words sit just above the button on every page, so the eye
+          // does not hunt for them. At the largest text they take at most
+          // half the page and scroll.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: page.maxHeight * 0.5),
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    header: true,
-                    label: '$line $marked',
-                    excludeSemantics: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(line, style: headline.copyWith(color: c.ink)),
-                        const SizedBox(height: 2),
-                        _Marked(marked, style: headline),
-                      ],
+                  AppSpacing.lg, AppSpacing.xs, AppSpacing.lg, AppSpacing.lg),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      label: '$line $marked',
+                      excludeSemantics: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(line, style: headline.copyWith(color: c.ink)),
+                          const SizedBox(height: 4),
+                          _Marked(marked, style: headline),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(words,
-                      style: AppTypography.dmSans(
-                          fontSize: 15, height: 1.4, color: c.ink2)),
-                ],
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(words,
+                        style: AppTypography.dmSans(
+                            fontSize: 16, height: 1.4, color: c.ink2)),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -335,8 +287,8 @@ TextStyle _headline(double size) => AppTypography.dmSans(
       letterSpacing: -0.4,
     );
 
-/// The second headline line with the lime drawn through it: a highlighter
-/// stroke in Light, an underline in Dark where a stroke would hide the words.
+/// The second headline line with the lime drawn behind it. Lime is a fill:
+/// the words on it are always the dark ink made for it, in both themes.
 class _Marked extends StatelessWidget {
   const _Marked(this.text, {required this.style});
 
@@ -346,18 +298,6 @@ class _Marked extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (dark) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: c.highlight, width: 3)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: Text(text, style: style.copyWith(color: c.ink)),
-        ),
-      );
-    }
     return DecoratedBox(
       decoration: BoxDecoration(
         color: c.highlight,
@@ -374,15 +314,15 @@ class _Marked extends StatelessWidget {
 // ─── The samples ─────────────────────────────────────────────────────────────
 
 TextStyle _title(FlettraColors c) => AppTypography.dmSans(
-    fontSize: 15, fontWeight: FontWeight.w700, height: 1.25, color: c.onStrong);
+    fontSize: 15, fontWeight: FontWeight.w700, height: 1.25, color: c.ink);
 
 TextStyle _note(FlettraColors c) => AppTypography.dmSans(
     fontSize: 13,
     fontWeight: FontWeight.w500,
     height: 1.3,
-    color: c.onStrong.withValues(alpha: 0.64));
+    color: c.ink2);
 
-/// A slightly lifted tile on the dark panel.
+/// A card on the page: the app's own surface with a hairline around it.
 class _Tile extends StatelessWidget {
   const _Tile({required this.child, this.padding});
 
@@ -394,8 +334,9 @@ class _Tile extends StatelessWidget {
     final c = context.c;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.onStrong.withValues(alpha: 0.08),
+        color: c.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: c.rule),
       ),
       child: Padding(
         padding: padding ?? const EdgeInsets.all(AppSpacing.sm),
@@ -438,7 +379,7 @@ class _Label extends StatelessWidget {
       );
 }
 
-/// Page 1: the three features, named.
+/// Page 1: the four features, named.
 class _IntroSample extends StatelessWidget {
   const _IntroSample();
 
@@ -474,6 +415,8 @@ class _IntroSample extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const _Label('New in this update'),
+        row(Icons.directions_car_filled_outlined, 'Car trips',
+            'Cars, people and open seats'),
         row(Icons.campaign_rounded, 'Quick signals', 'One tap on the live map'),
         row(Icons.medical_services_outlined, 'Medical card',
             'For riders with you'),
@@ -483,7 +426,134 @@ class _IntroSample extends StatelessWidget {
   }
 }
 
-/// Page 2: the banner a ride mate sees, and the six signals to try.
+/// Page 2: a car trip as its host sees it, and a group asking to join.
+class _CarSample extends StatelessWidget {
+  const _CarSample({required this.accepted, required this.onAccept});
+
+  final bool accepted;
+  final VoidCallback onAccept;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final going = accepted ? 12 : 9;
+
+    Widget chip(String text, {bool lime = false}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: lime ? c.highlight : c.surfaceSunken,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+          ),
+          child: Text(text,
+              style: AppTypography.dmSans(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: lime ? c.onHighlight : c.ink)),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          container: true,
+          liveRegion: true,
+          label: 'Sample car trip: Chennai to Munnar, Saturday 4 am. 3 cars, '
+              '$going going, ${accepted ? 'full' : '3 open seats'}',
+          excludeSemantics: true,
+          child: _Tile(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const _Well(Icons.directions_car_filled_outlined),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Chennai to Munnar', style: _title(c)),
+                          Text('Sat 4:00 am · by car', style: _note(c)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    chip('3 cars'),
+                    chip('$going going'),
+                    if (accepted)
+                      chip('Full')
+                    else
+                      chip('3 open seats', lime: true),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        const _Label('Wants to join'),
+        Semantics(
+          container: true,
+          button: true,
+          label: accepted
+              ? 'Priya and 2 more joined. Tap to undo'
+              : 'Priya and 2 more need 3 seats. Accept',
+          excludeSemantics: true,
+          child: Pressable(
+            onTap: onAccept,
+            child: _Tile(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Priya and 2 more', style: _title(c)),
+                        Text(accepted ? 'On the trip' : 'Needs 3 seats',
+                            style: _note(c)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  if (accepted)
+                    Text('Joined',
+                        style: _note(c).copyWith(
+                            color: c.brand, fontWeight: FontWeight.w700))
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: c.solid,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text('Accept',
+                          style: AppTypography.dmSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: c.onSolid)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Page 3: the banner a ride mate sees, and the six signals to try.
 class _SignalSample extends StatelessWidget {
   const _SignalSample({required this.kind, required this.onPick});
 
@@ -497,11 +567,12 @@ class _SignalSample extends StatelessWidget {
       final picked = k == kind;
       final (Color fill, Color on) = switch (k) {
         SignalKind.allGood => (c.highlight, c.onHighlight),
-        SignalKind.needHelp => (c.bad.withValues(alpha: 0.26), c.onStrong),
-        _ => (c.onStrong.withValues(alpha: 0.08), c.onStrong),
+        SignalKind.needHelp => (c.badWash, c.bad),
+        _ => (c.surface, c.ink),
       };
       return Expanded(
         child: Semantics(
+          container: true,
           button: true,
           selected: picked,
           label: k.label,
@@ -509,13 +580,16 @@ class _SignalSample extends StatelessWidget {
           child: Pressable(
             onTap: () => onPick(k),
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              // The picked tile's thicker edge takes its width from the
+              // padding, so nothing moves when a tile is picked.
+              padding: EdgeInsets.symmetric(
+                  vertical: picked ? 9 : 10, horizontal: picked ? 3 : 4),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(AppRadius.card),
                 border: Border.all(
-                  color: picked ? c.onStrong : c.onStrong.withValues(alpha: 0),
-                  width: 2,
+                  color: picked ? c.ink : c.rule,
+                  width: picked ? 2 : 1,
                 ),
               ),
               child: Column(
@@ -614,7 +688,7 @@ class _SignalSample extends StatelessWidget {
   }
 }
 
-/// Page 3: a filled-in card and the switch that shows it to ride mates.
+/// Page 4: a filled-in card and the switch that shows it to ride mates.
 class _MedicalSample extends StatelessWidget {
   const _MedicalSample({required this.shared, required this.onToggle});
 
@@ -685,6 +759,7 @@ class _MedicalSample extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.xs),
         Semantics(
+          container: true,
           button: true,
           enabled: true,
           toggled: shared,
@@ -713,7 +788,7 @@ class _MedicalSample extends StatelessWidget {
   }
 }
 
-/// A small switch drawn for the dark panel in both themes.
+/// A small switch, drawn here so the sample needs no real control.
 class _Switch extends StatelessWidget {
   const _Switch({required this.on});
 
@@ -729,14 +804,14 @@ class _Switch extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       alignment: on ? Alignment.centerRight : Alignment.centerLeft,
       decoration: BoxDecoration(
-        color: on ? c.highlight : c.onStrong.withValues(alpha: 0.22),
+        color: on ? c.highlight : c.ink.withValues(alpha: 0.22),
         borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Container(
         width: 20,
         height: 20,
         decoration: BoxDecoration(
-          color: on ? c.onHighlight : c.onStrong,
+          color: on ? c.onHighlight : c.surface,
           shape: BoxShape.circle,
         ),
       ),
@@ -744,7 +819,7 @@ class _Switch extends StatelessWidget {
   }
 }
 
-/// Page 4: two things the group needs one of, two things everyone brings.
+/// Page 5: two things the group needs one of, two things everyone brings.
 class _PackingSample extends StatelessWidget {
   const _PackingSample({
     required this.claimed,
@@ -779,7 +854,7 @@ class _PackingSample extends StatelessWidget {
                 horizontal: AppSpacing.sm, vertical: 10),
             child: Row(
               children: [
-                Icon(icon, size: 20, color: iconColor ?? c.onStrong),
+                Icon(icon, size: 20, color: iconColor ?? c.ink),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(child: Text(label, style: _title(c))),
                 const SizedBox(width: AppSpacing.xs),
@@ -803,6 +878,7 @@ class _PackingSample extends StatelessWidget {
       required VoidCallback onTap,
     }) =>
         Semantics(
+          container: true,
           button: true,
           enabled: true,
           checked: mine,
@@ -814,7 +890,9 @@ class _PackingSample extends StatelessWidget {
               icon: mine
                   ? Icons.check_circle_rounded
                   : Icons.radio_button_unchecked_rounded,
-              iconColor: mine ? c.highlight : null,
+              // Lime is a fill, never a tick on a light card: the brand
+              // green is the lime in Dark and the deep green in Light.
+              iconColor: mine ? c.brand : null,
               label: label,
               trailing: Text('${others + (mine ? 1 : 0)} of 6', style: _note(c)),
             ),
@@ -837,6 +915,7 @@ class _PackingSample extends StatelessWidget {
           ),
         ),
         Semantics(
+          container: true,
           button: true,
           label: claimed
               ? 'First aid kit, you bring it. Tap to release'
@@ -849,7 +928,8 @@ class _PackingSample extends StatelessWidget {
               label: 'First aid kit',
               trailing: claimed
                   ? Text('You bring it',
-                      style: _note(c).copyWith(color: c.highlight))
+                      style: _note(c).copyWith(
+                          color: c.brand, fontWeight: FontWeight.w700))
                   : Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 5),
@@ -877,8 +957,9 @@ class _PackingSample extends StatelessWidget {
 
 // ─── Fixed pieces ────────────────────────────────────────────────────────────
 
-class _CloseButton extends StatelessWidget {
-  const _CloseButton({required this.onTap});
+/// "Skip", top right on every page: a 48-point target around plain words.
+class _SkipButton extends StatelessWidget {
+  const _SkipButton({required this.onTap});
 
   final VoidCallback onTap;
 
@@ -888,25 +969,17 @@ class _CloseButton extends StatelessWidget {
     return Semantics(
       container: true,
       button: true,
-      label: 'Close',
+      label: 'Skip',
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,
-        // A 44-point target around a smaller round button.
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: c.onStrong.withValues(alpha: 0.14),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.close_rounded, size: 20, color: c.onStrong),
-            ),
-          ),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 64, minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          alignment: Alignment.center,
+          child: Text('Skip',
+              style: AppTypography.dmSans(
+                  fontSize: 15, fontWeight: FontWeight.w600, color: c.ink2)),
         ),
       ),
     );
@@ -956,6 +1029,7 @@ class _NextButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     return Semantics(
+      container: true,
       button: true,
       label: label,
       excludeSemantics: true,
