@@ -104,6 +104,20 @@
             android:name="flutterEmbedding"
             android:value="2"/>
 
+        <!-- Usage data (PostHog) is started from Dart, and only when a rider
+             is signed in and has not turned it off: see
+             lib/src/services/usage_data.dart. It never registers the push
+             token and never records notification taps. -->
+        <meta-data
+            android:name="com.posthog.posthog.AUTO_INIT"
+            android:value="false"/>
+        <meta-data
+            android:name="com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS"
+            android:value="false"/>
+        <meta-data
+            android:name="com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED"
+            android:value="false"/>
+
         <!-- Google Maps -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
@@ -115,6 +129,10 @@
         <!-- The phone's speech recogniser, for saying an expense -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <!-- The phone's own voice, for reading a quick signal aloud on a live ride -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

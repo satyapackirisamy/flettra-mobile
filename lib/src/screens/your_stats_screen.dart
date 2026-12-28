@@ -8,6 +8,7 @@ import '../utils/rider_stats.dart';
 import '../widgets/motion.dart';
 import '../widgets/stats_panel.dart';
 import 'leaderboard_screen.dart';
+import '../services/usage_data.dart';
 
 /// Your full numbers: points and rank, rides, badges and top routes.
 ///
@@ -33,6 +34,7 @@ class _YourStatsScreenState extends State<YourStatsScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.yourStats);
     _stats = widget.initial;
     if (_stats == null) _load();
   }

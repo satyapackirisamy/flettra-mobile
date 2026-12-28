@@ -9,10 +9,11 @@ import '../theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../utils/share_sheet.dart';
-import 'package:dio/dio.dart' show Options;
+import 'package:dio/dio.dart' show DioException, Options;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../services/api_live.dart';
+import '../services/api_medical_card.dart';
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
@@ -51,7 +52,11 @@ import '../widgets/live/live_ride_panel.dart';
 import '../widgets/live/ride_chat_page.dart';
 import '../widgets/live/resting_card.dart';
 import '../utils/itinerary_titles.dart';
+import '../utils/ride_filters.dart' show rideDeparture;
 import '../utils/ride_schedule.dart';
+import '../utils/ride_start_check.dart';
+import '../utils/car_ride.dart';
+import '../widgets/car_join_sheet.dart';
 import '../utils/ride_rest.dart';
 import '../utils/ride_status.dart';
 import '../utils/rider_gender.dart';
@@ -60,6 +65,10 @@ import '../utils/deep_links.dart';
 import 'chat_screen.dart';
 import 'expenses_screen.dart';
 import 'ride_recap_screen.dart';
+import 'medical_card_screen.dart';
+import '../widgets/medical/rider_medical_card_sheet.dart';
+import '../widgets/packing/packing_entry.dart';
+import '../services/usage_data.dart';
 
 class RideDetailsScreen extends StatefulWidget {
   final String rideId;
@@ -139,6 +148,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   bool _isGenerating = false;
   String? _userId;
 
+  /// Whose medical card I can open on this ride right now. Asked once the
+  /// page knows I am on the ride; closed until the server says otherwise.
+  RideMedicalCards _medicalCards = const RideMedicalCards();
+  bool _medicalCardsAsked = false;
+
   /// Who the viewer has rated on this ride (ratee id to stars, 0 when the
   /// stars are not known), once the ride is completed. Null until loaded, or
   /// when the ratings could not be read: the rate buttons then stay offered.
@@ -200,6 +214,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.rideDetails);
     final preview = widget.preview;
     _preview = preview == null ? null : Map<String, dynamic>.from(preview);
     _scroll.addListener(() {
@@ -473,6 +488,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       }
       _tieToLive();
       if (inRide) _watchChat();
+      if (inRide && !_medicalCardsAsked) unawaited(_loadMedicalCards());
 
       if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') {
         await _fetchMyRatings();
@@ -498,6 +514,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           // If the endpoint fails, keep existing state
         }
       }
+    } on DioException catch (e) {
+      debugPrint('Error fetching ride details: $e');
+      // The server says there is no such ride (for this viewer).
+      if (e.response?.statusCode == 404) _rideGone();
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
     } finally {
@@ -508,6 +528,36 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       } else {
         _retryForChat();
       }
+    }
+  }
+
+  /// The host's own delete is on its way: the page is closed by that, not by
+  /// the "ride is gone" the server announces meanwhile.
+  bool _removing = false;
+  bool _goneHandled = false;
+
+  /// The ride was deleted, or is no longer the viewer's to see, and this page
+  /// is showing a copy of it: the card it was opened from, or what it loaded
+  /// earlier. A copy looks alive and does nothing, so the page closes, says
+  /// why, and the lists read again.
+  ///
+  /// Opened with nothing to show (a notification or a link), the page says
+  /// "Ride not found" by itself and stays.
+  void _rideGone() {
+    if (!mounted || _removing || _goneHandled) return;
+    if (_ride == null && _preview == null) return;
+    _goneHandled = true;
+    notifyRideGone(widget.rideId);
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop();
+      showError(context, 'This ride is no longer available.');
+    } else {
+      // Something is open on top (the edit page, a sheet): leave that alone
+      // and take only this page out from under it.
+      navigator.removeRoute(route);
     }
   }
 
@@ -629,14 +679,21 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   /// Sends the request and says whether it went. On failure the bar stays on
   /// "Request to join" and only the error is shown. A signed-out viewer's 401
   /// ends the session, which already takes the app back to sign-in.
+  /// Sends the request and marks it sent on the page. Throws what the
+  /// server answered when it refused.
+  Future<void> _postJoinRequest({Map<String, dynamic>? details}) async {
+    final res =
+        await _apiService.requestJoinRide(widget.rideId, details: details);
+    notifyRidesChanged();
+    if (!mounted) return;
+    // Optimistically mark as sent so button updates immediately
+    setState(() => _userRequest = (res.data is Map) ? (res.data as Map).cast<String, dynamic>() : {'status': 'pending'});
+    _fetchRideDetails();
+  }
+
   Future<bool> _sendJoinRequest() async {
     try {
-      final res = await _apiService.requestJoinRide(widget.rideId);
-      notifyRidesChanged();
-      if (!mounted) return true;
-      // Optimistically mark as sent so button updates immediately
-      setState(() => _userRequest = (res.data is Map) ? (res.data as Map).cast<String, dynamic>() : {'status': 'pending'});
-      _fetchRideDetails();
+      await _postJoinRequest();
       return true;
     } catch (e) {
       if (mounted) {
@@ -654,9 +711,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       _fetchRideDetails();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Action failed: $e')),
-      );
+      // In the server's words: "Not enough seats left for this group."
+      showError(context,
+          serverMessage(e, fallback: "Couldn't answer the request. Try again."));
     }
   }
 
@@ -749,6 +806,69 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     unawaited(_reloadRide());
   }
 
+  /// Starts the ride. Well before its leaving time the host is asked first:
+  /// starting tells every rider the ride has begun, so one stray tap hours
+  /// early must not do it. Null when the host said not yet.
+  Future<bool?> _startRide() async {
+    final ride = _ride;
+    final leaves = rideDeparture(ride);
+    final now = DateTime.now();
+    if (leaves == null || !rideStartIsEarly(ride, now)) {
+      return _updateRideStatus('start');
+    }
+    final started = await showConfirmActionSheet(
+      context,
+      title: 'Start this ride now?',
+      fact: rideLeavesLabel(leaves, now),
+      factIcon: Icons.schedule_rounded,
+      lines: [
+        // A car trip has no live map to open: its map is the route.
+        isCarRide(ride)
+            ? 'That is ${rideWaitLabel(leaves.difference(now))} from now. '
+                'Starting tells everyone on the trip that it has begun.'
+            : 'That is ${rideWaitLabel(leaves.difference(now))} from now. Starting '
+                'tells every rider the ride has begun and opens the live map.',
+      ],
+      confirmLabel: 'Start now',
+      cancelLabel: 'Not yet',
+      tone: ConfirmTone.go,
+      failure: "Couldn't start the ride. Try again.",
+      onConfirm: () => _apiService.startRide(widget.rideId),
+    );
+    if (!started) return null;
+    notifyRidesChanged();
+    if (mounted) unawaited(_fetchRideDetails());
+    return true;
+  }
+
+  /// Cancelling sits in a menu beside Edit and cannot be taken back: ask
+  /// first, and say how many riders it reaches.
+  Future<void> _cancelRide() async {
+    final riders =
+        _passengers.where((p) => p['id']?.toString() != _driver['id']?.toString()).length;
+    final cancelled = await showConfirmActionSheet(
+      context,
+      title: 'Cancel this ride?',
+      fact: switch (riders) {
+        0 => null,
+        1 => '1 rider has joined',
+        _ => '$riders riders have joined',
+      },
+      factIcon: Icons.group_outlined,
+      lines: [
+        if (riders > 0) 'Everyone on it is told the ride is cancelled.',
+        "You can't bring a cancelled ride back.",
+      ],
+      confirmLabel: 'Cancel ride',
+      cancelLabel: 'Keep the ride',
+      failure: "Couldn't cancel the ride. Try again.",
+      onConfirm: () => _apiService.cancelRide(widget.rideId),
+    );
+    if (!cancelled) return;
+    notifyRidesChanged();
+    if (mounted) unawaited(_fetchRideDetails());
+  }
+
   /// Completing sits in a menu beside Edit, so a slip of the thumb must not
   /// end the ride: ask first.
   Future<bool> _confirmComplete() async {
@@ -811,8 +931,23 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           ),
         );
         if (confirmed == true) {
-          await _apiService.deleteRide(widget.rideId);
-          notifyRidesChanged();
+          _removing = true;
+          try {
+            await _apiService.deleteRide(widget.rideId);
+          } on DioException catch (e) {
+            _removing = false;
+            // Already deleted, from another phone or a moment ago: the page
+            // was a copy. Close it the same way.
+            if (e.response?.statusCode == 404) {
+              _rideGone();
+              return false;
+            }
+            rethrow;
+          } catch (_) {
+            _removing = false;
+            rethrow;
+          }
+          notifyRideGone(widget.rideId);
           if (mounted) {
             Navigator.pop(context);
             showSuccess(context, 'Ride deleted');
@@ -1200,7 +1335,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       color: c.surfaceRaised,
       onSelected: (value) async {
         // Opened from a card, the menu is there before the ride has loaded.
-        if (_ride == null) return;
+        // Say so rather than do nothing: a menu that ignores a tap reads as
+        // a frozen app.
+        if (_ride == null) {
+          showError(context,
+              "This ride hasn't loaded yet. Check your connection and try again.");
+          return;
+        }
         if (value == 'edit') {
           final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
           if (result == true) _fetchRideDetails();
@@ -1208,6 +1349,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           if (await _confirmComplete() && mounted) {
             _updateRideStatus('complete');
           }
+        } else if (value == 'cancel') {
+          await _cancelRide();
         } else {
           _updateRideStatus(value);
         }
@@ -1285,6 +1428,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                         const SizedBox(height: AppSpacing.xs),
                         _recapRow(),
                       ],
+                      // Hidden until the list answers; loads after first paint.
+                      _packingEntry(ride),
                     ] else if (rideYouLeft(ride)) ...[
                       const SizedBox(height: AppSpacing.sm),
                       _leftRideRow(),
@@ -1381,6 +1526,17 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     } else if (rideVisibilityOf(ride) == RideVisibility.solo) {
       // Nobody else can join, so there are no seats to count.
       right = const SizedBox.shrink();
+    } else if (seats > 0 && isCarRide(ride) && joinModeOf(ride).takesSeats) {
+      right = RideHeroChip(
+          key: const ValueKey('ride-open-seats-chip'),
+          label: openSeatsLabel(seats),
+          tone: RideChipTone.lime);
+    } else if (isCarRide(ride) && joinModeOf(ride).takesCars) {
+      // No seat to take, but people in their own car can still ask.
+      right = const RideHeroChip(
+          key: ValueKey('ride-cars-welcome-chip'),
+          label: 'Bring your car',
+          tone: RideChipTone.lime);
     } else if (seats > 0) {
       right = RideHeroChip(
           label: '$seats ${seats == 1 ? 'seat' : 'seats'} left',
@@ -1562,8 +1718,20 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       children: [
         if (mode.isNotEmpty)
           RideQuietChip(
+            key: const ValueKey('ride-mode-chip'),
             icon: mode == 'bike' ? Icons.two_wheeler_rounded : Icons.directions_car_outlined,
-            label: mode == 'bike' ? 'Bike' : mode == 'car' ? 'Car' : mode.capitalize(),
+            // A car trip says how many cars once the host has told us.
+            label: mode == 'bike'
+                ? 'Bike'
+                : mode == 'car'
+                    ? (carCountOf(ride) == null ? 'Car' : carsLabel(carCountOf(ride)!))
+                    : mode.capitalize(),
+          ),
+        if (peopleCountOf(ride) != null)
+          RideQuietChip(
+            key: const ValueKey('ride-people-chip'),
+            icon: Icons.group_outlined,
+            label: goingLabel(peopleCountOf(ride)!),
           ),
         if (visibility == RideVisibility.solo)
           const RideQuietChip(
@@ -1618,6 +1786,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
         onChat: _openRideChat,
         onExpenses: () => _openExpenses(onRide: _isHost || _isMember),
         onRiders: _showRiders,
+        ridersLabel: isCarRide(_ride) ? 'People' : 'Riders',
       ),
     );
   }
@@ -1932,6 +2101,74 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     return '${names[0]}, ${names[1]} and ${names.length - 2} more';
   }
 
+  /// One call for the whole ride: which riders' medical cards open for me
+  /// now. Any failure leaves them closed without a word.
+  Future<void> _loadMedicalCards() async {
+    _medicalCardsAsked = true;
+    try {
+      final cards = await _apiService.rideMedicalCards(widget.rideId);
+      if (mounted) setState(() => _medicalCards = cards);
+    } catch (_) {
+      // Medical cards are an extra on this page.
+    }
+  }
+
+  /// The ride's cards are open and mine is not among them: sharing is off,
+  /// or nothing is written on it yet.
+  bool get _myMedicalCardIsHidden {
+    final me = _userId;
+    return me != null &&
+        (_isHost || _isMember) &&
+        _medicalCards.open &&
+        !_medicalCards.riderIds.contains(me);
+  }
+
+  Future<void> _openMyMedicalCard() async {
+    await Navigator.push(context, fadeThroughRoute(const MedicalCardScreen()));
+    // Sharing may have been turned on in there.
+    if (mounted) await _loadMedicalCards();
+  }
+
+  /// One quiet line under the riders, only while my card would be of use to
+  /// them and they cannot open it.
+  Widget _medicalCardLine() {
+    final c = context.c;
+    return Semantics(
+      button: true,
+      label: 'Show your medical card to this group',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const ValueKey('medical-card-line'),
+        onTap: _openMyMedicalCard,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppTouch.min),
+          child: Row(
+            children: [
+              Icon(Icons.medical_services_outlined, color: c.ink3, size: 18),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text('Show your medical card to this group',
+                    style: AppTypography.footnote.copyWith(color: c.ink2)),
+              ),
+              Icon(Icons.chevron_right_rounded, color: c.ink3, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The packing list's row, for riders on a ride that is still ahead or on
+  /// the road. A ride for one has no group to share a list with.
+  Widget _packingEntry(Map<String, dynamic> ride) {
+    if (_isSolo || rideIsOver(ride)) return const SizedBox.shrink();
+    return PackingEntry(
+      key: const ValueKey('ride-packing'),
+      rideId: widget.rideId,
+      rideName: rideTitle(ride, fallback: ''),
+    );
+  }
+
   List<Widget> _whoIsComing({required bool isHost}) {
     // A ride just for you: nobody is coming, and nobody to ask.
     if (_isSolo) return const [];
@@ -1943,10 +2180,14 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final c = context.c;
     final passengers = _passengers;
     final n = passengers.length;
+    final going = peopleCountOf(_ride);
     return [
       RideSectionHeader(
         title: "Who's coming",
-        note: '$n ${n == 1 ? 'rider' : 'riders'}',
+        // A car trip counts everyone, the host's own group included.
+        note: going != null
+            ? goingLabel(going)
+            : '$n ${n == 1 ? 'rider' : 'riders'}',
       ),
       if (passengers.isEmpty)
         Container(
@@ -1975,8 +2216,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             ],
           ),
         )
-      else
+      else ...[
         _ridersRow(passengers, _namesLine(passengers)),
+        if (_myMedicalCardIsHidden) _medicalCardLine(),
+      ],
     ];
   }
 
@@ -2031,7 +2274,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                child: Text('Riders',
+                child: Text(isCarRide(_ride) ? 'People' : 'Riders',
                     style: AppTypography.title.copyWith(color: c.ink)),
               ),
               for (final p in people) _riderSheetRow(sheet, p),
@@ -2049,6 +2292,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final isMe = id.isNotEmpty && id == _userId;
     final isHostRow = id.isNotEmpty && id == '${_driver['id']}';
     final role = [if (isHostRow) 'Host', if (isMe) 'You'].join(' · ');
+    // A car trip: who came with them, and where to pick them up. The
+    // server sends the pickup point to the host and to that person only.
+    final carRide = isCarRide(_ride);
+    final party = isHostRow ? null : joinerLine(p, carRide: carRide);
+    final pickup = carRide && !isHostRow ? pickupOf(p) : null;
     void report() => showModerationSheet(
           context,
           targetUserId: id,
@@ -2082,6 +2330,16 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.bodyStrong.copyWith(color: c.ink)),
                         RiderVehicleLine.fromJson(p['mainVehicle']),
+                        if (party != null)
+                          Text(party,
+                              key: ValueKey('rider-party-$id'),
+                              style: AppTypography.footnote.copyWith(color: c.ink2)),
+                        if (pickup != null)
+                          Text('Pick up at $pickup',
+                              key: ValueKey('rider-pickup-$id'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.footnote.copyWith(color: c.ink2)),
                         if (role.isNotEmpty)
                           Text(role,
                               style: AppTypography.footnote.copyWith(color: c.ink3)),
@@ -2093,6 +2351,25 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
             ),
           ),
         ),
+        // Their medical card, while the ride lets me open it.
+        if (_medicalCards.has(id))
+          IconButton(
+            key: ValueKey('medical-card-$id'),
+            tooltip: isMe ? 'Your medical card, as riders see it' : "$name's medical card",
+            constraints: const BoxConstraints(
+                minWidth: AppTouch.min, minHeight: AppTouch.min),
+            icon: Icon(Icons.medical_services_outlined, color: c.bad, size: 20),
+            onPressed: () {
+              Navigator.pop(sheet);
+              showRiderMedicalCard(
+                context,
+                rideId: widget.rideId,
+                userId: id,
+                name: name,
+                profilePicture: p['profilePicture']?.toString(),
+              );
+            },
+          ),
         // The host, on a rider's row, while the ride can still change: the
         // same "…" opens a small menu, with removing the rider under what was
         // there before.
@@ -2179,6 +2456,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
               : null;
           final reqName = _displayName(reqUser);
           final reqUserId = reqUser?['id']?.toString() ?? '';
+          final party = partyLine(req, carRide: isCarRide(_ride));
+          final pickup = isCarRide(_ride) ? pickupOf(req) : null;
           return Container(
             margin: const EdgeInsets.only(bottom: AppSpacing.xs),
             padding: const EdgeInsets.only(left: AppSpacing.sm),
@@ -2204,10 +2483,31 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                               name: reqName),
                           const SizedBox(width: AppSpacing.sm - 2),
                           Expanded(
-                            child: Text(reqName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(reqName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                                  // A car trip: how many, seats or own car,
+                                  // and where to pick them up.
+                                  if (party != null)
+                                    Text(party,
+                                        key: ValueKey('request-party-${req['id']}'),
+                                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                                  if (pickup != null)
+                                    Text('Pick up at $pickup',
+                                        key: ValueKey('request-pickup-${req['id']}'),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.footnote.copyWith(color: c.ink2)),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -2381,6 +2681,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     _tiles(),
+                    if (isHost || _isMember) _packingEntry(ride),
                     RideWeatherEntry(
                         key: const ValueKey('ride-weather'),
                         rideId: widget.rideId,
@@ -2423,11 +2724,16 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                           }),
                     ],
                     RideSectionHeader(
-                      title: 'Riding together',
-                      note: '${everyone.length} ${everyone.length == 1 ? 'rider' : 'riders'}',
+                      // A car trip counts people, not accounts.
+                      title: isCarRide(ride) ? 'On this trip' : 'Riding together',
+                      note: peopleCountOf(ride) != null
+                          ? goingLabel(peopleCountOf(ride)!)
+                          : '${everyone.length} ${everyone.length == 1 ? 'rider' : 'riders'}',
                     ),
                     _ridersRow(everyone,
                         isHost ? 'You are the host' : '$hostName is the host'),
+                    if (everyone.length > 1 && _myMedicalCardIsHidden)
+                      _medicalCardLine(),
                   ],
                 ),
               ),
@@ -2600,8 +2906,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
     switch (kind) {
       case RideBarKind.start:
-        return _answerBar('Start ride', Icons.play_arrow_rounded,
-            () => _updateRideStatus('start'));
+        return _answerBar(
+            'Start ride', Icons.play_arrow_rounded, _startRide);
       case RideBarKind.resume:
         return _answerBar('Resume ride', Icons.play_arrow_rounded,
             () => _updateRideStatus('resume'));
@@ -2757,9 +3063,15 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     final c = context.c;
     final seats = rideSeatsLeft(ride);
     final tag = _priceTag(ride);
-    final second = kind == RideBarKind.full
-        ? 'No seats left'
-        : '$seats ${seats == 1 ? 'seat' : 'seats'} left · Free to join';
+    final String second;
+    if (kind == RideBarKind.full) {
+      second = 'No seats left';
+    } else if (isCarRide(ride) && (seats <= 0 || !joinModeOf(ride).takesSeats)) {
+      // No seat to take, but people in their own car are welcome.
+      second = 'Bring your own car · Free to join';
+    } else {
+      second = '$seats ${seats == 1 ? 'seat' : 'seats'} left · Free to join';
+    }
 
     final Widget button;
     if (kind == RideBarKind.request) {
@@ -2876,7 +3188,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   /// One full-width primary action whose call answers: start, resume. Looks
   /// as [_bottomBar] does at rest.
-  Widget _answerBar(String label, IconData icon, Future<bool> Function() run) {
+  Widget _answerBar(String label, IconData icon, Future<bool?> Function() run) {
     final c = context.c;
     return _barShell(
       AnswerButton(
@@ -2924,7 +3236,21 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
 
   /// The join button's call: sends the request, and on success opens the
   /// sheet that says so while the button shows its tick.
-  Future<bool> _requestToJoin() async {
+  ///
+  /// A car trip first asks who is coming and how. Null when the person
+  /// closed that sheet without sending: the button goes back to rest.
+  Future<bool?> _requestToJoin() async {
+    final ride = _ride;
+    if (ride != null && isCarRide(ride)) {
+      final sent = await showCarJoinSheet(
+        context,
+        ride: ride,
+        onSend: (request) => _postJoinRequest(details: request.toJson()),
+      );
+      if (!sent) return null;
+      if (mounted) _showJoinRequestSheet();
+      return true;
+    }
     final sent = await _sendJoinRequest();
     if (sent && mounted) _showJoinRequestSheet();
     return sent;

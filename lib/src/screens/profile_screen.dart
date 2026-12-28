@@ -10,6 +10,7 @@ import '../services/auth_service.dart';
 import '../services/cloudinary_service.dart';
 import '../services/my_gender.dart';
 import '../services/rides_changed.dart';
+import '../services/usage_data.dart';
 import '../services/whats_new.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
@@ -39,8 +40,11 @@ import '../widgets/profile/profile_link_fields.dart';
 import '../widgets/profile/profile_links.dart';
 import '../widgets/you_page_parts.dart';
 import 'blocked_riders_screen.dart';
+import 'change_password_screen.dart';
+import 'usage_data_screen.dart';
 import 'buddies_screen.dart';
 import 'login_screen.dart';
+import 'medical_card_screen.dart';
 import 'plans_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
@@ -955,9 +959,17 @@ void showYouSettings(BuildContext context) {
         Navigator.pop(sheet);
         WhatsNew.openAppearance(context);
       },
+      onMedicalCard: () {
+        Navigator.pop(sheet);
+        Navigator.push(context, fadeThroughRoute(const MedicalCardScreen()));
+      },
       onWhatsNew: () {
         Navigator.pop(sheet);
         WhatsNew.open(context);
+      },
+      onUsageData: () {
+        Navigator.pop(sheet);
+        Navigator.push(context, fadeThroughRoute(const UsageDataScreen()));
       },
     ),
   );
@@ -1166,7 +1178,9 @@ class YouSettingsSheet extends StatelessWidget {
     required this.onAccount,
     required this.onSignOut,
     this.onAppearance,
+    this.onMedicalCard,
     this.onWhatsNew,
+    this.onUsageData,
     this.plans = plansEnabled,
     this.version,
   });
@@ -1181,8 +1195,14 @@ class YouSettingsSheet extends StatelessWidget {
   /// Opens the theme picker. The row is left out when this is null.
   final VoidCallback? onAppearance;
 
+  /// Opens the Medical card screen. The row is left out when this is null.
+  final VoidCallback? onMedicalCard;
+
   /// Opens the "What's new" guide. The row is left out when this is null.
   final VoidCallback? onWhatsNew;
+
+  /// Opens the Usage data page. Left out where the page has no place.
+  final VoidCallback? onUsageData;
 
   /// Whether the Plans row shows. Fixed at compile time; tests pass it.
   final bool plans;
@@ -1223,6 +1243,24 @@ class YouSettingsSheet extends StatelessWidget {
                   title: 'Appearance',
                   subtitle: ThemeController.label(mode),
                   onTap: onAppearance!,
+                ),
+              ),
+            if (onMedicalCard != null)
+              SettingsRow(
+                icon: Icons.medical_services_outlined,
+                title: 'Medical card',
+                subtitle: 'For the riders with you in an emergency',
+                onTap: onMedicalCard!,
+              ),
+            if (onUsageData != null)
+              // Says whether it is on, and follows the switch.
+              ValueListenableBuilder<bool>(
+                valueListenable: UsageData.instance.enabled,
+                builder: (context, on, _) => SettingsRow(
+                  icon: Icons.insights_outlined,
+                  title: UsageDataScreen.title,
+                  subtitle: UsageDataScreen.rowNote(on),
+                  onTap: onUsageData!,
                 ),
               ),
             ...plansSettingsRows(context, enabled: plans, onOpen: onPlans),
@@ -1267,7 +1305,7 @@ class YouSettingsSheet extends StatelessWidget {
 /// Settings > Account: the emergency contact an SOS texts, the riders this person has blocked, and Delete account,
 /// last and one step away from the everyday rows so it is not tapped by accident.
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key, required this.onDeleteAccount, this.source});
+  const AccountScreen({super.key, required this.onDeleteAccount, this.source, this.passwords});
 
   /// Asks for confirmation, over the context it is given, before deleting.
   final void Function(BuildContext context) onDeleteAccount;
@@ -1275,6 +1313,10 @@ class AccountScreen extends StatefulWidget {
   /// Where the emergency contact is read and saved. Null uses the
   /// server; a test passes its own.
   final AccountDetailsSource? source;
+
+  /// What the Change password screen asks of the server. Null uses the
+  /// server; a test passes its own.
+  final PasswordSource? passwords;
 
   @override
   State<AccountScreen> createState() => _AccountScreenState();
@@ -1393,6 +1435,16 @@ class _AccountScreenState extends State<AccountScreen> {
                 ],
               ),
             ),
+          SettingsRow(
+            key: const Key('account-change-password'),
+            icon: Icons.lock_outline_rounded,
+            title: ChangePasswordScreen.title,
+            subtitle: ChangePasswordScreen.rowNote,
+            onTap: () => Navigator.push(
+                context,
+                fadeThroughRoute(
+                    ChangePasswordScreen(source: widget.passwords))),
+          ),
           SettingsRow(
             icon: Icons.health_and_safety_outlined,
             title: 'Emergency contact',

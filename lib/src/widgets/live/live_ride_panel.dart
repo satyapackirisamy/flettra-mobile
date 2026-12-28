@@ -4,6 +4,7 @@ import '../../services/live_ride_session.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/flettra_colors.dart';
+import '../../utils/car_ride.dart';
 import '../../utils/map_view_pref.dart';
 import '../../utils/live_route.dart';
 import '../motion.dart';
@@ -86,6 +87,8 @@ class LiveRidePanel extends StatelessWidget {
   Widget _build(BuildContext context, LiveRideSession s) {
     final c = context.c;
     final mine = !paused && s.rideId == rideId;
+    // A car trip: the route only. Nobody's position is read or shown.
+    final routeOnly = !ridesWithLivePositions(ride);
     final own = mine ? null : _ownRoute(ride);
     // Only one Google map at a time: the card's map goes while the full map
     // or another page covers the ride page.
@@ -148,7 +151,7 @@ class LiveRidePanel extends StatelessWidget {
                     child: map,
                   ),
                 ),
-                if (!paused)
+                if (!paused && !routeOnly)
                   Positioned(
                     left: AppSpacing.sm - 2,
                     top: AppSpacing.sm - 2,
@@ -159,7 +162,9 @@ class LiveRidePanel extends StatelessWidget {
                     button: true,
                     label: paused
                         ? 'Route map, ride paused. Open full map'
-                        : 'Live map, ${sharingLabel(sharingCount, riders)}. Open full map',
+                        : routeOnly
+                            ? 'Route map. Open full map'
+                            : 'Live map, ${sharingLabel(sharingCount, riders)}. Open full map',
                     excludeSemantics: true,
                     child: GestureDetector(
                       key: const Key('live-mini-map'),
@@ -196,7 +201,9 @@ class LiveRidePanel extends StatelessWidget {
         else
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: _OpenMapButton(onTap: onOpenMap),
+            child: _OpenMapButton(
+                label: routeOnly ? 'Open route map' : 'Open live map',
+                onTap: onOpenMap),
           ),
         if (paused)
           Padding(
@@ -209,7 +216,9 @@ class LiveRidePanel extends StatelessWidget {
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text(
-                    'Ride paused. Location sharing is off until the host resumes.',
+                    routeOnly
+                        ? 'Trip paused until the host resumes.'
+                        : 'Ride paused. Location sharing is off until the host resumes.',
                     key: const Key('live-paused-line'),
                     style: AppTypography.footnote.copyWith(color: c.onStrong),
                   ),
@@ -363,16 +372,17 @@ class _SharingChip extends StatelessWidget {
 /// The lime "Open live map" button: for a paused ride, and wherever the
 /// small map cannot be drawn.
 class _OpenMapButton extends StatelessWidget {
-  const _OpenMapButton({required this.onTap});
+  const _OpenMapButton({required this.onTap, this.label = 'Open live map'});
 
   final VoidCallback onTap;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     return Semantics(
       button: true,
-      label: 'Open live map',
+      label: label,
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,
@@ -386,7 +396,7 @@ class _OpenMapButton extends StatelessWidget {
             children: [
               Icon(Icons.map_outlined, size: 18, color: c.onHighlight),
               const SizedBox(width: AppSpacing.xs),
-              Text('Open live map',
+              Text(label,
                   style: AppTypography.callout
                       .copyWith(color: c.onHighlight, fontWeight: FontWeight.w700)),
             ],

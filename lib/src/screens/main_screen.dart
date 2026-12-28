@@ -17,6 +17,7 @@ import 'group_live_map_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
 import 'timeline_screen.dart';
+import '../services/usage_data.dart';
 
 /// Tab order is Rides → Feed → Community → You.
 ///
@@ -80,6 +81,7 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
+    _countTab(_currentIndex);
     _pages = [
       RideListScreen(key: _rideListKey),
       TimelineScreen(key: _timelineKey),
@@ -151,7 +153,22 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   void setTab(int index) {
-    if (mounted) setState(() => _currentIndex = index);
+    if (!mounted) return;
+    setState(() => _currentIndex = index);
+    _countTab(index);
+  }
+
+  static const List<UsageScreen> _tabScreens = [
+    UsageScreen.rides,
+    UsageScreen.feed,
+    UsageScreen.community,
+    UsageScreen.you,
+  ];
+
+  void _countTab(int index) {
+    if (index >= 0 && index < _tabScreens.length) {
+      UsageData.instance.screen(_tabScreens[index]);
+    }
   }
 
   @override
@@ -178,10 +195,13 @@ class _MainScreenState extends State<MainScreen> {
         currentIndex: _currentIndex,
         floating: floating,
         onTab: (index) {
-          if (index != _currentIndex) setState(() => _currentIndex = index);
+          if (index == _currentIndex) return;
+          setState(() => _currentIndex = index);
+          _countTab(index);
         },
         onPostCreated: () {
           setState(() => _currentIndex = 1);
+          _countTab(1);
           _timelineKey.currentState?.refresh();
         },
         onRideCreated: () => _rideListKey.currentState?.refresh(),

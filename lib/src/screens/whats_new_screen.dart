@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
 
 /// The "What's new" guide for the theme choice: an opening page, a page to
@@ -328,27 +329,8 @@ class _Wordmark extends StatelessWidget {
   const _Wordmark();
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('assets/branding/logo_mark.png',
-            width: 34, height: 34, excludeFromSemantics: true),
-        const SizedBox(width: AppSpacing.xxs),
-        Text(
-          'FLETTRA',
-          style: AppTypography.dmSans(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            fontStyle: FontStyle.italic,
-            letterSpacing: 0.6,
-            color: Colors.white,
-            shadows: const [Shadow(color: Color(0x66000000), blurRadius: 8)],
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) =>
+      BrandWordmark(color: context.c.onPhotoChip, onPicture: true);
 }
 
 /// A headline line with the lime drawn through it: a highlighter stroke

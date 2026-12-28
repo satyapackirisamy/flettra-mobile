@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/usage_data.dart';
 
 /// Backs the Appearance setting on the profile screen.
 ///
@@ -37,6 +38,8 @@ class ThemeController extends ValueNotifier<ThemeMode> {
   Future<void> set(ThemeMode mode) async {
     if (mode == value) return;
     value = mode;
+    UsageData.instance
+        .count(UsageEvent.themeChanged, {UsageDetail.theme: _encode(mode)});
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_key, _encode(mode));

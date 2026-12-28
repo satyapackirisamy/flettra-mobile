@@ -1,7 +1,8 @@
-A dark theme, with a short tour to pick your look.
+Polls in chat, car trips, and new things for group rides.
 
-• Dark theme: choose Light, Dark or System. A quick tour after you update lets you try each one before you apply it
-• Change it any time under You, Settings, Appearance
-• Notifications: filters for Unread, Rides and Social, your next ride at the top, and Accept or Decline right in the list
-• AI ride plans you can change: edit any day yourself, or ask for changes in your own words
-• Itineraries no longer show unrelated photos
+• Polls: ask your group a question in chat and see who is in.
+• Car trips: say how many cars and people are going. Others can ask for seats.
+• Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map.
+• Medical card and a shared packing list for every ride.
+• Change your password in Settings, or reset a forgotten one from the sign-in page.
+• Fixes for deleted rides and the AI planner.

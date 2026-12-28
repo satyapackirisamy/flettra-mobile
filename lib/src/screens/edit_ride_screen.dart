@@ -23,6 +23,9 @@ import '../widgets/motion.dart';
 import '../widgets/route_picker.dart';
 import '../utils/route_options.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
+import '../utils/car_ride.dart';
+import '../widgets/car_party_card.dart';
+import '../services/usage_data.dart';
 
 class EditRideScreen extends StatefulWidget {
   final Map<String, dynamic> ride;
@@ -72,6 +75,14 @@ class _EditRideScreenState extends State<EditRideScreen> {
   late DateTime _selectedDate;
   late DateTime _arrivalDate;
   late TransportMode _transportMode;
+
+  /// A car trip's own counts. They are the trip's totals, joiners included.
+  late int _cars;
+  late int _people;
+  late int _openSeats;
+  late CarJoinMode _joinMode;
+
+  bool get _byCar => _transportMode == TransportMode.car;
   late GenderPreference _genderPreference;
   late RidePriceType _priceType;
   /// Who can see the ride, as stored. Null for a value this app does not
@@ -86,6 +97,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.editRide);
     final r = widget.ride;
 
     _originController      = TextEditingController(text: r['origin']      as String? ?? '');
@@ -108,6 +120,12 @@ class _EditRideScreenState extends State<EditRideScreen> {
     final modeStr = r['transportMode'] as String? ?? 'car';
     _transportMode = TransportMode.values.firstWhere(
       (m) => m.value == modeStr, orElse: () => TransportMode.car);
+    _cars = (carCountOf(r) ?? 1).clamp(1, carCountMax);
+    // A car ride made before the app asked: the host and everyone on it.
+    final onIt = 1 + ((r['passengers'] as List?)?.length ?? 0);
+    _people = (peopleCountOf(r) ?? onIt).clamp(1, peopleCountMax);
+    _openSeats = openSeatsOf(r).clamp(0, carSeatsMax);
+    _joinMode = joinModeOf(r);
 
     final prefStr = r['genderPreference'] as String? ?? 'any';
     _genderPreference = GenderPreference.values.firstWhere(
@@ -263,7 +281,9 @@ class _EditRideScreenState extends State<EditRideScreen> {
   /// Saves the ride. True when it went through; the caller closes the screen.
   Future<bool> _saveRide() async {
     if (!_formKey.currentState!.validate()) return false;
-    final seats = int.tryParse(_seatsController.text.trim());
+    final seats = _byCar
+        ? (_joinMode.takesSeats ? _openSeats : 0)
+        : int.tryParse(_seatsController.text.trim());
     final price = double.tryParse(_priceController.text.trim());
     if (seats == null || price == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -286,6 +306,11 @@ class _EditRideScreenState extends State<EditRideScreen> {
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty)       'rules':       _rulesController.text.trim(),
         'transportMode':   _transportMode.value,
+        if (_byCar) ...{
+          'carCount':    _cars,
+          'peopleCount': _people,
+          'joinMode':    _joinMode.apiValue,
+        },
         'genderPreference': _genderPreference.value,
         // Sent only when the host changed it, so a save never moves a ride
         // to another audience by accident.
@@ -373,7 +398,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
       setState(() => _isLoading = true);
       try {
         await _apiService.deleteRide(widget.ride['id'] as String);
-        notifyRidesChanged();
+        notifyRideGone(widget.ride['id'] as String);
         if (mounted) {
           Navigator.of(context).popUntil((r) => r.isFirst);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -537,10 +562,26 @@ class _EditRideScreenState extends State<EditRideScreen> {
               // ── Logistics ─────────────────────────────────────────────────
               _sectionTitle('Logistics', Icons.tune_rounded),
               const SizedBox(height: 12),
+              if (_byCar) ...[
+                CarPartyCard(
+                  totals: true,
+                  cars: _cars,
+                  people: _people,
+                  seats: _openSeats,
+                  joinMode: _joinMode,
+                  onCars: (v) => setState(() => _cars = v),
+                  onPeople: (v) => setState(() => _people = v),
+                  onSeats: (v) => setState(() => _openSeats = v),
+                  onJoinMode: (v) => setState(() => _joinMode = v),
+                ),
+                const SizedBox(height: 12),
+              ],
               Row(
                 children: [
-                  Expanded(flex: 2, child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
-                  const SizedBox(width: 12),
+                  if (!_byCar) ...[
+                    Expanded(flex: 2, child: _buildField(controller: _seatsController, label: 'Seats', icon: Icons.event_seat, keyboard: TextInputType.number, validator: null)),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     flex: 3,
                     child: _buildField(

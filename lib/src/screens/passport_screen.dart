@@ -16,6 +16,7 @@ import '../widgets/passport/stamp_badge.dart';
 import '../widgets/passport/stamp_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'ride_details_screen.dart';
+import '../services/usage_data.dart';
 
 /// Shares [passport] as a picture; the screen's default is [sharePassport].
 typedef PassportShare = Future<void> Function(
@@ -63,6 +64,7 @@ class _PassportScreenState extends State<PassportScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.passport);
     _firstName = widget.firstName;
     ridesChanged.addListener(_load);
     _load();

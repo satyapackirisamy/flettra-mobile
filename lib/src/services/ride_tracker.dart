@@ -194,6 +194,8 @@ class RideTracker with WidgetsBindingObserver {
     final sharing = session.sharing;
     if (id == null ||
         sharing == LiveSharing.off ||
+        // A car trip tracks nobody: no lock-screen tracker for it.
+        sharing == LiveSharing.notUsed ||
         sharing == LiveSharing.noPermission ||
         sharing == LiveSharing.servicesOff) {
       _end();

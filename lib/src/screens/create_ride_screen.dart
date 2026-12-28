@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../utils/car_ride.dart';
 import '../utils/ride_days.dart';
 import '../utils/ride_price.dart';
 import '../utils/ride_visibility.dart';
@@ -19,11 +20,13 @@ import '../theme/app_spacing.dart';
 import '../utils/ride_plan.dart';
 import '../utils/rider_gender.dart';
 import '../widgets/gender_question_sheet.dart';
+import '../widgets/car_party_card.dart';
 import '../widgets/plan_ride_box.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
 import '../widgets/meeting_point_field.dart';
 import '../widgets/route_picker.dart';
+import '../services/usage_data.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -98,6 +101,21 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   static const int _minSeats = 1;
   static const int _maxSeats = 20;
   int _seats = 3;
+
+  /// A car trip counts cars and people as well as open seats.
+  int _cars = 1;
+  int _people = 1;
+  CarJoinMode _joinMode = CarJoinMode.seat;
+
+  bool get _byCar => _transportMode == TransportMode.car;
+
+  /// The host and the riders picked up front: there are at least this many.
+  int get _minPeople =>
+      (1 + (_onlyFor == null ? _currentSelectedMembers.length : 0))
+          .clamp(1, peopleCountMax);
+
+  int get _peopleComing => _people < _minPeople ? _minPeople : _people;
+
   bool _isUploading = false;
   late List<dynamic> _currentSelectedMembers;
 
@@ -135,6 +153,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.createRide);
     // No cover until the rider picks one. A ride without one is drawn with
     // the placeholder, never with a stock photograph of somewhere else.
     _coverImageController.text = widget.initialImage ?? '';
@@ -322,7 +341,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
       return false;
     }
 
-    final seats = _seats;
+    // A car trip may open no seats at all; a bike ride offers at least one.
+    final seats = _byCar
+        ? (_joinMode.takesSeats ? _seats : 0)
+        : (_seats < _minSeats ? _minSeats : _seats);
     final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
 
     try {
@@ -341,6 +363,11 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         if (_descriptionController.text.trim().isNotEmpty) 'description': _descriptionController.text.trim(),
         if (_rulesController.text.trim().isNotEmpty) 'rules': _rulesController.text.trim(),
         'transportMode': _transportMode.value,
+        if (_byCar) ...{
+          'carCount': _cars,
+          'peopleCount': _peopleComing,
+          'joinMode': _joinMode.apiValue,
+        },
         'genderPreference': _genderPreference.value,
         'visibility': _visibility.apiValue,
         'duration': _days,
@@ -502,9 +529,10 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
               const SizedBox(height: AppSpacing.sm - 2),
               _datesCard(),
               const SizedBox(height: AppSpacing.sm - 2),
-              _seatsAndBudget(),
-              const SizedBox(height: AppSpacing.sm - 2),
+              // Bike or Car first: a car trip asks about cars and people
+              // where a bike ride asks only for seats.
               SegmentedChoice<TransportMode>(
+                key: const ValueKey('transport-mode'),
                 value: _transportMode,
                 onChanged: (mode) => setState(() => _transportMode = mode),
                 options: const [
@@ -520,6 +548,23 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: AppSpacing.sm - 2),
+              if (_byCar) ...[
+                CarPartyCard(
+                  cars: _cars,
+                  people: _peopleComing,
+                  seats: _seats.clamp(0, carSeatsMax),
+                  joinMode: _joinMode,
+                  minPeople: _minPeople,
+                  onCars: (v) => setState(() => _cars = v),
+                  onPeople: (v) => setState(() => _people = v),
+                  onSeats: (v) => setState(() => _seats = v),
+                  onJoinMode: (v) => setState(() => _joinMode = v),
+                ),
+                const SizedBox(height: AppSpacing.sm - 2),
+                _budgetTile(),
+              ] else
+                _seatsAndBudget(),
               const SizedBox(height: AppSpacing.sm - 2),
               FormCard(
                 child: Column(
@@ -801,7 +846,8 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final seats = SeatStepper(
-          value: _seats,
+          // A car trip can leave it at none; a bike ride offers one or more.
+          value: _seats < _minSeats ? _minSeats : _seats,
           min: _minSeats,
           max: _maxSeats,
           onChanged: (value) => setState(() => _seats = value),

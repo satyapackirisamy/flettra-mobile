@@ -1,7 +1,7 @@
 name: flettra_mobile
 description: Flettra mobile application.
 publish_to: 'none'
-version: 1.0.19+30
+version: 1.0.22+33
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -53,6 +53,12 @@ dependencies:
   record: ^6.2.1
   just_audio: ^0.10.6
   audio_session: ^0.2.4
+  # Quick signals on a live ride are read aloud ("Arjun says fuel stop") in
+  # the phone's own voice. It only plays sound: no permission on either
+  # platform. Android needs the TTS service named under <queries> in the
+  # manifest to find the phone's voice.
+  flutter_tts: ^4.2.5
+  posthog_flutter: 5.61.3
 
 dev_dependencies:
   flutter_test:
@@ -66,6 +72,10 @@ flutter:
     - assets/branding/app_icon.png
     - assets/branding/logo_mark.png
     - assets/whats_new/theme_hero.jpg
+    - assets/welcome/ride.webp
+    - assets/welcome/crew.webp
+    - assets/welcome/mark.webp
+    - assets/welcome/back.webp
   fonts:
     - family: DMSans
       fonts:

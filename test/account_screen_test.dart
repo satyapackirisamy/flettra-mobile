@@ -41,13 +41,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Emergency contact, Blocked riders, then Delete account last', (tester) async {
+  testWidgets('Change password, Emergency contact, Blocked riders, then Delete account last', (tester) async {
     var asked = 0;
     await show(tester, _FakeAccount(), onDelete: () => asked++);
     final contact = tester.getCenter(find.text('Emergency contact')).dy;
     final blocked = tester.getCenter(find.text('Blocked riders')).dy;
     final delete = tester.getCenter(find.text('Delete account')).dy;
-    expect(find.byType(SettingsRow), findsNWidgets(3));
+    expect(find.byType(SettingsRow), findsNWidgets(4));
+    expect(tester.getCenter(find.text('Change password')).dy, lessThan(contact));
     expect(contact, lessThan(blocked));
     expect(blocked, lessThan(delete));
     expect(find.text('Told by SMS when you send an SOS'), findsOneWidget);

@@ -152,6 +152,7 @@ class ChatComposer extends StatefulWidget {
     required this.controller,
     required this.onSend,
     this.onAddPhoto,
+    this.addTooltip = 'Add a photo',
     this.loadMentionCandidates,
     this.focusNode,
     this.hintText = 'Message',
@@ -162,6 +163,9 @@ class ChatComposer extends StatefulWidget {
 
   /// Opens the photo choices. Null hides the "+" button.
   final VoidCallback? onAddPhoto;
+
+  /// What the "+" button is called: a ride's or a circle's chat also offers a poll.
+  final String addTooltip;
 
   /// Null turns mentions off, as in a chat between two riders.
   final Future<List<MentionCandidate>> Function()? loadMentionCandidates;
@@ -309,7 +313,7 @@ class ChatComposerState extends State<ChatComposer> {
                 children: [
                   if (widget.onAddPhoto != null)
                     _RoundButton(
-                      tooltip: 'Add a photo',
+                      tooltip: widget.addTooltip,
                       icon: Icons.add_rounded,
                       fill: c.surfaceSunken,
                       ink: c.ink,

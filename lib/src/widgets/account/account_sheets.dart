@@ -166,6 +166,150 @@ class _EmergencyContactSheetState extends State<EmergencyContactSheet> {
   }
 }
 
+/// The sign-in screen's "Forgot password?" sheet: an email, then a link sent
+/// to it. [send] asks the server; a test passes its own.
+Future<void> showForgotPasswordSheet(
+  BuildContext context, {
+  String initialEmail = '',
+  required Future<void> Function(String email) send,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => ForgotPasswordSheet(initialEmail: initialEmail, send: send),
+  );
+}
+
+class ForgotPasswordSheet extends StatefulWidget {
+  const ForgotPasswordSheet({super.key, this.initialEmail = '', required this.send});
+
+  /// What was already typed on the sign-in screen, when it is an email.
+  final String initialEmail;
+  final Future<void> Function(String email) send;
+
+  static const String sentTitle = 'Check your email';
+
+  /// The same words whether or not the address has an account, so the sheet
+  /// cannot be used to find out who rides with Flettra.
+  static const String sentNote =
+      'If that address has a Flettra account, a link to choose a new password is on its way. It works for 1 hour.';
+  static const String failed = "Couldn't send the link. Please try again.";
+
+  @override
+  State<ForgotPasswordSheet> createState() => _ForgotPasswordSheetState();
+}
+
+class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
+  late final TextEditingController _email = TextEditingController(text: widget.initialEmail);
+  String? _emailError;
+  String? _failed;
+  bool _busy = false;
+  bool _sent = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    if (_busy) return;
+    final problem = emailError(_email.text);
+    setState(() {
+      _emailError = problem;
+      _failed = null;
+    });
+    if (problem != null) return;
+    setState(() => _busy = true);
+    try {
+      await widget.send(_email.text.trim());
+      if (!mounted) return;
+      FocusScope.of(context).unfocus();
+      setState(() {
+        _busy = false;
+        _sent = true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _failed = isServerUnreachable(e)
+            ? serverUnreachableMessage
+            : isTooManyTries(e)
+                ? tooManyTriesMessage
+                : ForgotPasswordSheet.failed;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    if (_sent) {
+      return _SheetFrame(
+        title: ForgotPasswordSheet.sentTitle,
+        subtitle: ForgotPasswordSheet.sentNote,
+        children: [
+          PillButton(
+            key: const Key('forgot-done'),
+            label: 'Done',
+            onTap: () => Navigator.of(context).pop(),
+          ),
+        ],
+      );
+    }
+    final failed = _failed;
+    return _SheetFrame(
+      title: 'Reset your password',
+      subtitle: 'We email you a link to choose a new one. It works for 1 hour.',
+      children: [
+        // Named above the field, so it still says what it is once filled in.
+        ExcludeSemantics(
+          child: Text('Email',
+              style: AppTypography.callout.copyWith(color: c.ink2, fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(height: AppSpacing.xxs + 2),
+        Semantics(
+          label: 'Email',
+          child: TextField(
+          key: const Key('forgot-email-field'),
+          controller: _email,
+          autofocus: widget.initialEmail.isEmpty,
+          keyboardType: TextInputType.emailAddress,
+          autocorrect: false,
+          autofillHints: const [AutofillHints.email],
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _send(),
+          onChanged: (_) {
+            if (_emailError != null) setState(() => _emailError = null);
+          },
+          style: AppTypography.body.copyWith(color: c.ink),
+          decoration: InputDecoration(
+            hintText: 'you@example.com',
+            hintStyle: AppTypography.body.copyWith(color: c.ink3),
+            errorText: _emailError,
+          ),
+          ),
+        ),
+        if (failed != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Semantics(
+            liveRegion: true,
+            child: Text(failed, style: AppTypography.callout.copyWith(color: c.bad)),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.md),
+        PillButton(
+          key: const Key('forgot-send'),
+          label: 'Send reset link',
+          busy: _busy,
+          onTap: _busy ? null : _send,
+        ),
+      ],
+    );
+  }
+}
+
 /// Title, a line under it, then the sheet's own content, lifted above the
 /// keyboard.
 class _SheetFrame extends StatelessWidget {

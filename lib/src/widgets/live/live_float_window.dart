@@ -207,6 +207,8 @@ class _LiveFloatWindowState extends State<LiveFloatWindow>
   bool get _visible {
     final s = widget.session;
     return s.active &&
+        // A car trip has no live positions to float over the app.
+        s.sharesPositions &&
         s.foreground &&
         !s.floatBlocked &&
         !s.floatDismissed &&

@@ -20,6 +20,7 @@ import '../widgets/motion.dart';
 import '../widgets/notification_detail_sheet.dart';
 import '../widgets/notification_row.dart';
 import '../widgets/ride_reminder_card.dart';
+import '../services/usage_data.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -43,6 +44,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.notifications);
     _fetchNotifications();
   }
 

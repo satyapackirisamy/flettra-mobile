@@ -1,3 +1,4 @@
+import 'package:flettra_mobile/src/screens/features_tour.dart';
 import 'package:flettra_mobile/src/screens/profile_screen.dart';
 import 'package:flettra_mobile/src/screens/whats_new_screen.dart';
 import 'package:flettra_mobile/src/services/whats_new.dart';
@@ -249,6 +250,19 @@ void main() {
       expect(await WhatsNew.isDue(), isTrue);
     });
 
+    test('a rider who saw the theme guide gets the features tour', () async {
+      SharedPreferences.setMockInitialValues(
+          {'whats_new_seen': 'theme-2026-12'});
+      expect(await WhatsNew.isDue(), isTrue);
+    });
+
+    test('a rider who saw the tour as a popup, before car trips, gets it again',
+        () async {
+      SharedPreferences.setMockInitialValues(
+          {'whats_new_seen': 'ride-tools-2026-12'});
+      expect(await WhatsNew.isDue(), isTrue);
+    });
+
     testWidgets('opens once, then never again', (tester) async {
       SharedPreferences.setMockInitialValues({});
       await _phone(tester);
@@ -263,13 +277,13 @@ void main() {
 
       WhatsNew.showIfDue(home);
       await tester.pumpAndSettle();
-      expect(find.byType(WhatsNewScreen), findsOneWidget);
+      expect(find.byType(FeaturesTour), findsOneWidget);
 
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
       WhatsNew.showIfDue(home);
       await tester.pumpAndSettle();
-      expect(find.byType(WhatsNewScreen), findsNothing);
+      expect(find.byType(FeaturesTour), findsNothing);
     });
   });
 }

@@ -9,6 +9,7 @@ import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
 import 'rider_profile_screen.dart';
+import '../services/usage_data.dart';
 
 /// The riders with the most compass points, opened from the rank on the
 /// Stats tab.
@@ -46,6 +47,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.leaderboard);
     _load();
   }
 

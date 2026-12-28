@@ -6,12 +6,14 @@ import '../services/ride_talk.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
+import '../utils/car_ride.dart';
 import '../utils/ride_talk_models.dart';
 import '../widgets/avatar.dart';
 import '../widgets/motion.dart';
 import '../widgets/ride_talk/talk_button.dart';
 import '../widgets/ride_talk/talk_level_bars.dart';
 import '../widgets/ride_talk/talking_ring.dart';
+import '../services/usage_data.dart';
 
 /// Ride talk: push-to-talk between the riders of a ride in progress.
 ///
@@ -43,6 +45,7 @@ class _RideTalkScreenState extends State<RideTalkScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.rideTalk);
     _lastMine = _talk.mine;
     _lastSent = _talk.sentCount;
     _talk.addListener(_onTalk);
@@ -174,7 +177,12 @@ class _RideTalkScreenState extends State<RideTalkScreen> {
         case TalkRideState.inProgress:
           break;
       }
-      if (talk.joined) return _On(key: const Key('talk-on'), talk: talk);
+      if (talk.joined) {
+        return _On(
+            key: const Key('talk-on'),
+            talk: talk,
+            car: isCarRide(widget.ride));
+      }
     }
     return _JoinPanel(
       key: const Key('talk-join-panel'),
@@ -338,9 +346,12 @@ class _Closed extends StatelessWidget {
 // ── On ───────────────────────────────────────────────────────────────────────
 
 class _On extends StatelessWidget {
-  const _On({super.key, required this.talk});
+  const _On({super.key, required this.talk, this.car = false});
 
   final RideTalk talk;
+
+  /// A car trip: its wording has no helmet in it.
+  final bool car;
 
   @override
   Widget build(BuildContext context) {
@@ -351,7 +362,9 @@ class _On extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(child: _OutputChip(output: talk.output)),
+          Center(
+              child: _OutputChip(
+                  output: talk.output, car: car)),
           const SizedBox(height: AppSpacing.sm),
           if (talk.link != TalkLink.on) ...[
             _LinkBanner(talk: talk),
@@ -422,16 +435,20 @@ class _On extends StatelessWidget {
 /// What the rider hears through. Green with a headset only when the phone
 /// says one is connected.
 class _OutputChip extends StatelessWidget {
-  const _OutputChip({required this.output});
+  const _OutputChip({required this.output, this.car = false});
 
   final TalkOutput output;
+
+  /// A car trip: no helmet to speak of.
+  final bool car;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final headset = output != TalkOutput.phone;
     final label = switch (output) {
-      TalkOutput.bluetooth => 'Helmet headset connected',
+      TalkOutput.bluetooth =>
+        car ? 'Bluetooth audio connected' : 'Helmet headset connected',
       TalkOutput.wired => 'Wired headset connected',
       TalkOutput.phone => 'Phone speaker',
     };
