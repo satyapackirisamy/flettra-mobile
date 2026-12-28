@@ -27,6 +27,14 @@ bool isServerUnreachable(Object error) {
   }
 }
 
+/// What to tell someone the server has asked to slow down.
+const String tooManyTriesMessage =
+    'Too many tries. Please wait a few minutes and try again.';
+
+/// True when the server turned a request down for coming too often.
+bool isTooManyTries(Object error) =>
+    error is DioException && error.response?.statusCode == 429;
+
 /// The reason the server gave for turning a request down, or [fallback] when
 /// it gave none (or never answered).
 String serverMessage(Object error, {required String fallback}) {

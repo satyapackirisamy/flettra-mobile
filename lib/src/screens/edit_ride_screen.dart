@@ -25,6 +25,7 @@ import '../utils/route_options.dart';
 import 'create_ride_screen.dart' show TransportMode, GenderPreference;
 import '../utils/car_ride.dart';
 import '../widgets/car_party_card.dart';
+import '../services/usage_data.dart';
 
 class EditRideScreen extends StatefulWidget {
   final Map<String, dynamic> ride;
@@ -96,6 +97,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.editRide);
     final r = widget.ride;
 
     _originController      = TextEditingController(text: r['origin']      as String? ?? '');
@@ -396,7 +398,7 @@ class _EditRideScreenState extends State<EditRideScreen> {
       setState(() => _isLoading = true);
       try {
         await _apiService.deleteRide(widget.ride['id'] as String);
-        notifyRidesChanged();
+        notifyRideGone(widget.ride['id'] as String);
         if (mounted) {
           Navigator.of(context).popUntil((r) => r.isFirst);
           ScaffoldMessenger.of(context).showSnackBar(

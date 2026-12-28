@@ -17,6 +17,7 @@ import '../widgets/settle/pill_button.dart';
 import '../widgets/settle/settle_row.dart';
 import '../widgets/settle/settle_sheets.dart';
 import '../widgets/skeleton.dart';
+import '../services/usage_data.dart';
 
 /// Who pays whom to settle a ride: bookkeeping only.
 ///
@@ -74,6 +75,7 @@ class _SettleUpScreenState extends State<SettleUpScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.settleUp);
     _start();
     _forgetRetiredPendingPayment();
     if (widget.rideName == null) _loadRideName();

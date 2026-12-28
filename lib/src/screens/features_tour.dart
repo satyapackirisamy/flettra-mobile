@@ -6,6 +6,7 @@ import '../theme/flettra_colors.dart';
 import '../utils/signal_models.dart';
 import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
+import '../services/usage_data.dart';
 
 /// The "What's new" tour for car trips, quick signals, the medical card and
 /// the shared packing list: an opening page and one page for each, with a
@@ -37,6 +38,12 @@ Future<void> showFeaturesTour(BuildContext context) =>
     Navigator.of(context).push(slideUpRoute<void>(const FeaturesTour()));
 
 class _FeaturesTourState extends State<FeaturesTour> {
+  @override
+  void initState() {
+    super.initState();
+    UsageData.instance.screen(UsageScreen.featuresTour);
+  }
+
   final PageController _pages = PageController();
   int _page = 0;
 
@@ -68,6 +75,17 @@ class _FeaturesTourState extends State<FeaturesTour> {
   }
 
   void _close() => Navigator.of(context).pop();
+
+  void _skip() {
+    UsageData.instance
+        .count(UsageEvent.tourSkipped, {UsageDetail.page: _page + 1});
+    _close();
+  }
+
+  void _finish() {
+    UsageData.instance.count(UsageEvent.tourFinished);
+    _close();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +119,7 @@ class _FeaturesTourState extends State<FeaturesTour> {
                           ),
                         ),
                         const SizedBox(width: AppSpacing.sm),
-                        _SkipButton(onTap: _close),
+                        _SkipButton(onTap: _skip),
                       ],
                     ),
                   ),
@@ -182,7 +200,7 @@ class _FeaturesTourState extends State<FeaturesTour> {
                             alignment: Alignment.centerRight,
                             child: _NextButton(
                               label: _last ? 'Got it' : 'Next',
-                              onTap: _last ? _close : () => _go(_page + 1),
+                              onTap: _last ? _finish : () => _go(_page + 1),
                             ),
                           ),
                         ),

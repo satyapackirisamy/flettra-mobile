@@ -10,6 +10,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/auth_service.dart';
 import 'otp_verification_screen.dart';
+import '../widgets/account/account_sheets.dart';
 import 'registration_screen.dart';
 import 'main_screen.dart';
 import 'admin/admin_dashboard_screen.dart';
@@ -193,6 +194,17 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     } on PlatformException {
       if (mounted) _showSnack('Biometric authentication not available.');
     }
+  }
+
+  /// "Forgot password?": asks for the email, starting from what is already
+  /// typed here when that is one, and has the server send a reset link.
+  void _forgotPassword() {
+    final typed = _identifierController.text.trim();
+    showForgotPasswordSheet(
+      context,
+      initialEmail: typed.contains('@') ? typed : '',
+      send: _authService.sendPasswordResetLink,
+    );
   }
 
   @override
@@ -477,7 +489,8 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                                 child: Align(
                                 alignment: Alignment.centerRight,
                                 child: TextButton(
-                                  onPressed: () {},
+                                  key: const Key('login-forgot-password'),
+                                  onPressed: _forgotPassword,
                                   style: TextButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                                     minimumSize: Size.zero,

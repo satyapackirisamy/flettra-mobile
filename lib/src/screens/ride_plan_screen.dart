@@ -10,6 +10,7 @@ import '../widgets/confirm_action_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/plan_day_edit_sheet.dart';
 import '../widgets/settle/pill_button.dart';
+import '../services/usage_data.dart';
 
 /// What the rider did with the plan on "Your plan".
 class PlanReview {
@@ -59,6 +60,12 @@ class RidePlanScreen extends StatefulWidget {
 }
 
 class _RidePlanScreenState extends State<RidePlanScreen> {
+  @override
+  void initState() {
+    super.initState();
+    UsageData.instance.screen(UsageScreen.ridePlan);
+  }
+
   /// The plan on screen: what "Use this plan" hands back.
   late RidePlan _plan = widget.plan;
   late int? _remaining = widget.remaining;

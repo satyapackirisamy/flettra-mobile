@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flettra_mobile/src/screens/ride_search_screen.dart';
+import 'package:flettra_mobile/src/services/rides_changed.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/widgets/ride_row.dart';
 
@@ -115,6 +116,24 @@ void main() {
 
     expect(find.text('Best match · Leaving from'), findsNothing);
     expect(find.byType(RideRow), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a ride deleted while the search is open leaves the results',
+      (tester) async {
+    await _pump(tester, AppTheme.light);
+    await _type(tester, 'pondicherry');
+    expect(find.textContaining('Pondicherry'), findsWidgets);
+
+    // Its own page deleted it, or the server said it is gone.
+    notifyRideGone('other');
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Nothing for “pondicherry”'), findsOneWidget);
+    expect(rideIsGone('other'), isTrue);
+    // The rides that are still there are untouched.
+    await _type(tester, 'gokarna');
+    expect(find.textContaining('Gokarna'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

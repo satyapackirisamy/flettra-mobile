@@ -13,6 +13,7 @@ import '../widgets/confirm_action_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/settle/pill_button.dart';
 import '../widgets/skeleton.dart';
+import '../services/usage_data.dart';
 
 /// A ride's shared packing list, for the riders on it.
 ///
@@ -75,6 +76,7 @@ class _PackingListScreenState extends State<PackingListScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.packingList);
     _list = widget.initial;
     _load();
   }

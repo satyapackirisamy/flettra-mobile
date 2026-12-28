@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'usage_data.dart';
+
 /// The signed-in session as it is stored on the device, and the one place that
 /// is allowed to end it.
 ///
@@ -30,6 +32,8 @@ class Session {
     await _storage.delete(key: accessKey);
     await _storage.delete(key: refreshKey);
     await _storage.delete(key: userIdKey);
+    // Usage data stops with the session: nothing is counted signed out.
+    UsageData.instance.signedOut();
   }
 
   /// Ends a session the server has refused, and tells the app.

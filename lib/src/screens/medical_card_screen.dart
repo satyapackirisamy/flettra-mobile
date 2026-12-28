@@ -10,6 +10,7 @@ import '../widgets/account/account_sheets.dart';
 import '../widgets/motion.dart';
 import '../widgets/settle/pill_button.dart';
 import '../widgets/skeleton.dart';
+import '../services/usage_data.dart';
 
 /// Settings > Medical card: what the riders with you should know if something
 /// goes wrong. Blood group, three short lines, the emergency contact, and a
@@ -60,6 +61,7 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.medicalCard);
     _load();
   }
 

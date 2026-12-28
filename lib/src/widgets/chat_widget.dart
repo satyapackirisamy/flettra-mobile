@@ -6,6 +6,7 @@ import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 import '../services/api_live.dart';
+import '../services/api_polls.dart';
 import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
@@ -14,12 +15,16 @@ import 'package:intl/intl.dart';
 import '../screens/rider_profile_screen.dart';
 import '../utils/chat_merge.dart';
 import '../utils/chat_outbox.dart';
+import '../utils/chat_poll.dart';
+import '../utils/api_errors.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/mentions.dart';
 import '../utils/user_display.dart';
 import 'chat_composer.dart';
 import 'chat_message_body.dart';
 import 'chat_photo.dart';
+import 'chat_poll_card.dart';
+import 'chat_poll_sheets.dart';
 import 'mention_text.dart';
 import 'motion.dart';
 
@@ -53,6 +58,14 @@ class _ChatWidgetState extends State<ChatWidget> {
   /// How long a held message waits for the connection before it is handed
   /// back.
   static const _outboxPatience = Duration(seconds: 12);
+
+  /// Polls as they stand now, by poll id: a vote made here, or one that came
+  /// over the socket, since the history was fetched. A poll not in here is
+  /// as its message has it.
+  final Map<String, ChatPoll> _polls = {};
+
+  /// Polls with a vote of this rider's on its way to the server.
+  final Set<String> _voting = {};
 
   /// Messages added while the chat is open (sent here or received), which
   /// rise in when they first show. Taken out as each one plays.
@@ -144,6 +157,7 @@ class _ChatWidgetState extends State<ChatWidget> {
     // Listen once, join on every connect. Adding the listener inside
     // onConnect would add another on each reconnect and show a message once
     // per reconnect.
+    if (_hasPolls) _socket!.on('pollUpdated', _onPollUpdated);
     if (widget.rideId != null) {
       _socket!.on('rideMessage', _onMsg);
     } else if (widget.groupId != null) {
@@ -183,10 +197,14 @@ class _ChatWidgetState extends State<ChatWidget> {
             : <dynamic>[];
         // Someone reading older messages stays where they are.
         final stick = _messages.isEmpty || _atBottom;
-        setState(() => _messages = [
-              ...mergeChatHistory(history, _messages),
-              ...pendingStillWaiting(_messages, history),
-            ]);
+        setState(() {
+          _messages = [
+            ...mergeChatHistory(history, _messages),
+            ...pendingStillWaiting(_messages, history),
+          ];
+          // The history has every poll as it stands now.
+          _polls.clear();
+        });
         if (stick) _scrollToBottom();
       }
     } catch (_) {}
@@ -311,13 +329,81 @@ class _ChatWidgetState extends State<ChatWidget> {
     }
   }
 
+  // ─── Polls ───────────────────────────────────────────────────────────────
+
+  /// Polls belong to ride and circle chats; a chat between two has none.
+  bool get _hasPolls => widget.rideId != null || widget.groupId != null;
+
+  /// The poll of [message] as it stands now, or null when it has none (an
+  /// ordinary message, or a poll this app cannot read, which shows as text).
+  ChatPoll? _pollOf(dynamic message) {
+    final poll = ChatPoll.ofMessage(message);
+    return poll == null ? null : _polls[poll.id] ?? poll;
+  }
+
+  /// A vote, or the poll was closed: the server sends it as this rider sees it.
+  void _onPollUpdated(dynamic data) {
+    if (!mounted) return;
+    final poll = ChatPoll.fromJson(data);
+    // A vote of this rider's that is on its way is answered by its own call.
+    if (poll == null || _voting.contains(poll.id)) return;
+    setState(() => _polls[poll.id] = poll);
+  }
+
+  Future<void> _askPoll() async {
+    final message = await showAskPollSheet(
+      context,
+      send: (draft) => _apiService.askPoll(
+        rideId: widget.rideId,
+        groupId: widget.groupId,
+        question: draft.question,
+        answers: draft.answers,
+        multiple: draft.multiple,
+      ),
+    );
+    // Already in the chat when the socket was quicker than the answer.
+    if (message != null) _onMsg(message);
+  }
+
+  /// The rider tapped an answer. It shows at once, and goes back if the
+  /// server refuses it.
+  Future<void> _votePoll(ChatPoll poll, String optionId) async {
+    if (poll.closed || !_voting.add(poll.id)) return;
+    final picked = poll.afterTap(optionId);
+    setState(() => _polls[poll.id] = poll.withMyVote(picked));
+    try {
+      final saved = await _apiService.votePoll(poll.id, picked);
+      if (mounted) setState(() => _polls[poll.id] = saved);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _polls[poll.id] = poll);
+      showError(context, serverMessage(e, fallback: 'Could not save your answer. Please try again.'));
+      // It may have closed, or changed, since this chat last heard.
+      _fetchHistory();
+    } finally {
+      _voting.remove(poll.id);
+    }
+  }
+
+  void _seeVoters(ChatPoll poll) {
+    showPollVotersSheet(
+      context,
+      poll: poll,
+      load: () => _apiService.pollVoters(poll.id),
+      close: () async {
+        final closed = await _apiService.closePoll(poll.id);
+        if (mounted) setState(() => _polls[poll.id] = closed);
+      },
+    );
+  }
+
   // ─── Photos ──────────────────────────────────────────────────────────────
 
   /// Picks a photo and sends it, with whatever is in the box as its caption.
   /// It shows at once as a sending bubble, and stays there with a way to
   /// retry if it cannot be sent.
   Future<void> _addPhoto() async {
-    final picked = await pickChatPhoto(context);
+    final picked = await pickChatPhoto(context, onAskPoll: _hasPolls ? _askPoll : null);
     if (picked == null || !mounted) return;
     final caption = _msgCtrl.text.trim();
     final mentions = _hasMentions ? _msgCtrl.mentions : const <Mention>[];
@@ -445,6 +531,7 @@ class _ChatWidgetState extends State<ChatWidget> {
           controller: _msgCtrl,
           onSend: _sendMessage,
           onAddPhoto: _addPhoto,
+          addTooltip: _hasPolls ? 'Add a photo or a poll' : 'Add a photo',
           loadMentionCandidates: _hasMentions ? _loadPeople : null,
         ),
       ],
@@ -564,6 +651,7 @@ class _ChatWidgetState extends State<ChatWidget> {
     final isMe       = senderId == _userId;
     final pending    = msg['_pending'] == true;
     final isPhoto    = isImageMessage(msg);
+    final poll       = _pollOf(msg);
 
     String timeStr = '';
     DateTime? sentAt;
@@ -647,6 +735,31 @@ class _ChatWidgetState extends State<ChatWidget> {
       ),
     );
 
+    // A poll is a card of its own, not words in a coloured bubble, and wider:
+    // its answers need the room.
+    final screenWidth = MediaQuery.of(context).size.width;
+    final Widget shown = poll == null
+        ? bubble
+        : SizedBox(
+            width: screenWidth * 0.8,
+            child: Column(
+              crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ChatPollCard(
+                  poll: poll,
+                  onVote: (optionId) => _votePoll(poll, optionId),
+                  onSeeVoters: () => _seeVoters(poll),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.xxs, 3, AppSpacing.xxs, 0),
+                  child: Text(timeStr,
+                      style: AppTypography.caption.copyWith(color: c.ink3, fontWeight: FontWeight.w500)),
+                ),
+              ],
+            ),
+          );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -687,7 +800,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                     : const SizedBox(width: 38),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                    maxWidth: MediaQuery.of(context).size.width * 0.72),
+                    maxWidth: screenWidth * (poll == null ? 0.72 : 0.8)),
                 child: Column(
                   crossAxisAlignment:
                       isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
@@ -705,7 +818,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                         ),
                       ),
                     // A photo shows its own sending state on the picture.
-                    Opacity(opacity: pending && !isPhoto ? 0.6 : 1, child: bubble),
+                    Opacity(opacity: pending && !isPhoto ? 0.6 : 1, child: shown),
                   ],
                 ),
               ),

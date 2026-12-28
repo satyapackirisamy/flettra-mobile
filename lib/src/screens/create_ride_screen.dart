@@ -26,6 +26,7 @@ import '../widgets/ride_cover.dart';
 import '../widgets/ride_form_parts.dart';
 import '../widgets/meeting_point_field.dart';
 import '../widgets/route_picker.dart';
+import '../services/usage_data.dart';
 
 // Values mirror backend ride.enums.ts
 enum TransportMode {
@@ -152,6 +153,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.createRide);
     // No cover until the rider picks one. A ride without one is drawn with
     // the placeholder, never with a stock photograph of somewhere else.
     _coverImageController.text = widget.initialImage ?? '';

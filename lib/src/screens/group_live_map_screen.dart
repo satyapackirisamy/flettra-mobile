@@ -49,6 +49,7 @@ import '../utils/user_display.dart';
 import '../utils/map_view_pref.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/motion.dart';
+import '../services/usage_data.dart';
 
 /// The group's live map: everyone's position on the ride, places nearby, the
 /// rider's own sharing switch, SOS, and a word when someone drops back.
@@ -1154,6 +1155,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.liveMap);
     GroupLiveMapScreen._open.add(this);
     // Only one map at a time: the floating window stays away while this is up.
     _session.blockFloat(this);

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../config.dart';
 import 'session.dart';
+import 'usage_data.dart';
 import '../utils/api_errors.dart';
 import '../utils/jwt_expiry.dart';
 import '../widgets/network_image_widget.dart' as img_helper;
@@ -98,6 +99,9 @@ class ApiService {
       },
       onResponse: (response, handler) {
         response.data = _unwrap(response.data);
+        // Usage data: counts the action this call stands for, if it is one.
+        final asked = response.requestOptions;
+        UsageData.instance.requestDone(asked.method, asked.path, asked.data);
         return handler.next(response);
       },
       onError: (DioException e, handler) async {
@@ -197,6 +201,7 @@ class ApiService {
       if (access is! String || access.isEmpty) return _Renewal.failed;
 
       await storage.write(key: Session.accessKey, value: access);
+      UsageData.instance.tokenSaved(access);
       final rotated = payload['refresh_token'];
       if (rotated is String && rotated.isNotEmpty) {
         await storage.write(key: Session.refreshKey, value: rotated);

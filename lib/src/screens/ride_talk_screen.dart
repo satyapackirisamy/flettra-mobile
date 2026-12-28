@@ -13,6 +13,7 @@ import '../widgets/motion.dart';
 import '../widgets/ride_talk/talk_button.dart';
 import '../widgets/ride_talk/talk_level_bars.dart';
 import '../widgets/ride_talk/talking_ring.dart';
+import '../services/usage_data.dart';
 
 /// Ride talk: push-to-talk between the riders of a ride in progress.
 ///
@@ -44,6 +45,7 @@ class _RideTalkScreenState extends State<RideTalkScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.rideTalk);
     _lastMine = _talk.mine;
     _lastSent = _talk.sentCount;
     _talk.addListener(_onTalk);

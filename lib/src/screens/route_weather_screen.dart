@@ -16,6 +16,7 @@ import '../widgets/motion.dart';
 import '../widgets/ride/ride_page_parts.dart';
 import '../widgets/ride/route_weather_parts.dart';
 import '../widgets/skeleton.dart';
+import '../services/usage_data.dart';
 
 /// Opens "Weather on your route" for a ride.
 ///
@@ -76,6 +77,7 @@ class _RouteWeatherScreenState extends State<RouteWeatherScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.routeWeather);
     _weather = widget.initial;
     // What the ride page handed over shows at once and is freshened quietly:
     // the page may have been open a while.

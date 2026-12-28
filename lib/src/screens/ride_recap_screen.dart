@@ -17,6 +17,7 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/recap/recap_route.dart';
 import 'photo_viewer_screen.dart';
 import 'route_film_screen.dart';
+import '../services/usage_data.dart';
 
 /// Opens the recap of a finished ride.
 ///
@@ -66,6 +67,7 @@ class _RideRecapScreenState extends State<RideRecapScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.rideRecap);
     _load();
   }
 

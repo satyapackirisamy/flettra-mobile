@@ -8,6 +8,7 @@ import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
 import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
+import '../services/usage_data.dart';
 
 /// The tour a new rider sees once, right after their first sign-in: four
 /// pages, each a picture, a small dark card to try, a two-line headline and a
@@ -118,6 +119,12 @@ const List<_Step> _steps = [
 ];
 
 class _WelcomeTourState extends State<WelcomeTour> {
+  @override
+  void initState() {
+    super.initState();
+    UsageData.instance.screen(UsageScreen.welcomeTour);
+  }
+
   final PageController _pages = PageController();
   int _page = 0;
   bool _busy = false;

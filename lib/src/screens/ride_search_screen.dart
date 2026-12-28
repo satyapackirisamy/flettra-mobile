@@ -16,6 +16,8 @@ import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
 import 'destination_detail_screen.dart';
 import 'ride_details_screen.dart';
+import '../services/rides_changed.dart';
+import '../services/usage_data.dart';
 
 /// Which results the search is showing.
 enum _Tab { all, from, to, places }
@@ -55,6 +57,25 @@ class RideSearchScreen extends StatefulWidget {
 }
 
 class _RideSearchScreenState extends State<RideSearchScreen> {
+  @override
+  void initState() {
+    super.initState();
+    UsageData.instance.screen(UsageScreen.rideSearch);
+    ridesChanged.addListener(_onRidesChanged);
+  }
+
+  /// The rides came from the home screen when the search opened. One that
+  /// was deleted since (from its own page, opened from here) leaves the
+  /// results, rather than sit there and open a page for a ride that is gone.
+  List<dynamic> get _rides => [
+        for (final ride in widget.rides)
+          if (!(ride is Map && rideIsGone(ride['id']))) ride,
+      ];
+
+  void _onRidesChanged() {
+    if (mounted) setState(() {});
+  }
+
   final _field = TextEditingController();
   final _focus = FocusNode();
   String _query = '';
@@ -62,6 +83,7 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
 
   @override
   void dispose() {
+    ridesChanged.removeListener(_onRidesChanged);
     _field.dispose();
     _focus.dispose();
     super.dispose();
@@ -124,7 +146,7 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final hits = searchRides(widget.rides, _query);
+    final hits = searchRides(_rides, _query);
     final places = _placesFor(_query);
     final searching = _query.trim().isNotEmpty;
 
@@ -386,7 +408,7 @@ class _RideSearchScreenState extends State<RideSearchScreen> {
   Widget _ideas(FlettraColors c) {
     List<MapEntry<String, int>> top(String key) {
       final counts = <String, int>{};
-      for (final ride in widget.rides) {
+      for (final ride in _rides) {
         if (ride is! Map || rideIsOver(ride)) continue;
         final city = cityOf('${ride[key] ?? ''}');
         if (city.isNotEmpty) counts[city] = (counts[city] ?? 0) + 1;

@@ -6,6 +6,7 @@ import 'src/app.dart';
 import 'src/services/api_service.dart';
 import 'src/services/push_service.dart';
 import 'src/services/session.dart';
+import 'src/services/usage_data.dart';
 import 'src/theme/theme_controller.dart';
 
 Future<void> main() async {
@@ -20,6 +21,10 @@ Future<void> main() async {
   await Session.clearIfFreshInstall();
 
   await themeController.load();
+
+  // Usage data: reads the rider's choice and starts counting only if it
+  // should. Not awaited: the first screen does not wait for it.
+  unawaited(UsageData.instance.start());
 
   // Firebase has to be up before anything touches messaging. A failure here
   // only switches push off; the app starts regardless.

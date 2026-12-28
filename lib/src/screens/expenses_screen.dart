@@ -12,6 +12,7 @@ import '../widgets/skeleton.dart';
 import '../widgets/voice_expense_sheet.dart';
 import 'expense_analytics_screen.dart';
 import 'settle_up_screen.dart';
+import '../services/usage_data.dart';
 
 /// A trip's shared expenses: what was spent, who paid, and who pays whom to
 /// settle up.
@@ -61,6 +62,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.expenses);
     _load();
   }
 

@@ -28,6 +28,7 @@ import 'chat_screen.dart';
 import 'leaderboard_screen.dart';
 import 'post_detail_screen.dart';
 import 'ride_details_screen.dart';
+import '../services/usage_data.dart';
 
 /// Another rider's page: who they are, what they post, the rides they host and
 /// their numbers.
@@ -107,6 +108,7 @@ class _RiderProfileScreenState extends State<RiderProfileScreen>
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.riderProfile);
     // Made here, not on first use: a page that never shows its tabs (a rider
     // who is gone) must still have something to dispose.
     _tabs = TabController(length: 4, vsync: this);

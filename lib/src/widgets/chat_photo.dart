@@ -15,6 +15,12 @@ import 'network_image_widget.dart';
 /// The largest photo the server takes.
 const int chatPhotoMaxBytes = 5 * 1024 * 1024;
 
+/// The poll row of a chat's "+" sheet.
+const String chatAskPollLabel = 'Ask a poll';
+
+/// What the "+" sheet answers with when the poll row was picked.
+const Object _askPoll = 'ask-poll';
+
 /// A photo picked for a chat, read and ready to upload.
 class PickedChatPhoto {
   const PickedChatPhoto(this.file, this.bytes);
@@ -29,9 +35,14 @@ class PickedChatPhoto {
 /// photo under the upload limit; one that is still too large is turned away
 /// here with a message rather than failing at the server. Null when nothing
 /// was picked, including when access was refused (which says so).
+///
+/// With [onAskPoll], as in a ride's or a circle's chat, the same sheet also
+/// offers "Ask a poll"; picking it closes the sheet, calls [onAskPoll] and
+/// answers null here, as no photo was picked.
 Future<PickedChatPhoto?> pickChatPhoto(BuildContext context,
-    {ImagePicker? picker}) async {
-  final source = await showModalBottomSheet<ImageSource>(
+    {ImagePicker? picker, VoidCallback? onAskPoll}) async {
+  // An [ImageSource], or [_askPoll] for the poll row.
+  final choice = await showModalBottomSheet<Object>(
     context: context,
     builder: (sheet) {
       final c = sheet.c;
@@ -51,11 +62,35 @@ Future<PickedChatPhoto?> pickChatPhoto(BuildContext context,
                   style: AppTypography.body.copyWith(color: c.ink)),
               onTap: () => Navigator.pop(sheet, ImageSource.camera),
             ),
+            if (onAskPoll != null)
+              ListTile(
+                key: const Key('chat-add-poll'),
+                leading: Icon(Icons.poll_outlined, color: c.ink2),
+                title: Text(chatAskPollLabel,
+                    style: AppTypography.body.copyWith(color: c.ink)),
+                trailing: ExcludeSemantics(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs, vertical: 2),
+                    decoration: BoxDecoration(
+                        color: c.highlight, borderRadius: AppRadius.pillR),
+                    child: Text('New',
+                        style: AppTypography.caption.copyWith(
+                            color: c.onHighlight, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                onTap: () => Navigator.pop(sheet, _askPoll),
+              ),
           ],
         ),
       );
     },
   );
+  if (choice == _askPoll) {
+    onAskPoll?.call();
+    return null;
+  }
+  final source = choice is ImageSource ? choice : null;
   if (source == null || !context.mounted) return null;
 
   XFile? file;

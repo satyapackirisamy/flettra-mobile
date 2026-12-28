@@ -9,7 +9,7 @@ import '../theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../utils/share_sheet.dart';
-import 'package:dio/dio.dart' show Options;
+import 'package:dio/dio.dart' show DioException, Options;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../services/api_live.dart';
@@ -68,6 +68,7 @@ import 'ride_recap_screen.dart';
 import 'medical_card_screen.dart';
 import '../widgets/medical/rider_medical_card_sheet.dart';
 import '../widgets/packing/packing_entry.dart';
+import '../services/usage_data.dart';
 
 class RideDetailsScreen extends StatefulWidget {
   final String rideId;
@@ -213,6 +214,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.rideDetails);
     final preview = widget.preview;
     _preview = preview == null ? null : Map<String, dynamic>.from(preview);
     _scroll.addListener(() {
@@ -512,6 +514,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           // If the endpoint fails, keep existing state
         }
       }
+    } on DioException catch (e) {
+      debugPrint('Error fetching ride details: $e');
+      // The server says there is no such ride (for this viewer).
+      if (e.response?.statusCode == 404) _rideGone();
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
     } finally {
@@ -522,6 +528,36 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       } else {
         _retryForChat();
       }
+    }
+  }
+
+  /// The host's own delete is on its way: the page is closed by that, not by
+  /// the "ride is gone" the server announces meanwhile.
+  bool _removing = false;
+  bool _goneHandled = false;
+
+  /// The ride was deleted, or is no longer the viewer's to see, and this page
+  /// is showing a copy of it: the card it was opened from, or what it loaded
+  /// earlier. A copy looks alive and does nothing, so the page closes, says
+  /// why, and the lists read again.
+  ///
+  /// Opened with nothing to show (a notification or a link), the page says
+  /// "Ride not found" by itself and stays.
+  void _rideGone() {
+    if (!mounted || _removing || _goneHandled) return;
+    if (_ride == null && _preview == null) return;
+    _goneHandled = true;
+    notifyRideGone(widget.rideId);
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop();
+      showError(context, 'This ride is no longer available.');
+    } else {
+      // Something is open on top (the edit page, a sheet): leave that alone
+      // and take only this page out from under it.
+      navigator.removeRoute(route);
     }
   }
 
@@ -895,8 +931,23 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
           ),
         );
         if (confirmed == true) {
-          await _apiService.deleteRide(widget.rideId);
-          notifyRidesChanged();
+          _removing = true;
+          try {
+            await _apiService.deleteRide(widget.rideId);
+          } on DioException catch (e) {
+            _removing = false;
+            // Already deleted, from another phone or a moment ago: the page
+            // was a copy. Close it the same way.
+            if (e.response?.statusCode == 404) {
+              _rideGone();
+              return false;
+            }
+            rethrow;
+          } catch (_) {
+            _removing = false;
+            rethrow;
+          }
+          notifyRideGone(widget.rideId);
           if (mounted) {
             Navigator.pop(context);
             showSuccess(context, 'Ride deleted');
@@ -1284,7 +1335,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       color: c.surfaceRaised,
       onSelected: (value) async {
         // Opened from a card, the menu is there before the ride has loaded.
-        if (_ride == null) return;
+        // Say so rather than do nothing: a menu that ignores a tap reads as
+        // a frozen app.
+        if (_ride == null) {
+          showError(context,
+              "This ride hasn't loaded yet. Check your connection and try again.");
+          return;
+        }
         if (value == 'edit') {
           final result = await Navigator.push(context, fadeThroughRoute(EditRideScreen(ride: _ride!)));
           if (result == true) _fetchRideDetails();

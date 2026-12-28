@@ -8,6 +8,7 @@ import '../widgets/avatar.dart';
 import '../widgets/location_picker_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
+import '../services/usage_data.dart';
 
 class CreatePostScreen extends StatefulWidget {
   final Map<String, dynamic>? currentUser;
@@ -31,6 +32,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.createPost);
     if (widget.currentUser != null) {
       _profile = widget.currentUser;
     } else {

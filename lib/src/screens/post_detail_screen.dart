@@ -26,6 +26,7 @@ import '../widgets/post_options.dart';
 import '../widgets/skeleton.dart';
 import 'photo_viewer_screen.dart';
 import 'rider_profile_screen.dart';
+import '../services/usage_data.dart';
 
 /// One post, opened: all of its text, its photos, and its comments.
 ///
@@ -86,6 +87,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.postDetail);
     _post = widget.post;
     _typeahead.addListener(_onSuggestions);
     AuthService().getCurrentUserId().then((id) {

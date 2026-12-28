@@ -24,6 +24,7 @@ import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
 import '../widgets/skeleton.dart';
 import 'rider_profile_screen.dart';
+import '../services/usage_data.dart';
 
 class ChatScreen extends StatefulWidget {
   final Map<String, dynamic> buddy;
@@ -83,6 +84,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    UsageData.instance.screen(UsageScreen.chat);
     _markRideChatRead();
     // The floating live map would cover the send button.
     LiveRideSession.instance.blockFloat(this);

@@ -5,6 +5,7 @@ import '../theme/flettra_colors.dart';
 import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
 import '../widgets/garage/papers_source.dart';
+import '../services/usage_data.dart';
 
 /// The rider's own Garage as a page of its own, opened from the side menu
 /// and from a paper reminder. The same list the You page shows as a tab,
@@ -25,6 +26,12 @@ class GarageScreen extends StatefulWidget {
 }
 
 class _GarageScreenState extends State<GarageScreen> {
+  @override
+  void initState() {
+    super.initState();
+    UsageData.instance.screen(UsageScreen.garage);
+  }
+
   late final GarageSource _source = widget.source ?? GarageSource.mine();
   late final PapersSource? _papers =
       widget.papers ?? (widget.source == null ? PapersSource.mine() : null);
