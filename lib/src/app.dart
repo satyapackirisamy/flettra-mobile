@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'screens/login_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/main_screen.dart';
+import 'screens/must_update_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
 import 'services/api_service.dart';
+import 'services/app_update.dart';
 import 'services/auth_service.dart';
 import 'services/deep_link_service.dart';
 import 'services/push_service.dart';
@@ -37,7 +39,11 @@ class _FlettraAppState extends State<FlettraApp> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: ApiService.warmUp);
+    _lifecycle = AppLifecycleListener(onResume: () {
+      ApiService.warmUp();
+      // A new version may have come out while the app was away.
+      unawaited(AppUpdate.instance.check(force: false));
+    });
     DeepLinkService.instance
       ..attach(_navigatorKey)
       ..start();
@@ -98,7 +104,9 @@ class _FlettraAppState extends State<FlettraApp> {
             child: MediaQuery.withClampedTextScaling(
               minScaleFactor: AppTypography.minScale,
               maxScaleFactor: AppTypography.maxScale,
-              child: child ?? const SizedBox.shrink(),
+              // Over every screen, signed in or not, while this install is
+              // too old to carry on.
+              child: UpdateGate(child: child ?? const SizedBox.shrink()),
             ),
           );
         },
