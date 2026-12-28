@@ -1,7 +1,8 @@
-Car trips, and three new things for group rides.
+Polls in chat, car trips, and new things for group rides.
 
-• Car trips: say how many cars and people are going. Others can ask for seats, or come in their own car.
+• Polls: ask your group a question in chat and see who is in.
+• Car trips: say how many cars and people are going. Others can ask for seats.
 • Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map.
-• Medical card: add your blood group, allergies and medicines, and choose to show them to riders with you.
-• Packing list: see who brings the puncture kit, and tick off your own gear.
-• A check before a ride is started or cancelled.
+• Medical card and a shared packing list for every ride.
+• Change your password in Settings, or reset a forgotten one from the sign-in page.
+• Fixes for deleted rides and the AI planner.
