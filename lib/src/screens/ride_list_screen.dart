@@ -30,6 +30,7 @@ import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/sliding_segments.dart';
+import '../widgets/update_card.dart';
 import 'all_rides_screen.dart';
 import 'notifications_screen.dart';
 import 'destination_detail_screen.dart';
@@ -433,6 +434,8 @@ class RideListScreenState extends State<RideListScreen> {
                 children: [
                   _buildGreeting(),
                   _buildHeadline(),
+                  // A newer Flettra is in the store; takes no room otherwise.
+                  const UpdateCard(),
                   _buildSearchBar(),
                   _buildFilterPills(),
                   if (_isLoading)
