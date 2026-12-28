@@ -1,8 +1,8 @@
-Polls in chat, car trips, and new things for group rides.
+Polls in chat, car trips, and a note on Home when a new version is ready.
 
+• Update card: Home tells you when a newer Flettra is in the store.
 • Polls: ask your group a question in chat and see who is in.
 • Car trips: say how many cars and people are going. Others can ask for seats.
-• Quick signals: tap Fuel stop, Regroup, Break, Slow down, All good or Need help on the live map.
+• Quick signals on the live map: Fuel stop, Regroup, Break, Slow down, All good, Need help.
 • Medical card and a shared packing list for every ride.
-• Change your password in Settings, or reset a forgotten one from the sign-in page.
-• Fixes for deleted rides and the AI planner.
+• Change your password in Settings.
