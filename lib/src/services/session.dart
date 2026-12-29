@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'offline_outbox.dart';
+import 'offline_rides.dart';
 import 'usage_data.dart';
 
 /// The signed-in session as it is stored on the device, and the one place that
@@ -34,6 +36,15 @@ class Session {
     await _storage.delete(key: userIdKey);
     // Usage data stops with the session: nothing is counted signed out.
     UsageData.instance.signedOut();
+    // Rides saved for offline belong to whoever was signed in.
+    if (OfflineRides.active) {
+      try {
+        await OfflineRides.instance.clear();
+        await OfflineOutbox.instance.clear();
+      } catch (_) {
+        // Never keep someone signed in because a folder would not empty.
+      }
+    }
   }
 
   /// Ends a session the server has refused, and tells the app.

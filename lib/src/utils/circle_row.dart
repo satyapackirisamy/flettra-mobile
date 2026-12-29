@@ -32,7 +32,7 @@ class CircleRow {
       final members = circleMemberCount(g);
       return CircleRow(
         id: (g['id'] ?? '').toString(),
-        name: name.isEmpty ? 'Circle' : name,
+        name: name.isEmpty ? 'Club' : name,
         initial: initial,
         preview: description.isNotEmpty
             ? description
@@ -47,7 +47,7 @@ class CircleRow {
     if (last is! Map) {
       return CircleRow(
         id: (g['id'] ?? '').toString(),
-        name: name.isEmpty ? 'Circle' : name,
+        name: name.isEmpty ? 'Club' : name,
         initial: initial,
         preview: 'No messages yet',
         muted: true,
@@ -72,7 +72,7 @@ class CircleRow {
     }
     return CircleRow(
       id: (g['id'] ?? '').toString(),
-      name: name.isEmpty ? 'Circle' : name,
+      name: name.isEmpty ? 'Club' : name,
       initial: initial,
       preview: preview,
       muted: false,

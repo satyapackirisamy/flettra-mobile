@@ -54,6 +54,13 @@ class CreateRideScreen extends StatefulWidget {
   final String? initialDestination;
   final String? initialImage;
 
+  /// Set when the ride is planned from a club's page: it is saved against
+  /// the club and listed on its Rides tab. Only the club's members may.
+  final String? clubId;
+
+  /// The club's name, for the line that says the ride is for the club.
+  final String? clubName;
+
   /// Where "Plan it for me" asks for plans. Tests pass their own.
   final PlannerApi plannerApi;
 
@@ -65,6 +72,8 @@ class CreateRideScreen extends StatefulWidget {
     this.selectedMembers,
     this.initialDestination,
     this.initialImage,
+    this.clubId,
+    this.clubName,
     this.plannerApi = const PlannerApi(),
     this.routeFetcher = const RouteFetcher(),
   });
@@ -337,7 +346,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
     if (_visibility == RideVisibility.solo &&
         _currentSelectedMembers.isNotEmpty) {
       showError(context,
-          'A ride just for you cannot have other riders. Remove them or pick My circle.');
+          'A ride just for you cannot have other riders. Remove them or pick Buddies and clubs.');
       return false;
     }
 
@@ -370,6 +379,7 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
         },
         'genderPreference': _genderPreference.value,
         'visibility': _visibility.apiValue,
+        if (widget.clubId != null) 'groupId': widget.clubId,
         'duration': _days,
         // "Plan it for me" writes the itinerary; the server is not asked for
         // a second one.
@@ -493,10 +503,25 @@ class _CreateRideScreenState extends State<CreateRideScreen> {
           onPressed: () => Navigator.pop(context),
           icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: c.ink),
         ),
-        title: Text(
-          'New ride',
-          style: AppTypography.title.copyWith(color: c.ink),
-        ),
+        title: (widget.clubName ?? '').trim().isEmpty
+            ? Text(
+                'New ride',
+                style: AppTypography.title.copyWith(color: c.ink),
+              )
+            // Planned from a club's page: say which club it is for.
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('New ride',
+                      style: AppTypography.title.copyWith(color: c.ink)),
+                  Text(
+                    'For ${widget.clubName!.trim()}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.footnote.copyWith(color: c.ink2),
+                  ),
+                ],
+              ),
       ),
       // Pinned, and under the keyboard while one is open: the form keeps the
       // room and the button is back as soon as the keyboard goes.

@@ -5,6 +5,7 @@ import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../theme/app_typography.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
+import '../services/offline_outbox.dart';
 import '../services/api_live.dart';
 import '../services/api_polls.dart';
 import '../services/api_service.dart';
@@ -291,19 +292,29 @@ class _ChatWidgetState extends State<ChatWidget> {
   /// The connection did not come back in time. Words go back into the box
   /// and a photo is marked so it can be tried again; nothing looks sent that
   /// was not.
-  void _giveUpOnOutbox() {
+  Future<void> _giveUpOnOutbox() async {
     _outboxTimeout = null;
     if (!mounted || _outbox.isEmpty) return;
     final unsent = _outbox.takeAll();
-    final words = [
+    final texts = [
       for (final h in unsent)
-        if (h.photo == null) '${h.fields['content']}',
+        if (h.photo == null) h.fields,
     ];
     setState(() {
       for (final h in unsent) {
         h.photo?['_failed'] = true;
       }
     });
+    // A ride saved for offline keeps the words on the phone and sends them
+    // once the server can be reached, whether or not this chat is open then.
+    final kept = await OfflineOutbox.instance.holdRideChat(widget.rideId, texts);
+    if (!mounted) return;
+    if (kept) {
+      showSuccess(context,
+          "No signal. Your message goes out when you're back online.");
+      return;
+    }
+    final words = [for (final t in texts) '${t['content']}'];
     if (words.isNotEmpty && _msgCtrl.text.trim().isEmpty) {
       _msgCtrl.text = words.join('\n');
     }

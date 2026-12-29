@@ -18,6 +18,8 @@ import '../services/api_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/my_gender.dart';
+import '../services/offline_ride_saver.dart';
+import '../services/offline_rides.dart';
 import '../services/ride_talk.dart';
 import '../services/rides_changed.dart';
 import '../services/session.dart';
@@ -67,6 +69,8 @@ import 'expenses_screen.dart';
 import 'ride_recap_screen.dart';
 import 'medical_card_screen.dart';
 import '../widgets/medical/rider_medical_card_sheet.dart';
+import '../widgets/offline/offline_notices.dart';
+import '../widgets/offline/saved_for_offline.dart';
 import '../widgets/packing/packing_entry.dart';
 import '../services/usage_data.dart';
 
@@ -225,7 +229,21 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     _live.restoreFloat(widget.rideId);
     WidgetsBinding.instance.addObserver(this);
     myGender.addListener(_onMyGenderChanged);
+    _savedShowing = OfflineRides.instance.serving.value != null;
+    OfflineRides.instance.serving.addListener(_onServing);
     _loadInitialData();
+  }
+
+  /// A saved copy of the ride was on screen at the last look.
+  bool _savedShowing = false;
+
+  /// The server answers again after a spell without it: the saved copy on
+  /// screen is replaced with the ride as it stands now.
+  void _onServing() {
+    final saved = OfflineRides.instance.serving.value != null;
+    final back = _savedShowing && !saved;
+    _savedShowing = saved;
+    if (back && mounted && _ride != null) _reloadRide();
   }
 
   /// My answer changed somewhere else (another ride page, Edit profile, the
@@ -256,6 +274,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     _chatRetry?.cancel();
     _live.removeListener(_tieToLive);
     myGender.removeListener(_onMyGenderChanged);
+    OfflineRides.instance.serving.removeListener(_onServing);
     WidgetsBinding.instance.removeObserver(this);
     _live.unblockFloat(this);
     _chatSocket?.socket.emit('leaveRideLive', widget.rideId);
@@ -414,7 +433,30 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     } catch (_) {}
   }
 
+  /// A ride kept on the phone is on screen at once, whatever the signal;
+  /// the server's answer replaces it when it comes.
+  Future<void> _showSavedFirst() async {
+    if (!OfflineRides.active) return;
+    final saved =
+        await OfflineRides.instance.saved('/rides/${widget.rideId}');
+    final ride = saved?.data;
+    if (ride is! Map<String, dynamic> || !mounted || _ride != null) return;
+    // Who is signed in decides what the page shows of it.
+    var me = _userId ?? _live.myId;
+    if (me == null) {
+      try {
+        me = await const FlutterSecureStorage().read(key: Session.userIdKey);
+      } catch (_) {}
+    }
+    if (!mounted || _ride != null) return;
+    setState(() {
+      _userId ??= me;
+      _ride = ride;
+    });
+  }
+
   Future<void> _loadInitialData() async {
+    await _showSavedFirst();
     // The ride must still load if the profile request fails.
     try {
       final user = await _authService.getUser();
@@ -489,6 +531,17 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       _tieToLive();
       if (inRide) _watchChat();
       if (inRide && !_medicalCardsAsked) unawaited(_loadMedicalCards());
+      // Offline rides: a ride I am on is kept on the phone. An answer that
+      // is itself the phone's copy changes nothing.
+      if (ride is Map<String, dynamic> &&
+          _userId != null &&
+          response.extra[ApiService.savedAtKey] == null) {
+        if (inRide) {
+          unawaited(OfflineRideSaver.opened(widget.rideId, ride));
+        } else {
+          unawaited(OfflineRides.instance.forget(widget.rideId));
+        }
+      }
 
       if ('${ride['status'] ?? ''}'.toLowerCase() == 'completed') {
         await _fetchMyRatings();
@@ -517,7 +570,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     } on DioException catch (e) {
       debugPrint('Error fetching ride details: $e');
       // The server says there is no such ride (for this viewer).
-      if (e.response?.statusCode == 404) _rideGone();
+      if (e.response?.statusCode == 404) {
+        unawaited(OfflineRides.instance.forget(widget.rideId));
+        _rideGone();
+      }
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
     } finally {
@@ -1414,6 +1470,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 const SizedBox(height: AppSpacing.sm),
                 _rejectedBanner(ride),
               ],
+              // No signal, or what waited on the phone just went out.
+              if (inRide)
+                const OfflineNotices(
+                    padding: EdgeInsets.only(top: AppSpacing.sm)),
               const SizedBox(height: AppSpacing.xs),
               _factChips(ride, inRide: inRide),
               _sections(
@@ -1430,6 +1490,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                       ],
                       // Hidden until the list answers; loads after first paint.
                       _packingEntry(ride),
+                      _offlineEntry(ride),
                     ] else if (rideYouLeft(ride)) ...[
                       const SizedBox(height: AppSpacing.sm),
                       _leftRideRow(),
@@ -2169,6 +2230,18 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
     );
   }
 
+  /// The "Saved for offline" card, for riders on a ride that is not over.
+  /// Hidden until the ride is on the phone.
+  Widget _offlineEntry(Map<String, dynamic> ride) {
+    if (rideIsOver(ride)) return const SizedBox.shrink();
+    final halts = ride['waypoints'];
+    return SavedForOfflineCard(
+      key: const ValueKey('ride-offline'),
+      rideId: widget.rideId,
+      halts: halts is List ? halts.length : null,
+    );
+  }
+
   List<Widget> _whoIsComing({required bool isHost}) {
     // A ride just for you: nobody is coming, and nobody to ask.
     if (_isSolo) return const [];
@@ -2621,6 +2694,9 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                 _rejectedBanner(ride),
                 const SizedBox(height: AppSpacing.sm),
               ],
+              // No signal, or what waited on the phone just went out.
+              const OfflineNotices(
+                  padding: EdgeInsets.only(bottom: AppSpacing.sm)),
               Text(
                 rideTitle(ride),
                 style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
@@ -2682,6 +2758,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
                     const SizedBox(height: AppSpacing.sm),
                     _tiles(),
                     if (isHost || _isMember) _packingEntry(ride),
+                    if (isHost || _isMember) _offlineEntry(ride),
                     RideWeatherEntry(
                         key: const ValueKey('ride-weather'),
                         rideId: widget.rideId,

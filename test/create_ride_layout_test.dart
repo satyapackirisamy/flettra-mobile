@@ -412,13 +412,13 @@ void main() {
 
       await tester.tap(find.text('Who can join'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('My circle'));
+      await tester.tap(find.text('Buddies and clubs'));
       await tester.tap(find.text('Women only'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
-      expect(find.text('My circle · Women only'), findsOneWidget);
+      expect(find.text('Buddies and clubs · Women only'), findsOneWidget);
     });
   });
 

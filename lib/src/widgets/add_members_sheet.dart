@@ -29,6 +29,7 @@ Future<AddMembersResult?> showAddMembersSheet(
   required Set<String> memberIds,
   required Set<String> pendingIds,
   required bool isAdmin,
+  bool chatGroup = false,
 }) {
   return showModalBottomSheet<AddMembersResult>(
     context: context,
@@ -38,6 +39,7 @@ Future<AddMembersResult?> showAddMembersSheet(
       memberIds: memberIds,
       pendingIds: pendingIds,
       isAdmin: isAdmin,
+      chatGroup: chatGroup,
     ),
   );
 }
@@ -48,7 +50,12 @@ class _AddMembers extends StatefulWidget {
     required this.memberIds,
     required this.pendingIds,
     required this.isAdmin,
+    this.chatGroup = false,
   });
+
+  /// True when adding to a chat group, where a buddy is in at once whoever
+  /// adds them and the wording says "group".
+  final bool chatGroup;
 
   final String groupId;
   final Set<String> memberIds;
@@ -152,10 +159,10 @@ class _AddMembersState extends State<_AddMembers> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text('Add from your buddies', style: AppTypography.title.copyWith(color: c.ink)),
-                if (!widget.isAdmin) ...[
+                if (!widget.isAdmin && !widget.chatGroup) ...[
                   const SizedBox(height: AppSpacing.xxs),
                   Text(
-                    'The circle admin approves riders you add.',
+                    "The club's admins approve riders you add.",
                     style: AppTypography.callout.copyWith(color: c.ink2),
                   ),
                 ],
@@ -203,7 +210,7 @@ class _AddMembersState extends State<_AddMembers> {
       );
     }
     if (_buddies.isEmpty) {
-      return const _Note(text: 'You have no buddies yet. Add riders as buddies first, then bring them into the circle.');
+      return const _Note(text: 'You have no buddies yet. Add riders as buddies first, then bring them in.');
     }
     if (shown.isEmpty) {
       return const _Note(text: 'No buddy by that name.');
@@ -224,7 +231,7 @@ class _AddMembersState extends State<_AddMembers> {
         return Semantics(
           button: !fixed,
           checked: fixed ? null : picked,
-          label: fixed ? '$name, ${inCircle ? 'already in the circle' : 'waiting for the admin'}' : name,
+          label: fixed ? '$name, ${inCircle ? (widget.chatGroup ? 'already in the group' : 'already in the club') : 'waiting for an admin'}' : name,
           excludeSemantics: true,
           child: Pressable(
             onTap: fixed

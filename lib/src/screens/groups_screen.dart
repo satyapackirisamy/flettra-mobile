@@ -9,20 +9,21 @@ import '../services/live_socket.dart';
 import '../theme/app_spacing.dart';
 import '../theme/flettra_colors.dart';
 import '../utils/chat_time.dart';
+import '../utils/chat_group.dart';
 import '../utils/circle_row.dart';
 import '../utils/snackbar_helper.dart';
-import '../widgets/group_chat_page.dart';
 import 'group_details_screen.dart';
 import 'notifications_screen.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/messages_button.dart';
 import '../widgets/motion.dart';
 import '../widgets/unread_badge.dart';
 
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key, this.embedded = false, this.onUnreadCircles});
 
-  /// True when shown as a tab of CommunityScreen, which supplies the title
-  /// and the notification bell.
+  /// True when shown inside another page that supplies the title and the
+  /// notification bell.
   final bool embedded;
 
   /// Reports how many messages are unread across the rider's circles, for
@@ -97,7 +98,8 @@ class _GroupsScreenState extends State<GroupsScreen>
     try {
       final res = await _api.getMyGroups();
       if (!mounted) return;
-      setState(() => _myGroups = (res.data as List?) ?? []);
+      // Chat groups come in the same answer; they live in Messages.
+      setState(() => _myGroups = clubsOnly(res.data));
       _reportUnread();
     } catch (_) {}
   }
@@ -111,7 +113,7 @@ class _GroupsScreenState extends State<GroupsScreen>
       final results = await Future.wait([_api.getMyGroups(), _api.getGroups()]);
       if (mounted) {
         setState(() {
-          _myGroups = (results[0].data as List?) ?? [];
+          _myGroups = clubsOnly(results[0].data);
           final all = (results[1].data as List?) ?? [];
           final myIds = _myGroups.map((g) => g['id']).toSet();
           _allGroups = all.where((g) => !myIds.contains(g['id'])).toList();
@@ -148,32 +150,20 @@ class _GroupsScreenState extends State<GroupsScreen>
         .then((_) => _loadGroups());
   }
 
-  /// A circle of the rider's own opens straight into its chat, as a group
-  /// does in a messaging app; its page is one tap away in the chat's header.
-  Future<void> _openChat(dynamic g) async {
+  /// A club of the rider's own opens on its page, Posts first. Its chat is
+  /// the Chat tab there, which carries the row's unread count until opened.
+  Future<void> _openClub(dynamic g) async {
     final id = g['id']?.toString() ?? '';
     if (id.isEmpty) return;
-    final left = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
-      GroupChatPage.route(id,
-          name: g['name']?.toString(), circleBelow: false),
+      fadeThroughRoute(GroupDetailsScreen(
+        groupId: id,
+        unreadChat: g is Map ? circleUnread(g) : 0,
+      )),
     );
-    if (!mounted) return;
-    if (left == true) {
-      _loadGroups(showSkeleton: false);
-      return;
-    }
-    // Opening the chat read it: the count goes at once, before the server
-    // has answered. The marker is moved again here, and waited for, so the
-    // reload cannot arrive ahead of it with the old count.
-    if (g is Map && circleUnread(g) > 0) {
-      setState(() => g['unreadCount'] = 0);
-      _reportUnread();
-    }
-    try {
-      await _api.markGroupChatRead(id);
-    } catch (_) {}
-    if (mounted) _reloadMine();
+    // The chat may have been read there, and the rider may have left.
+    if (mounted) _loadGroups(showSkeleton: false);
   }
 
   void _createGroup() {
@@ -202,11 +192,11 @@ class _GroupsScreenState extends State<GroupsScreen>
                 children: [
                   Container(padding: EdgeInsets.all(10), decoration: BoxDecoration(color: context.c.brandWash, borderRadius: BorderRadius.circular(14)), child: Icon(Icons.group_add_rounded, color: context.c.brand, size: 22)),
                   const SizedBox(width: 14),
-                  Text('New Group', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
+                  Text('New club', style: AppTypography.dmSans(fontSize: 20, fontWeight: FontWeight.w800)),
                 ],
               ),
               const SizedBox(height: 20),
-              _formField(nameCtrl, 'Group name', Icons.groups_rounded),
+              _formField(nameCtrl, 'Club name', Icons.groups_rounded),
               const SizedBox(height: 12),
               _formField(descCtrl, 'Description (optional)', Icons.description_rounded, maxLines: 3),
               const SizedBox(height: 16),
@@ -217,7 +207,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                   children: [
                     Icon(Icons.lock_outline_rounded, size: 18, color: context.c.ink3),
                     const SizedBox(width: 12),
-                    Expanded(child: Text('Private Group', style: AppTypography.dmSans(fontWeight: FontWeight.w700))),
+                    Expanded(child: Text('Private club', style: AppTypography.dmSans(fontWeight: FontWeight.w700))),
                     Switch(value: isPrivate, onChanged: (v) => setSheetState(() => isPrivate = v), activeColor: context.c.brand),
                   ],
                 ),
@@ -231,10 +221,10 @@ class _GroupsScreenState extends State<GroupsScreen>
                     try {
                       await _api.createGroup({'name': nameCtrl.text.trim(), 'description': descCtrl.text.trim(), 'isPrivate': isPrivate});
                       if (ctx.mounted) Navigator.pop(ctx);
-                      if (mounted) showSuccess(context, 'Group created!');
+                      if (mounted) showSuccess(context, 'Club created');
                       _loadGroups();
                     } catch (_) {
-                      if (ctx.mounted) showError(ctx, 'Failed to create group');
+                      if (ctx.mounted) showError(ctx, "Couldn't create the club. Try again.");
                     }
                   },
                   style: ElevatedButton.styleFrom(
@@ -244,7 +234,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     elevation: 0,
                   ),
-                  child: Text('Create Group', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
+                  child: Text('Create club', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 15)),
                 ),
               ),
             ],
@@ -292,7 +282,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                     if (!widget.embedded) _buildHeader(),
                     _buildSearchAndCreate(),
                     if (_filteredMyGroups.isNotEmpty) ...[
-                      _sectionLabel('Your circles', '${_filteredMyGroups.length}'),
+                      _sectionLabel('Your clubs', '${_filteredMyGroups.length}'),
                       _buildMyGroupsList(),
                     ] else if (_search.isEmpty)
                       _buildEmptyMyGroups(),
@@ -312,7 +302,8 @@ class _GroupsScreenState extends State<GroupsScreen>
   /// One word for one thing. This screen previously called the same object a
   /// "Club" in the title and button, a "Group" in the section header, and the
   /// tab bar said "Circles" — three names for one concept on one screen.
-  /// The product calls them Circles, so they are Circles everywhere.
+  /// The product now calls them Clubs, so they are Clubs everywhere a rider
+  /// reads. (Code and the server still say group and circle.)
   Widget _buildHeader() {
     final c = context.c;
     return SliverToBoxAdapter(
@@ -322,9 +313,10 @@ class _GroupsScreenState extends State<GroupsScreen>
         child: Row(
           children: [
             Expanded(
-              child: Text('Circles',
+              child: Text('Clubs',
                   style: AppTypography.display.copyWith(color: c.ink)),
             ),
+            const MessagesButton(),
             IconButton(
               onPressed: () async {
                 await Navigator.push(context,
@@ -375,7 +367,7 @@ class _GroupsScreenState extends State<GroupsScreen>
           style: AppTypography.body.copyWith(color: c.ink),
           decoration: InputDecoration(
             isDense: true,
-            hintText: 'Search circles',
+            hintText: 'Search clubs',
             hintStyle: AppTypography.body.copyWith(color: c.ink3),
             prefixIcon: Icon(Icons.search_rounded, color: c.ink3, size: 18),
             prefixIconConstraints:
@@ -448,7 +440,7 @@ class _GroupsScreenState extends State<GroupsScreen>
           : '${row.name}. ${row.preview}. $when',
       excludeSemantics: true,
       child: InkWell(
-        onTap: () => _openChat(g),
+        onTap: () => _openClub(g),
         child: Container(
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md, vertical: AppSpacing.sm),
@@ -549,7 +541,7 @@ class _GroupsScreenState extends State<GroupsScreen>
               child: Icon(Icons.groups_rounded, size: 26, color: c.brand),
             ),
             const SizedBox(height: AppSpacing.sm),
-            Text("You're not in a circle yet",
+            Text("You're not in a club yet",
                 style: AppTypography.heading.copyWith(color: c.ink)),
             const SizedBox(height: AppSpacing.xxs),
             Text('Join one below, or start your own from the + button.',
@@ -610,7 +602,7 @@ class _GroupsScreenState extends State<GroupsScreen>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Text(g['name'] ?? 'Group', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14, color: context.c.ink), maxLines: 2, overflow: TextOverflow.ellipsis),
+                    Text(g['name'] ?? 'Club', style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 14, color: context.c.ink), maxLines: 2, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 4),
                     Text(g['description'] ?? '', style: AppTypography.dmSans(color: context.c.ink2, fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis),
                     const Spacer(),

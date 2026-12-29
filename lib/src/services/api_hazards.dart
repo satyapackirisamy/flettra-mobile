@@ -1,5 +1,8 @@
+import '../utils/api_errors.dart';
 import '../utils/road_hazard.dart';
 import 'api_service.dart';
+import 'offline_outbox.dart';
+import 'offline_rides.dart';
 
 /// What reporting a hazard came to: the report, and whether it was one
 /// already on the map that this became a confirmation of.
@@ -73,6 +76,38 @@ extension HazardsApi on ApiService {
   }
 }
 
+/// Queues a hazard report for a ride saved for offline and answers the pin
+/// the map shows meanwhile. Null when the ride is not saved.
+Future<RoadHazard?> reportWhileOffline({
+  required String rideId,
+  required HazardKind kind,
+  required double lat,
+  required double lng,
+  String? note,
+  DateTime? now,
+}) async {
+  if (!await OfflineRides.instance.isKept(rideId)) return null;
+  final at = now ?? DateTime.now();
+  final text = note?.trim() ?? '';
+  final id = await OfflineOutbox.instance.add(
+    OutboxKind.hazard,
+    rideId,
+    {'kind': kind.wire, 'lat': lat, 'lng': lng, if (text.isNotEmpty) 'note': text},
+    now: at,
+  );
+  return RoadHazard(
+    id: '${OfflineOutbox.waitingPrefix}$id',
+    kind: kind,
+    lat: lat,
+    lng: lng,
+    note: text.isEmpty ? null : text,
+    reporterName: 'You',
+    mine: true,
+    createdAt: at,
+    expiresAt: at.add(const Duration(hours: 2)),
+  );
+}
+
 /// The hazard calls a ride's map makes, so a test can stand in for them.
 class HazardApi {
   const HazardApi({
@@ -99,9 +134,20 @@ class HazardApi {
 
   static final HazardApi real = HazardApi(
     along: (rideId) => ApiService().rideHazards(rideId),
-    report: ({required kind, required lat, required lng, note, rideId}) =>
-        ApiService().reportHazard(
-            kind: kind, lat: lat, lng: lng, note: note, rideId: rideId),
+    report: ({required kind, required lat, required lng, note, rideId}) async {
+      try {
+        return await ApiService().reportHazard(
+            kind: kind, lat: lat, lng: lng, note: note, rideId: rideId);
+      } catch (e) {
+        // No signal on a ride saved for offline: the report waits on the
+        // phone, pinned where it was marked, and goes out later.
+        if (!isServerUnreachable(e) || rideId == null) rethrow;
+        final waiting = await reportWhileOffline(
+            rideId: rideId, kind: kind, lat: lat, lng: lng, note: note);
+        if (waiting == null) rethrow;
+        return (hazard: waiting, merged: false);
+      }
+    },
     confirm: (id) => ApiService().confirmHazard(id),
     clear: (id) => ApiService().clearHazard(id),
     remove: (id) => ApiService().removeHazard(id),

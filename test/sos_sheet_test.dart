@@ -139,6 +139,19 @@ void main() {
         isNot(contains('maps.google.com')));
   });
 
+  testWidgets('with no signal it says so at once and points to 112',
+      (tester) async {
+    final calls = _Calls()
+      ..failWith = DioException.connectionError(
+          requestOptions: RequestOptions(path: '/rides/ride-1/sos'),
+          reason: 'no network');
+    await show(tester, calls.actions(contact: _anitha));
+    await hold(tester, const Duration(milliseconds: 2100));
+    expect(find.text('No signal, so the SOS did not go out. Call 112.'),
+        findsOneWidget);
+    expect(find.text('Call 112'), findsOneWidget);
+  });
+
   testWidgets('a failure says so and still offers 112 and the text',
       (tester) async {
     final calls = _Calls()..failWith = Exception('offline');

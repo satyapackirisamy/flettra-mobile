@@ -69,34 +69,53 @@ Future<void> _goTo(WidgetTester tester, String line) async {
 
 void main() {
   group('the features tour', () {
-    testWidgets('has five pages: an opening and one for each new thing',
+    testWidgets('has six pages: an opening and one for each new thing',
         (tester) async {
       await _open(tester);
-      expect(find.text('Four new things'), findsOneWidget);
-      expect(find.text('for your next trip.'), findsOneWidget);
-      expect(find.text('Car trips'), findsOneWidget);
-      expect(find.text('Quick signals'), findsOneWidget);
-      expect(find.text('Medical card'), findsOneWidget);
-      expect(find.text('Packing list'), findsOneWidget);
+      expect(FeaturesTour.pageCount, 6);
+      expect(find.text('Six new things'), findsOneWidget);
+      expect(find.text('to ride with.'), findsOneWidget);
+      expect(find.text('Clubs'), findsOneWidget);
+      expect(find.text('Offline rides'), findsOneWidget);
+      expect(find.text('Messages and groups'), findsOneWidget);
+      expect(find.text('Polls in chat'), findsOneWidget);
+      expect(find.text('Change password'), findsOneWidget);
+      expect(find.text('Update reminders'), findsOneWidget);
 
       await _next(tester);
-      expect(find.text('Going by car?'), findsOneWidget);
-      expect(find.text('Plan it here.'), findsOneWidget);
-      expect(find.text('Chennai to Munnar'), findsOneWidget);
+      expect(find.text('Circles are now'), findsOneWidget);
+      expect(find.text('Clubs.'), findsOneWidget);
+      expect(find.text('Nilgiri Riders'), findsOneWidget);
 
       await _next(tester);
-      expect(find.text('Say it with'), findsOneWidget);
-      expect(find.text('Arjun: Fuel stop'), findsOneWidget);
+      expect(find.text('No signal?'), findsOneWidget);
+      expect(find.text('Your ride still opens.'), findsOneWidget);
+      expect(find.text('Saved for offline'), findsOneWidget);
 
       await _next(tester);
-      expect(find.text('Your medical card,'), findsOneWidget);
-      expect(find.text('Show to riders on my rides'), findsOneWidget);
+      expect(find.text('All your chats,'), findsOneWidget);
+      expect(find.text('one tap away.'), findsOneWidget);
 
       await _next(tester);
-      expect(find.text('Who brings the'), findsOneWidget);
-      expect(find.text('puncture kit?'), findsOneWidget);
+      expect(find.text('Ask the group,'), findsOneWidget);
+      expect(find.text('Anybody up for the Yelagiri ride?'), findsOneWidget);
+
+      await _next(tester);
+      expect(find.text('Your password,'), findsOneWidget);
+      expect(find.text('in your hands.'), findsOneWidget);
+      expect(find.text('Update available'), findsOneWidget);
       expect(find.text('Got it'), findsOneWidget);
       expect(find.text('Next'), findsNothing);
+    });
+
+    testWidgets('names nothing from the tour before it', (tester) async {
+      await _open(tester);
+      for (var i = 0; i < FeaturesTour.pageCount; i++) {
+        for (final old in ['Car trips', 'Quick signals', 'Packing list']) {
+          expect(find.text(old), findsNothing, reason: 'page ${i + 1}');
+        }
+        if (i < FeaturesTour.pageCount - 1) await _next(tester);
+      }
     });
 
     testWidgets('is a page of its own that fills the screen', (tester) async {
@@ -122,13 +141,13 @@ void main() {
       await _open(tester, mode: ThemeMode.light);
       expect(_ground(tester), FlettraColors.light.surfaceSunken);
       final lightWords =
-          tester.widget<Text>(find.text('Four new things')).style!.color;
+          tester.widget<Text>(find.text('Six new things')).style!.color;
       expect(lightWords, FlettraColors.light.ink);
 
       await _open(tester, mode: ThemeMode.dark);
       expect(_ground(tester), FlettraColors.dark.surfaceSunken);
       final darkWords =
-          tester.widget<Text>(find.text('Four new things')).style!.color;
+          tester.widget<Text>(find.text('Six new things')).style!.color;
       expect(darkWords, FlettraColors.dark.ink);
       expect(darkWords, isNot(lightWords));
     });
@@ -147,7 +166,7 @@ void main() {
         final c = mode == ThemeMode.dark
             ? FlettraColors.dark
             : FlettraColors.light;
-        final marked = find.text('for your next trip.');
+        final marked = find.text('to ride with.');
         expect(tester.widget<Text>(marked).style!.color, c.onHighlight);
         final stroke = tester.widget<DecoratedBox>(find
             .ancestor(of: marked, matching: find.byType(DecoratedBox))
@@ -156,52 +175,111 @@ void main() {
       });
     }
 
-    testWidgets('accepting the group fills the sample car trip',
+    testWidgets('the club sample opens on Posts and answers its tabs',
         (tester) async {
       await _open(tester);
-      await _goTo(tester, 'Going by car?');
-      expect(find.text('9 going'), findsOneWidget);
-      expect(find.text('3 open seats'), findsOneWidget);
-      expect(find.text('Needs 3 seats'), findsOneWidget);
+      await _goTo(tester, 'Circles are now');
+      expect(find.text('Kotagiri this Sunday?'), findsOneWidget);
+      expect(find.text('Meera · Admin, pinned'), findsOneWidget);
 
-      await tester.tap(find.text('Accept'));
+      await tester.tap(find.byKey(const ValueKey('tour-tab-Rides')));
       await tester.pumpAndSettle();
-      expect(find.text('12 going'), findsOneWidget);
-      expect(find.text('Full'), findsOneWidget);
-      expect(find.text('Joined'), findsOneWidget);
-      expect(find.text('3 open seats'), findsNothing);
+      expect(find.text('Kotagiri loop'), findsOneWidget);
+      expect(find.text('Kotagiri this Sunday?'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('tour-tab-Chat')));
+      await tester.pumpAndSettle();
+      expect(find.text('Parking is behind the bakery'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('tour-tab-Members')));
+      await tester.pumpAndSettle();
+      expect(find.text('Arjun · Owner'), findsOneWidget);
+    });
+
+    testWidgets('liking the sample post counts it, and keeps it on a swipe',
+        (tester) async {
+      await _open(tester);
+      await _goTo(tester, 'Circles are now');
+      expect(find.text('6'), findsOneWidget);
+      await tester.tap(find.text('Kotagiri this Sunday?'));
+      await tester.pumpAndSettle();
+      expect(find.text('7'), findsOneWidget);
+      expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
 
       // It keeps its answer when the rider swipes away and back.
       await _next(tester);
       await tester.drag(find.byType(PageView), const Offset(300, 0));
       await tester.pumpAndSettle();
-      expect(find.text('12 going'), findsOneWidget);
+      expect(find.text('7'), findsOneWidget);
     });
 
-    testWidgets('tapping a signal shows it in the sample banner',
+    testWidgets('with signal back, the waiting message is sent',
         (tester) async {
       await _open(tester);
-      await _goTo(tester, 'Say it with');
-      await tester.tap(find.text('Regroup'));
+      await _goTo(tester, 'No signal?');
+      expect(find.text('Waiting to send'), findsOneWidget);
+      expect(find.text('Sent'), findsNothing);
+
+      await tester.tap(find.text('No signal'));
       await tester.pumpAndSettle();
-      expect(find.text('Arjun: Regroup'), findsOneWidget);
-      expect(find.text('Arjun: Fuel stop'), findsNothing);
+      expect(find.text('Sent'), findsOneWidget);
+      expect(find.text('Waiting to send'), findsNothing);
+
+      await tester.tap(find.text('No signal'));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting to send'), findsOneWidget);
     });
 
-    testWidgets('the packing sample answers a claim and a tick',
+    testWidgets('the messages sample opens on Groups and shows both lists',
         (tester) async {
       await _open(tester);
-      await _goTo(tester, 'Who brings the');
-      expect(find.text('4 of 6'), findsOneWidget);
-      expect(find.text('2 of 6'), findsOneWidget);
+      await _goTo(tester, 'All your chats,');
+      expect(find.text('Sunday breakfast gang'), findsOneWidget);
+      expect(find.text('Arjun'), findsNothing);
 
-      await tester.tap(find.text("I'll bring it"));
+      await tester.tap(find.byKey(const ValueKey('tour-tab-Messages')));
       await tester.pumpAndSettle();
-      expect(find.text('You bring it'), findsOneWidget);
+      expect(find.text('Arjun'), findsOneWidget);
+      expect(find.text('Sunday breakfast gang'), findsNothing);
 
-      await tester.tap(find.text('Rain gear'));
+      await tester.tap(find.byKey(const ValueKey('tour-tab-Groups')));
       await tester.pumpAndSettle();
-      expect(find.text('3 of 6'), findsOneWidget);
+      expect(find.text('Sunday breakfast gang'), findsOneWidget);
+    });
+
+    testWidgets('a vote in the sample poll is counted, moved and taken back',
+        (tester) async {
+      await _open(tester);
+      await _goTo(tester, 'Ask the group,');
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+
+      await tester.tap(find.text("I'm in"));
+      await tester.pumpAndSettle();
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+
+      await tester.tap(find.text('I have other plans'));
+      await tester.pumpAndSettle();
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(find.text('I have other plans'));
+      await tester.pumpAndSettle();
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('the last page says where the password and the update are',
+        (tester) async {
+      await _open(tester);
+      await _goTo(tester, 'Your password,');
+      expect(find.text('You, Settings'), findsOneWidget);
+      expect(find.text('Change password'), findsOneWidget);
+      expect(find.textContaining('"Forgot password?" on the sign-in page'),
+          findsOneWidget);
+      expect(find.text('On the Rides page'), findsOneWidget);
+      expect(find.text('A newer Flettra is in the store'), findsOneWidget);
     });
 
     testWidgets('a screen reader gets Skip and each feature as its own item',
@@ -209,11 +287,15 @@ void main() {
       final handle = tester.ensureSemantics();
       await _open(tester);
       expect(find.bySemanticsLabel('Skip'), findsOneWidget);
-      expect(find.bySemanticsLabel('Car trips. Cars, people and open seats'),
+      expect(find.bySemanticsLabel('Clubs. Posts, rides and chat'),
           findsOneWidget);
-      expect(find.bySemanticsLabel('Quick signals. One tap on the live map'),
+      expect(find.bySemanticsLabel('Offline rides. Open with no signal'),
           findsOneWidget);
-      expect(find.bySemanticsLabel('Four new things for your next trip.'),
+      expect(
+          find.bySemanticsLabel(
+              'Update reminders. Know when a new version is out'),
+          findsOneWidget);
+      expect(find.bySemanticsLabel('Six new things to ride with.'),
           findsOneWidget);
       handle.dispose();
     });
@@ -222,21 +304,50 @@ void main() {
         (tester) async {
       final handle = tester.ensureSemantics();
       await _open(tester);
-      await _goTo(tester, 'Going by car?');
-      final accept =
-          find.bySemanticsLabel('Priya and 2 more need 3 seats. Accept');
-      expect(accept, findsOneWidget);
-      expect(tester.getSemantics(accept).rect.height, lessThan(120));
+      await _goTo(tester, 'Circles are now');
+      final like =
+          find.bySemanticsLabel('Kabir: Kotagiri this Sunday? 6 likes. Like');
+      expect(like, findsOneWidget);
+      expect(tester.getSemantics(like).rect.height, lessThan(120));
+      for (final tab in ['Posts', 'Rides', 'Chat', 'Members']) {
+        expect(find.bySemanticsLabel(tab), findsOneWidget);
+      }
 
-      await _goTo(tester, 'Your medical card,');
-      final share = find.bySemanticsLabel('Show to riders on my rides');
-      expect(tester.getSemantics(share).rect.height, lessThan(120));
+      await _goTo(tester, 'No signal?');
+      final signal = find.bySemanticsLabel('No signal');
+      expect(signal, findsOneWidget);
+      expect(tester.getSemantics(signal).rect.height, lessThan(120));
+      expect(
+          find.bySemanticsLabel(
+              'Your message: Fuel at Udumalpet, last pump. Waiting to send'),
+          findsOneWidget);
 
-      await _goTo(tester, 'Who brings the');
-      final claim = find.bySemanticsLabel("First aid kit. I'll bring it");
-      expect(tester.getSemantics(claim).rect.height, lessThan(120));
+      await _goTo(tester, 'All your chats,');
+      expect(find.bySemanticsLabel('Groups, 1 unread'), findsOneWidget);
+      expect(find.bySemanticsLabel('Messages, 1 unread'), findsOneWidget);
+
+      await _goTo(tester, 'Ask the group,');
+      final vote = find.bySemanticsLabel("I'm in, 3 votes");
+      expect(vote, findsOneWidget);
+      expect(tester.getSemantics(vote).rect.height, lessThan(120));
+      expect(find.bySemanticsLabel('I have other plans, 1 vote'),
+          findsOneWidget);
       handle.dispose();
     });
+
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('every tappable sample is at least 40 high (${mode.name})',
+          (tester) async {
+        await _open(tester, mode: mode);
+        await _goTo(tester, 'Circles are now');
+        for (final tab in ['Posts', 'Rides', 'Chat', 'Members']) {
+          expect(
+              tester.getSize(find.byKey(ValueKey('tour-tab-$tab'))).height,
+              greaterThanOrEqualTo(40));
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('Skip leaves from any page', (tester) async {
       await _open(tester);
@@ -249,7 +360,7 @@ void main() {
 
     testWidgets('Got it on the last page closes it', (tester) async {
       await _open(tester);
-      await _goTo(tester, 'Who brings the');
+      await _goTo(tester, 'Your password,');
       await tester.tap(find.text('Got it'));
       await tester.pumpAndSettle();
       expect(find.byType(FeaturesTour), findsNothing);

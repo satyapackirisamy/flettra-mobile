@@ -26,7 +26,7 @@ extension NotificationFilterLabel on NotificationFilter {
         NotificationFilter.rides =>
           'Requests, reminders and updates for your rides show up here.',
         NotificationFilter.social =>
-          'Buddy requests, comments and circle news show up here.',
+          'Buddy requests, comments and club news show up here.',
       };
 }
 
@@ -58,7 +58,8 @@ NotificationKind notificationKind(Map<dynamic, dynamic> n) {
     return NotificationKind.social;
   }
   final target = notificationTarget(n);
-  if (target?.destination == NotificationDestination.circle) {
+  if (target?.destination == NotificationDestination.circle ||
+      target?.destination == NotificationDestination.chatGroup) {
     return NotificationKind.social;
   }
 

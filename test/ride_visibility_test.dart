@@ -269,7 +269,7 @@ void main() {
       await open(tester, _ride(visibility: 'solo'));
       await tester.tap(find.descendant(
           of: find.byKey(const ValueKey('edit-visibility')),
-          matching: find.text('My circle')));
+          matching: find.text('Buddies and clubs')));
       await tester.pumpAndSettle();
       expect(find.text(RideVisibility.circle.explanation), findsOneWidget);
       final sent = await save(tester);

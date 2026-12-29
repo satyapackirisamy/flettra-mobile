@@ -6,13 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:flettra_mobile/src/screens/community_screen.dart';
+import 'package:flettra_mobile/src/screens/group_details_screen.dart';
 import 'package:flettra_mobile/src/screens/groups_screen.dart';
 import 'package:flettra_mobile/src/services/api_service.dart';
 import 'package:flettra_mobile/src/theme/app_theme.dart';
 import 'package:flettra_mobile/src/utils/chat_time.dart';
 import 'package:flettra_mobile/src/utils/circle_row.dart';
 import 'package:flettra_mobile/src/widgets/group_chat_page.dart';
+import 'package:flettra_mobile/src/widgets/sliding_segments.dart';
 import 'package:flettra_mobile/src/widgets/unread_badge.dart';
 
 const _sentAt = '2026-03-02T10:15:00.000Z';
@@ -58,7 +59,7 @@ Map<String, dynamic> _message({
       'createdAt': _sentAt,
     };
 
-/// Answers what the Community page, the Circles list and a circle's chat ask
+/// Answers what the Clubs list and a club's chat ask
 /// for, each answer inside `{success, data}` as the server sends it.
 class _FakeServer implements HttpClientAdapter {
   _FakeServer(this.myGroups);
@@ -80,6 +81,7 @@ class _FakeServer implements HttpClientAdapter {
     if (path == '/chat/conversations') return _ok(const []);
     if (path == '/users/profile') return _ok({'id': 'me', 'name': 'Me'});
     if (path.startsWith('/chat/group/')) return _ok(const []);
+    if (path.startsWith('/timeline/group/')) return _ok({'posts': const [], 'page': 1});
     if (path == '/groups/c1') {
       return _ok({
         'id': 'c1',
@@ -219,7 +221,7 @@ void main() {
       await show(tester, server, circles());
 
       final when = chatListTime(DateTime.parse(_sentAt));
-      expect(find.text('Your circles'), findsOneWidget);
+      expect(find.text('Your clubs'), findsOneWidget);
       expect(find.text('Nilgiri Riders'), findsOneWidget);
       expect(find.text('Priya: See you at the toll'), findsOneWidget);
       expect(find.text('You: Done'), findsOneWidget);
@@ -243,7 +245,7 @@ void main() {
       expect(y1 < y2 && y2 < y4, isTrue);
     });
 
-    testWidgets('a tap opens the chat titled with the circle and reads it',
+    testWidgets('a tap opens the club on Posts, with the unread count on Chat',
         (tester) async {
       final server = _FakeServer([
         _circle('c1', 'Nilgiri Riders', unread: 3, last: _message()),
@@ -253,26 +255,45 @@ void main() {
       await tester.tap(find.text('Nilgiri Riders'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(GroupChatPage), findsOneWidget);
-      final page = tester.widget<GroupChatPage>(find.byType(GroupChatPage));
+      // The club's page, on Posts, and not its chat.
+      expect(find.byType(GroupChatPage), findsNothing);
+      expect(find.byType(GroupDetailsScreen), findsOneWidget);
+      final page =
+          tester.widget<GroupDetailsScreen>(find.byType(GroupDetailsScreen));
       expect(page.groupId, 'c1');
-      expect(page.name, 'Nilgiri Riders');
-      expect(page.circleBelow, isFalse);
-      expect(find.widgetWithText(AppBar, 'Nilgiri Riders'), findsOneWidget);
-      expect(find.byTooltip('Circle info'), findsOneWidget);
-      expect(server.calls, contains('POST /groups/c1/chat/read'));
+      expect(page.initialTab, ClubTab.posts);
+      expect(page.chatBelow, isFalse);
+      expect(find.text('Open club · 2 members'), findsOneWidget);
+      expect(server.calls, contains('GET /timeline/group/c1'));
+      // Nothing is read until the chat is looked at.
+      expect(server.calls, isNot(contains('POST /groups/c1/chat/read')));
 
-      // Back on the list the count is gone at once.
+      // The Chat tab says what is waiting there.
+      final chatTab = find.byKey(SlidingSegments.segmentKey(ClubTab.chat));
+      final count = find.descendant(
+          of: find.byType(SlidingSegments<ClubTab>), matching: find.text('3'));
+      expect(count, findsOneWidget);
+      expect(find.bySemanticsLabel('Chat, 3 unread'), findsOneWidget);
+
+      // Opening it reads the chat, here on the page, and the count goes.
+      await tester.tap(chatTab);
+      await tester.pumpAndSettle();
+      expect(find.byType(GroupChatPage), findsNothing);
+      expect(server.calls, contains('POST /groups/c1/chat/read'));
+      expect(count, findsNothing);
+      expect(find.bySemanticsLabel('Chat, 3 unread'), findsNothing);
+
+      // Back on the list the count is gone too.
       server.myGroups = [
         _circle('c1', 'Nilgiri Riders', last: _message()),
       ];
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.byType(GroupChatPage), findsNothing);
+      expect(find.byType(GroupDetailsScreen), findsNothing);
       expect(find.byType(UnreadBadge), findsNothing);
     });
 
-    testWidgets('chat header opens the circle; its chat card comes back',
+    testWidgets('a club with nothing unread shows no count on Chat',
         (tester) async {
       final server = _FakeServer([
         _circle('c1', 'Nilgiri Riders', last: _message()),
@@ -281,20 +302,46 @@ void main() {
 
       await tester.tap(find.text('Nilgiri Riders'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Circle info'));
+      expect(find.byType(GroupDetailsScreen), findsOneWidget);
+      expect(find.bySemanticsLabel('Chat'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('unread')), findsNothing);
+    });
+
+    testWidgets('a chat opened by a push leads to the club; Chat comes back',
+        (tester) async {
+      final server = _FakeServer(const []);
+      ApiService.debugAdapter = server;
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push(
+                context,
+                GroupChatPage.route('c1',
+                    name: 'Nilgiri Riders', circleBelow: false)),
+            child: const Text('open chat'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open chat'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Nilgiri Riders'), findsOneWidget);
+      await tester.tap(find.byTooltip('Club info'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Members (2)'), findsOneWidget);
-      await tester.tap(find.text('Group Chat'));
+      // The club's page, on its Posts tab.
+      expect(find.byType(GroupDetailsScreen), findsOneWidget);
+      expect(find.text('Open club · 2 members'), findsOneWidget);
+      await tester.tap(find.byKey(SlidingSegments.segmentKey(ClubTab.chat)));
       await tester.pumpAndSettle();
 
-      // Back on the same chat, not a second one stacked on the circle.
+      // Back on the same chat, not a second one stacked on the club.
       expect(find.byType(GroupChatPage), findsOneWidget);
-      expect(find.text('Members (2)'), findsNothing);
+      expect(find.byType(GroupDetailsScreen), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(GroupChatPage), findsNothing);
-      expect(find.text('Your circles'), findsOneWidget);
+      expect(find.text('open chat'), findsOneWidget);
     });
 
     testWidgets('on top of the circle page the header goes back to it',
@@ -314,42 +361,13 @@ void main() {
       await tester.tap(find.text('circle page'));
       await tester.pumpAndSettle();
       // The push path does not know the name.
-      expect(find.widgetWithText(AppBar, 'Group Chat'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Club chat'), findsOneWidget);
       expect(server.calls, contains('POST /groups/c1/chat/read'));
 
-      await tester.tap(find.byTooltip('Circle info'));
+      await tester.tap(find.byTooltip('Club info'));
       await tester.pumpAndSettle();
       expect(find.byType(GroupChatPage), findsNothing);
       expect(find.text('circle page'), findsOneWidget);
-    });
-
-    testWidgets('the Circles tab shows the total unread', (tester) async {
-      final server = _FakeServer([
-        _circle('c1', 'Nilgiri Riders', unread: 3, last: _message()),
-        _circle('c2', 'Coast Crew', unread: 4, last: _message()),
-      ]);
-      await show(tester, server, const CommunityScreen());
-
-      final circlesTab = find.ancestor(
-          of: find.text('Circles'), matching: find.byType(Tab));
-      expect(
-        find.descendant(of: circlesTab, matching: find.text('7')),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('no badge on the tab when nothing is unread', (tester) async {
-      final server = _FakeServer([
-        _circle('c1', 'Nilgiri Riders', last: _message()),
-      ]);
-      await show(tester, server, const CommunityScreen());
-
-      final circlesTab = find.ancestor(
-          of: find.text('Circles'), matching: find.byType(Tab));
-      expect(
-        find.descendant(of: circlesTab, matching: find.byType(UnreadBadge)),
-        findsNothing,
-      );
     });
   });
 }

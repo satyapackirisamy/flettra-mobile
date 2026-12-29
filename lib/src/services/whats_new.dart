@@ -6,8 +6,9 @@ import '../screens/whats_new_screen.dart';
 import '../widgets/motion.dart';
 
 /// Decides when the "What's new" guide opens by itself. The guide this
-/// version carries is [FeaturesTour]: car trips, quick signals, the medical
-/// card and the packing list.
+/// version carries is [FeaturesTour]: clubs, offline rides, the message
+/// button and chat groups, polls in chat, and Change password with update
+/// reminders.
 ///
 /// It opens once, on the first launch after an update, for a rider who was
 /// already signed in. Someone who signs in or registers on this version is
@@ -16,7 +17,7 @@ import '../widgets/motion.dart';
 abstract final class WhatsNew {
   /// Names the guide this version carries. Give it a new value when the guide
   /// changes, and riders who saw the old one get the new one once.
-  static const String guide = 'trip-tools-2026-12';
+  static const String guide = 'clubs-groups-offline-2027-01';
 
   static const String _key = 'whats_new_seen';
 

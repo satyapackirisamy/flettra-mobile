@@ -3,14 +3,14 @@ import 'package:flutter/material.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/flettra_colors.dart';
-import '../utils/signal_models.dart';
 import '../widgets/brand_wordmark.dart';
 import '../widgets/motion.dart';
 import '../services/usage_data.dart';
 
-/// The "What's new" tour for car trips, quick signals, the medical card and
-/// the shared packing list: an opening page and one page for each, with a
-/// small sample of the feature to try on every page.
+/// The "What's new" tour for clubs, offline rides, the message button and
+/// chat groups, polls in chat, and Change password with update reminders: an
+/// opening page and one page for each, with a small sample of the feature to
+/// try on most pages.
 ///
 /// It is a page of its own that fills the screen. Open it with
 /// [showFeaturesTour].
@@ -22,7 +22,7 @@ import '../services/usage_data.dart';
 class FeaturesTour extends StatefulWidget {
   const FeaturesTour({super.key});
 
-  static const int pageCount = 5;
+  static const int pageCount = 6;
 
   /// The widest the pages are drawn, so a tablet gets a column and not a
   /// stretched phone.
@@ -49,12 +49,11 @@ class _FeaturesTourState extends State<FeaturesTour> {
 
   // The samples' state. It lives here so a page keeps its answer when the
   // rider swipes away and back.
-  bool _accepted = false;
-  SignalKind _signal = SignalKind.fuelStop;
-  bool _shared = true;
-  bool _claimed = false;
-  bool _helmet = true;
-  bool _rainGear = false;
+  int _clubTab = 0;
+  bool _liked = false;
+  bool _noSignal = true;
+  int _messagesTab = 1;
+  int? _vote;
 
   bool get _last => _page == FeaturesTour.pageCount - 1;
 
@@ -130,57 +129,66 @@ class _FeaturesTourState extends State<FeaturesTour> {
                     onPageChanged: (i) => setState(() => _page = i),
                     children: [
                       const _TourPage(
-                        line: 'Four new things',
-                        marked: 'for your next trip.',
-                        words: 'By bike or by car: talk less, ride safer, '
-                            'pack smarter.',
+                        line: 'Six new things',
+                        marked: 'to ride with.',
+                        words: 'Clubs, groups and rides that work with no '
+                            'signal. Swipe to try each one.',
                         sample: _IntroSample(),
                       ),
                       _TourPage(
-                        line: 'Going by car?',
-                        marked: 'Plan it here.',
-                        words: 'Say how many cars and people. Others can ask '
-                            'for seats, or come in their own car.',
-                        sample: _CarSample(
-                          accepted: _accepted,
-                          onAccept: () =>
-                              setState(() => _accepted = !_accepted),
+                        line: 'Circles are now',
+                        marked: 'Clubs.',
+                        words: 'Each club has its own posts, rides, chat and '
+                            'members. Admins pin what matters and approve who '
+                            'joins.',
+                        sample: _ClubSample(
+                          tab: _clubTab,
+                          liked: _liked,
+                          onTab: (i) => setState(() => _clubTab = i),
+                          onLike: () => setState(() => _liked = !_liked),
                         ),
                       ),
                       _TourPage(
-                        line: 'Say it with',
-                        marked: 'one tap.',
-                        words: 'Tap Signal on the live map. Your group sees it '
-                            'and hears it.',
-                        sample: _SignalSample(
-                          kind: _signal,
-                          onPick: (k) => setState(() => _signal = k),
+                        line: 'No signal?',
+                        marked: 'Your ride still opens.',
+                        words: 'Open a ride once and it is kept on your phone. '
+                            'Chat, hazards and packing ticks go out when '
+                            'signal returns.',
+                        sample: _OfflineSample(
+                          noSignal: _noSignal,
+                          onToggle: () =>
+                              setState(() => _noSignal = !_noSignal),
                         ),
                       ),
                       _TourPage(
-                        line: 'Your medical card,',
-                        marked: 'when it matters.',
-                        words: 'Add it in You, Settings. You choose if riders '
-                            'with you can see it.',
-                        sample: _MedicalSample(
-                          shared: _shared,
-                          onToggle: () => setState(() => _shared = !_shared),
+                        line: 'All your chats,',
+                        marked: 'one tap away.',
+                        words: 'The message button is on top of Rides, Feed '
+                            'and Clubs. Make a private group with your buddies '
+                            'under Groups.',
+                        sample: _MessagesSample(
+                          tab: _messagesTab,
+                          onTab: (i) => setState(() => _messagesTab = i),
                         ),
                       ),
                       _TourPage(
-                        line: 'Who brings the',
-                        marked: 'puncture kit?',
-                        words: 'Claim what the group needs one of, and tick off '
-                            'your own gear.',
-                        sample: _PackingSample(
-                          claimed: _claimed,
-                          helmet: _helmet,
-                          rainGear: _rainGear,
-                          onClaim: () => setState(() => _claimed = !_claimed),
-                          onHelmet: () => setState(() => _helmet = !_helmet),
-                          onRainGear: () =>
-                              setState(() => _rainGear = !_rainGear),
+                        line: 'Ask the group,',
+                        marked: 'get an answer.',
+                        words: 'Tap + in any ride, club or group chat and '
+                            'choose Ask a poll. Everyone sees the count.',
+                        sample: _PollSample(
+                          vote: _vote,
+                          onVote: (i) =>
+                              setState(() => _vote = _vote == i ? null : i),
                         ),
+                      ),
+                      const _TourPage(
+                        line: 'Your password,',
+                        marked: 'in your hands.',
+                        words: 'Change it any time in Settings. And when a new '
+                            'version is out, Flettra tells you on the Rides '
+                            'page.',
+                        sample: _PasswordSample(),
                       ),
                     ],
                   ),
@@ -397,7 +405,7 @@ class _Label extends StatelessWidget {
       );
 }
 
-/// Page 1: the four features, named.
+/// Page 1: the six new things, named.
 class _IntroSample extends StatelessWidget {
   const _IntroSample();
 
@@ -408,24 +416,26 @@ class _IntroSample extends StatelessWidget {
           label: '$title. $note',
           excludeSemantics: true,
           child: Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: _Tile(
-            child: Row(
-              children: [
-                _Well(icon),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: _title(context.c)),
-                      Text(note, style: _note(context.c)),
-                    ],
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _Tile(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+              child: Row(
+                children: [
+                  _Well(icon),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: _title(context.c)),
+                        Text(note, style: _note(context.c)),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           ),
         );
     return Column(
@@ -433,41 +443,247 @@ class _IntroSample extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const _Label('New in this update'),
-        row(Icons.directions_car_filled_outlined, 'Car trips',
-            'Cars, people and open seats'),
-        row(Icons.campaign_rounded, 'Quick signals', 'One tap on the live map'),
-        row(Icons.medical_services_outlined, 'Medical card',
-            'For riders with you'),
-        row(Icons.backpack_outlined, 'Packing list', 'Shared with the group'),
+        row(Icons.groups_outlined, 'Clubs', 'Posts, rides and chat'),
+        row(Icons.wifi_off_rounded, 'Offline rides', 'Open with no signal'),
+        row(Icons.chat_bubble_outline_rounded, 'Messages and groups',
+            'One tap from anywhere'),
+        row(Icons.poll_outlined, 'Polls in chat', 'Ask, and count the answers'),
+        row(Icons.lock_outline_rounded, 'Change password', 'From Settings'),
+        row(Icons.system_update_alt_rounded, 'Update reminders',
+            'Know when a new version is out'),
       ],
     );
   }
 }
 
-/// Page 2: a car trip as its host sees it, and a group asking to join.
-class _CarSample extends StatelessWidget {
-  const _CarSample({required this.accepted, required this.onAccept});
+/// A row of tabs drawn for a sample: the one showing sits on a raised pill.
+/// Each tab is its own item for a screen reader.
+class _SampleTabs extends StatelessWidget {
+  const _SampleTabs({
+    required this.labels,
+    required this.index,
+    required this.onPick,
+    this.counts = const {},
+  });
 
-  final bool accepted;
-  final VoidCallback onAccept;
+  final List<String> labels;
+  final int index;
+  final ValueChanged<int> onPick;
+
+  /// What is unread on a tab, by its place in [labels].
+  final Map<int, int> counts;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final going = accepted ? 12 : 9;
-
-    Widget chip(String text, {bool lime = false}) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: lime ? c.highlight : c.surfaceSunken,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: Semantics(
+              container: true,
+              button: true,
+              selected: i == index,
+              label: (counts[i] ?? 0) > 0
+                  ? '${labels[i]}, ${counts[i]} unread'
+                  : labels[i],
+              excludeSemantics: true,
+              child: Pressable(
+                onTap: () => onPick(i),
+                child: Container(
+                  key: ValueKey('tour-tab-${labels[i]}'),
+                  constraints: const BoxConstraints(minHeight: 40),
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: i == index ? c.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(
+                        color: i == index ? c.rule : Colors.transparent),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          labels[i],
+                          style: AppTypography.dmSans(
+                            fontSize: 13,
+                            fontWeight:
+                                i == index ? FontWeight.w700 : FontWeight.w500,
+                            color: i == index ? c.ink : c.ink2,
+                          ),
+                        ),
+                        if ((counts[i] ?? 0) > 0) ...[
+                          const SizedBox(width: 6),
+                          _Count(counts[i]!),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-          child: Text(text,
+      ],
+    );
+  }
+}
+
+/// An unread count: dark words on a lime pill, in both themes.
+class _Count extends StatelessWidget {
+  const _Count(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 20),
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: c.highlight,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+      child: Text('$count',
+          style: AppTypography.dmSans(
+              fontSize: 12, fontWeight: FontWeight.w800, color: c.onHighlight)),
+    );
+  }
+}
+
+/// A square picture with a letter or a glyph: what a club or a group has
+/// where a person has a round one.
+class _Square extends StatelessWidget {
+  const _Square({this.letter, this.icon});
+
+  final String? letter;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: c.brandWash,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      child: icon != null
+          ? Icon(icon, size: 21, color: c.brand)
+          : Text(letter ?? '',
               style: AppTypography.dmSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: lime ? c.onHighlight : c.ink)),
+                  fontSize: 17, fontWeight: FontWeight.w800, color: c.brand)),
+    );
+  }
+}
+
+/// Page 2: a club's page with its four tabs, and a post to like.
+class _ClubSample extends StatelessWidget {
+  const _ClubSample({
+    required this.tab,
+    required this.liked,
+    required this.onTab,
+    required this.onLike,
+  });
+
+  final int tab;
+  final bool liked;
+  final ValueChanged<int> onTab;
+  final VoidCallback onLike;
+
+  static const List<String> tabs = ['Posts', 'Rides', 'Chat', 'Members'];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+
+    Widget said(String who, String words, {String? note}) => Semantics(
+          container: true,
+          label: note == null ? '$who: $words' : '$who, $note: $words',
+          excludeSemantics: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _Tile(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(note == null ? who : '$who · $note', style: _note(c)),
+                  const SizedBox(height: 2),
+                  Text(words,
+                      style: _title(c).copyWith(fontWeight: FontWeight.w500)),
+                ],
+              ),
+            ),
+          ),
         );
+
+    final List<Widget> body = switch (tab) {
+      1 => [
+          said('Sunday, 5:30 am', 'Kotagiri loop', note: '8 going'),
+          said('12 January', 'Ooty night ride', note: '5 going'),
+        ],
+      2 => [
+          said('Meera', 'Parking is behind the bakery'),
+          said('Kabir', 'Noted, see you all there'),
+        ],
+      3 => [
+          said('Arjun', '42 members', note: 'Owner'),
+          said('Meera', 'Approves who joins', note: 'Admin'),
+        ],
+      _ => [
+          said('Meera', 'Helmet and gloves on every ride.',
+              note: 'Admin, pinned'),
+          Semantics(
+            container: true,
+            button: true,
+            label: liked
+                ? 'Kabir: Kotagiri this Sunday? 7 likes, you like this. Tap to undo'
+                : 'Kabir: Kotagiri this Sunday? 6 likes. Like',
+            excludeSemantics: true,
+            child: Pressable(
+              onTap: onLike,
+              child: _Tile(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Kabir', style: _note(c)),
+                    const SizedBox(height: 2),
+                    Text('Kotagiri this Sunday?',
+                        style: _title(c).copyWith(fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          liked
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          size: 20,
+                          color: liked ? c.bad : c.ink2,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(liked ? '7' : '6', style: _note(c)),
+                        const SizedBox(width: AppSpacing.md),
+                        Icon(Icons.mode_comment_outlined,
+                            size: 18, color: c.ink2),
+                        const SizedBox(width: 6),
+                        Text('3', style: _note(c)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -475,302 +691,83 @@ class _CarSample extends StatelessWidget {
       children: [
         Semantics(
           container: true,
-          liveRegion: true,
-          label: 'Sample car trip: Chennai to Munnar, Saturday 4 am. 3 cars, '
-              '$going going, ${accepted ? 'full' : '3 open seats'}',
+          label: 'Sample club: Nilgiri Riders, 42 members',
           excludeSemantics: true,
-          child: _Tile(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          child: Row(
+            children: [
+              const _Square(letter: 'N'),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const _Well(Icons.directions_car_filled_outlined),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Chennai to Munnar', style: _title(c)),
-                          Text('Sat 4:00 am · by car', style: _note(c)),
-                        ],
-                      ),
-                    ),
+                    Text('Nilgiri Riders', style: _title(c)),
+                    Text('42 members', style: _note(c)),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    chip('3 cars'),
-                    chip('$going going'),
-                    if (accepted)
-                      chip('Full')
-                    else
-                      chip('3 open seats', lime: true),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        const _Label('Wants to join'),
-        Semantics(
-          container: true,
-          button: true,
-          label: accepted
-              ? 'Priya and 2 more joined. Tap to undo'
-              : 'Priya and 2 more need 3 seats. Accept',
-          excludeSemantics: true,
-          child: Pressable(
-            onTap: onAccept,
-            child: _Tile(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Priya and 2 more', style: _title(c)),
-                        Text(accepted ? 'On the trip' : 'Needs 3 seats',
-                            style: _note(c)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  if (accepted)
-                    Text('Joined',
-                        style: _note(c).copyWith(
-                            color: c.brand, fontWeight: FontWeight.w700))
-                  else
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: c.solid,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Text('Accept',
-                          style: AppTypography.dmSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: c.onSolid)),
-                    ),
-                ],
               ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Page 3: the banner a ride mate sees, and the six signals to try.
-class _SignalSample extends StatelessWidget {
-  const _SignalSample({required this.kind, required this.onPick});
-
-  final SignalKind kind;
-  final ValueChanged<SignalKind> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    Widget tile(SignalKind k) {
-      final picked = k == kind;
-      final (Color fill, Color on) = switch (k) {
-        SignalKind.allGood => (c.highlight, c.onHighlight),
-        SignalKind.needHelp => (c.badWash, c.bad),
-        _ => (c.surface, c.ink),
-      };
-      return Expanded(
-        child: Semantics(
-          container: true,
-          button: true,
-          selected: picked,
-          label: k.label,
-          excludeSemantics: true,
-          child: Pressable(
-            onTap: () => onPick(k),
-            child: Container(
-              // The picked tile's thicker edge takes its width from the
-              // padding, so nothing moves when a tile is picked.
-              padding: EdgeInsets.symmetric(
-                  vertical: picked ? 9 : 10, horizontal: picked ? 3 : 4),
-              decoration: BoxDecoration(
-                color: fill,
-                borderRadius: BorderRadius.circular(AppRadius.card),
-                border: Border.all(
-                  color: picked ? c.ink : c.rule,
-                  width: picked ? 2 : 1,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(k.icon, size: 22, color: on),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(k.label,
-                        maxLines: 1,
-                        style: AppTypography.dmSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: on)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    Widget line(List<SignalKind> kinds) => Row(
-          children: [
-            for (var i = 0; i < kinds.length; i++) ...[
-              if (i > 0) const SizedBox(width: AppSpacing.xs),
-              tile(kinds[i]),
             ],
-          ],
-        );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          container: true,
-          liveRegion: true,
-          label: 'Sample: Arjun sent ${kind.label}, 2 km ahead of you',
-          excludeSemantics: true,
-          child: _Tile(
-            child: Row(
-              children: [
-                _Well(kind.icon),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Arjun: ${kind.label}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _title(c)),
-                      Text('2 km ahead of you · Just now',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _note(c)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: c.highlight,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Text('Got it',
-                      style: AppTypography.dmSans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: c.onHighlight)),
-                ),
-              ],
-            ),
           ),
         ),
-        const SizedBox(height: AppSpacing.sm),
-        const _Label('Try one'),
-        line(const [
-          SignalKind.fuelStop,
-          SignalKind.regroup,
-          SignalKind.takeBreak,
-        ]),
         const SizedBox(height: AppSpacing.xs),
-        line(const [
-          SignalKind.slowDown,
-          SignalKind.allGood,
-          SignalKind.needHelp,
-        ]),
+        _SampleTabs(labels: tabs, index: tab, onPick: onTab),
+        const SizedBox(height: AppSpacing.xs),
+        ...body,
       ],
     );
   }
 }
 
-/// Page 4: a filled-in card and the switch that shows it to ride mates.
-class _MedicalSample extends StatelessWidget {
-  const _MedicalSample({required this.shared, required this.onToggle});
+/// Page 3: a ride kept on the phone, and a message that waits for signal.
+class _OfflineSample extends StatelessWidget {
+  const _OfflineSample({required this.noSignal, required this.onToggle});
 
-  final bool shared;
+  final bool noSignal;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    Widget field(String label, String value) => Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: _note(c)),
-              const SizedBox(height: 2),
-              Text(value, style: _title(c).copyWith(fontWeight: FontWeight.w500)),
-            ],
-          ),
-        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         Semantics(
           container: true,
-          label: 'Sample medical card: blood group O positive, allergic to '
-              'penicillin, carries an inhaler in the tank bag',
+          label: 'Sample ride: Chennai to Kanthalloor, Saturday 4 am, '
+              '6 riding. Saved for offline',
           excludeSemantics: true,
           child: _Tile(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: c.highlight,
-                        borderRadius: BorderRadius.circular(AppRadius.card),
+                Text('Chennai to Kanthalloor', style: _title(c)),
+                Text('Sat 4:00 am · 6 riding', style: _note(c)),
+                const SizedBox(height: AppSpacing.xs),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: c.highlight,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.download_done_rounded,
+                          size: 16, color: c.onHighlight),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text('Saved for offline',
+                            style: AppTypography.dmSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: c.onHighlight)),
                       ),
-                      child: Text('O+',
-                          style: AppTypography.dmSans(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800,
-                              color: c.onHighlight)),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Medical card', style: _title(c)),
-                          Text('Blood group O positive', style: _note(c)),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                field('Allergies', 'Penicillin'),
-                field('Medicines I carry', 'Inhaler in the tank bag'),
               ],
             ),
           ),
@@ -780,8 +777,8 @@ class _MedicalSample extends StatelessWidget {
           container: true,
           button: true,
           enabled: true,
-          toggled: shared,
-          label: 'Show to riders on my rides',
+          toggled: noSignal,
+          label: 'No signal',
           excludeSemantics: true,
           child: Pressable(
             onTap: onToggle,
@@ -790,14 +787,358 @@ class _MedicalSample extends StatelessWidget {
                   horizontal: AppSpacing.md, vertical: AppSpacing.sm),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text('Show to riders on my rides',
-                        style: _title(c)),
-                  ),
+                  Icon(noSignal ? Icons.wifi_off_rounded : Icons.wifi_rounded,
+                      size: 20, color: c.ink),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(child: Text('No signal', style: _title(c))),
                   const SizedBox(width: AppSpacing.sm),
-                  _Switch(on: shared),
+                  _Switch(on: noSignal),
                 ],
               ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Semantics(
+          container: true,
+          label: noSignal
+              ? 'Your message: Fuel at Udumalpet, last pump. Waiting to send'
+              : 'Your message: Fuel at Udumalpet, last pump. Sent',
+          excludeSemantics: true,
+          child: _Tile(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Fuel at Udumalpet, last pump',
+                    style: _title(c).copyWith(fontWeight: FontWeight.w500)),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Icon(
+                      noSignal
+                          ? Icons.schedule_rounded
+                          : Icons.done_all_rounded,
+                      size: 16,
+                      color: noSignal ? c.ink2 : c.brand,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        noSignal ? 'Waiting to send' : 'Sent',
+                        style: _note(c).copyWith(
+                          color: noSignal ? c.ink2 : c.brand,
+                          fontWeight:
+                              noSignal ? FontWeight.w500 : FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Page 4: the message button, and the two lists behind it.
+class _MessagesSample extends StatelessWidget {
+  const _MessagesSample({required this.tab, required this.onTab});
+
+  final int tab;
+  final ValueChanged<int> onTab;
+
+  static const List<String> tabs = ['Messages', 'Groups'];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+
+    Widget round(IconData icon, {int count = 0}) => Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: c.surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: c.rule),
+              ),
+              child: Icon(icon, size: 21, color: c.ink),
+            ),
+            if (count > 0)
+              Positioned(right: -4, top: -4, child: _Count(count)),
+          ],
+        );
+
+    Widget chat({
+      required Widget picture,
+      required String name,
+      required String last,
+      required int unread,
+      required String spoken,
+    }) =>
+        Semantics(
+          container: true,
+          label: spoken,
+          excludeSemantics: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _Tile(
+              child: Row(
+                children: [
+                  picture,
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _title(c)),
+                        Text(last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _note(c)),
+                      ],
+                    ),
+                  ),
+                  if (unread > 0) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    _Count(unread),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+
+    Widget person(String letter) => Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
+          decoration:
+              BoxDecoration(color: c.brandWash, shape: BoxShape.circle),
+          child: Text(letter,
+              style: AppTypography.dmSans(
+                  fontSize: 16, fontWeight: FontWeight.w800, color: c.brand)),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          container: true,
+          label: 'The message button, beside the bell: 2 unread chats',
+          excludeSemantics: true,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Top of Rides, Feed and Clubs', style: _note(c)),
+              ),
+              round(Icons.chat_bubble_outline_rounded, count: 2),
+              const SizedBox(width: AppSpacing.xs),
+              round(Icons.notifications_none_rounded),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SampleTabs(
+          labels: tabs,
+          index: tab,
+          onPick: onTab,
+          counts: const {0: 1, 1: 1},
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (tab == 0) ...[
+          chat(
+            picture: person('A'),
+            name: 'Arjun',
+            last: 'Are you bringing the tool kit?',
+            unread: 2,
+            spoken: 'Arjun, 2 unread. Are you bringing the tool kit?',
+          ),
+          chat(
+            picture: person('S'),
+            name: 'Sana',
+            last: 'You: Thanks, got it',
+            unread: 0,
+            spoken: 'Sana. You: Thanks, got it',
+          ),
+        ] else ...[
+          chat(
+            picture: const _Square(icon: Icons.groups_rounded),
+            name: 'Sunday breakfast gang',
+            last: "Meera: Idli at Murugan's?",
+            unread: 3,
+            spoken:
+                "Sunday breakfast gang, group, 3 unread. Meera: Idli at Murugan's?",
+          ),
+          chat(
+            picture: const _Square(icon: Icons.groups_rounded),
+            name: 'Spiti 2027 planning',
+            last: 'You: Dates locked for June',
+            unread: 0,
+            spoken: 'Spiti 2027 planning, group. You: Dates locked for June',
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Page 5: a poll in a chat, to vote in.
+class _PollSample extends StatelessWidget {
+  const _PollSample({required this.vote, required this.onVote});
+
+  /// The answer picked: 0 or 1, or null before a vote.
+  final int? vote;
+  final ValueChanged<int> onVote;
+
+  static const List<String> answers = ["I'm in", 'I have other plans'];
+  static const List<int> others = [3, 1];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return _Tile(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            container: true,
+            label: 'Sample poll. Arjun asked: Anybody up for the Yelagiri ride?',
+            excludeSemantics: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.poll_outlined, size: 18, color: c.ink2),
+                    const SizedBox(width: 6),
+                    Flexible(
+                        child: Text('Poll · Arjun asked', style: _note(c))),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text('Anybody up for the Yelagiri ride?', style: _title(c)),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (var i = 0; i < answers.length; i++)
+            Semantics(
+              container: true,
+              button: true,
+              enabled: true,
+              checked: vote == i,
+              label: '${answers[i]}, ${others[i] + (vote == i ? 1 : 0)} '
+                  '${others[i] + (vote == i ? 1 : 0) == 1 ? 'vote' : 'votes'}',
+              excludeSemantics: true,
+              child: Pressable(
+                onTap: () => onVote(i),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: vote == i ? c.brandWash : c.surfaceSunken,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    border: Border.all(color: vote == i ? c.brand : c.rule),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        vote == i
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 20,
+                        color: vote == i ? c.brand : c.ink2,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(child: Text(answers[i], style: _title(c))),
+                      const SizedBox(width: AppSpacing.xs),
+                      Text('${others[i] + (vote == i ? 1 : 0)}',
+                          style: _note(c)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Page 6: where the password is changed, and the card that says a new
+/// version is out. Pictures only: nothing here answers a tap.
+class _PasswordSample extends StatelessWidget {
+  const _PasswordSample();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const _Label('You, Settings'),
+        Semantics(
+          container: true,
+          label: 'Change password, a row in Settings',
+          excludeSemantics: true,
+          child: _Tile(
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            child: Row(
+              children: [
+                Icon(Icons.lock_outline_rounded, size: 20, color: c.ink),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(child: Text('Change password', style: _title(c))),
+                Icon(Icons.chevron_right_rounded, size: 22, color: c.ink3),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Semantics(
+          container: true,
+          child: Text(
+            'Forgot it? "Forgot password?" on the sign-in page sends a reset '
+            'link.',
+            style: _note(c),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        const _Label('On the Rides page'),
+        Semantics(
+          container: true,
+          label: 'Update available. A newer Flettra is in the store',
+          excludeSemantics: true,
+          child: _Tile(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            child: Row(
+              children: [
+                const _Well(Icons.system_update_alt_rounded),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Update available', style: _title(c)),
+                      Text('A newer Flettra is in the store', style: _note(c)),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -833,142 +1174,6 @@ class _Switch extends StatelessWidget {
           shape: BoxShape.circle,
         ),
       ),
-    );
-  }
-}
-
-/// Page 5: two things the group needs one of, two things everyone brings.
-class _PackingSample extends StatelessWidget {
-  const _PackingSample({
-    required this.claimed,
-    required this.helmet,
-    required this.rainGear,
-    required this.onClaim,
-    required this.onHelmet,
-    required this.onRainGear,
-  });
-
-  final bool claimed;
-  final bool helmet;
-  final bool rainGear;
-  final VoidCallback onClaim;
-  final VoidCallback onHelmet;
-  final VoidCallback onRainGear;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-
-    Widget row({
-      required IconData icon,
-      required String label,
-      required Widget trailing,
-      Color? iconColor,
-    }) =>
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: _Tile(
-            padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm, vertical: 10),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: iconColor ?? c.ink),
-                const SizedBox(width: AppSpacing.xs),
-                Expanded(child: Text(label, style: _title(c))),
-                const SizedBox(width: AppSpacing.xs),
-                // At the largest text sizes the note shrinks instead of
-                // pushing the row past the tile.
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(fit: BoxFit.scaleDown, child: trailing),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-
-    Widget ticked({
-      required String label,
-      required bool mine,
-      required int others,
-      required VoidCallback onTap,
-    }) =>
-        Semantics(
-          container: true,
-          button: true,
-          enabled: true,
-          checked: mine,
-          label: '$label, ${others + (mine ? 1 : 0)} of 6 riders have it',
-          excludeSemantics: true,
-          child: Pressable(
-            onTap: onTap,
-            child: row(
-              icon: mine
-                  ? Icons.check_circle_rounded
-                  : Icons.radio_button_unchecked_rounded,
-              // Lime is a fill, never a tick on a light card: the brand
-              // green is the lime in Dark and the deep green in Light.
-              iconColor: mine ? c.brand : null,
-              label: label,
-              trailing: Text('${others + (mine ? 1 : 0)} of 6', style: _note(c)),
-            ),
-          ),
-        );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const _Label('One for the group'),
-        Semantics(
-          container: true,
-          label: 'Puncture kit, Arjun brings it',
-          excludeSemantics: true,
-          child: row(
-            icon: Icons.build_outlined,
-            label: 'Puncture kit',
-            trailing: Text('Arjun brings it', style: _note(c)),
-          ),
-        ),
-        Semantics(
-          container: true,
-          button: true,
-          label: claimed
-              ? 'First aid kit, you bring it. Tap to release'
-              : "First aid kit. I'll bring it",
-          excludeSemantics: true,
-          child: Pressable(
-            onTap: onClaim,
-            child: row(
-              icon: Icons.medical_services_outlined,
-              label: 'First aid kit',
-              trailing: claimed
-                  ? Text('You bring it',
-                      style: _note(c).copyWith(
-                          color: c.brand, fontWeight: FontWeight.w700))
-                  : Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: c.highlight,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Text("I'll bring it",
-                          style: AppTypography.dmSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: c.onHighlight)),
-                    ),
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xxs),
-        const _Label('Everyone brings'),
-        ticked(label: 'Helmet', mine: helmet, others: 3, onTap: onHelmet),
-        ticked(label: 'Rain gear', mine: rainGear, others: 2, onTap: onRainGear),
-      ],
     );
   }
 }

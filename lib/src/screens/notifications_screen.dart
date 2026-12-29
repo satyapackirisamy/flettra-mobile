@@ -13,6 +13,7 @@ import 'passport_screen.dart';
 import 'post_detail_screen.dart';
 import '../utils/api_errors.dart';
 import '../utils/notification_groups.dart';
+import '../widgets/group_chat_page.dart';
 import '../utils/notification_target.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/skeleton.dart';
@@ -187,6 +188,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         Navigator.push(context, fadeThroughRoute(const BuddiesScreen()));
       case NotificationDestination.circle:
         Navigator.push(context, fadeThroughRoute(GroupDetailsScreen(groupId: id)));
+      case NotificationDestination.chatGroup:
+        Navigator.push(
+            context,
+            GroupChatPage.route(id, circleBelow: false, chatGroup: true));
       case NotificationDestination.garage:
         Navigator.push(context, fadeThroughRoute(const GarageScreen()));
       case NotificationDestination.passport:

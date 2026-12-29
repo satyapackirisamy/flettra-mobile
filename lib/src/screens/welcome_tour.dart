@@ -88,7 +88,7 @@ const List<_Step> _steps = [
     cardNote: '128 riders · Weekend rides',
     lineOne: 'Meet your',
     lineTwo: 'riding crew.',
-    body: 'Join a Circle for riders who share your routes or interests. '
+    body: 'Join a Club for riders who share your routes or interests. '
         'Pick a meeting spot and plan your next weekend together.',
     action: _Try.join,
   ),
@@ -628,7 +628,7 @@ class _JoinButton extends StatelessWidget {
     final c = context.c;
     return Semantics(
       button: true,
-      label: joined ? 'Joined. Tap to leave' : 'Join this Circle',
+      label: joined ? 'Joined. Tap to leave' : 'Join this Club',
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,

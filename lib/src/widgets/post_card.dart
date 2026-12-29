@@ -39,9 +39,27 @@ class PostCard extends StatefulWidget {
     this.onMore,
     this.onAuthorTap,
     this.onPhotoTap,
+    this.banner,
+    this.authorBadge,
+    this.timeBelowName = false,
+    this.showShare = true,
   });
 
   final Map<String, dynamic> post;
+
+  /// Puts the time on a line of its own under the name, as a club's page
+  /// draws it, leaving the first line to the name and its badge.
+  final bool timeBelowName;
+
+  /// A quiet line above the author with a pin beside it, as in "Pinned by an
+  /// admin" on a club's page. Null for none.
+  final String? banner;
+
+  /// A small pill after the author's name, as in "Admin" on a club's page.
+  final String? authorBadge;
+
+  /// False on a club's page: a club's posts are not shared outside it.
+  final bool showShare;
 
   /// Who is signed in, so the heart can show whether *you* liked the post.
   final String? myId;
@@ -96,11 +114,14 @@ class _PostCardState extends State<PostCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.banner != null) _Banner(text: widget.banner!),
           _Header(
             name: name,
             picture: userPicture(author),
             when: when,
             place: place,
+            badge: widget.authorBadge,
+            timeBelow: widget.timeBelowName,
             onAuthorTap: widget.onAuthorTap,
             onMore: widget.onMore,
           ),
@@ -127,6 +148,7 @@ class _PostCardState extends State<PostCard> {
             onLike: widget.onLike,
             onComment: widget.onComment,
             onShare: widget.onShare,
+            showShare: widget.showShare,
           ),
         ],
       ),
@@ -149,12 +171,64 @@ class _PostCardState extends State<PostCard> {
 
 // ─── Header ──────────────────────────────────────────────────────────────────
 
+/// "Pinned by an admin", above a post's author.
+class _Banner extends StatelessWidget {
+  const _Banner({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Row(
+        children: [
+          Icon(Icons.push_pin_outlined, size: 14, color: c.ink3),
+          const SizedBox(width: AppSpacing.xxs),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.footnote.copyWith(color: c.ink3),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Owner" or "Admin" beside a name: the brand fill with its own ink on it.
+class RoleBadge extends StatelessWidget {
+  const RoleBadge({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: 2),
+      decoration: BoxDecoration(color: c.brand, borderRadius: AppRadius.pillR),
+      child: Text(
+        label,
+        style: AppTypography.caption
+            .copyWith(color: c.onBrand, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
 class _Header extends StatelessWidget {
   const _Header({
     required this.name,
     required this.picture,
     required this.when,
     required this.place,
+    this.badge,
+    this.timeBelow = false,
     this.onAuthorTap,
     this.onMore,
   });
@@ -163,6 +237,8 @@ class _Header extends StatelessWidget {
   final String? picture;
   final String when;
   final String? place;
+  final String? badge;
+  final bool timeBelow;
   final VoidCallback? onAuthorTap;
   final VoidCallback? onMore;
 
@@ -180,7 +256,8 @@ class _Header extends StatelessWidget {
             children: [
               // Pushes the name to the avatar's centre line when there is no
               // place under it, and leaves room for the pill when there is.
-              SizedBox(height: place == null ? 10 : 0),
+              SizedBox(
+                  height: place == null && !(timeBelow && when.isNotEmpty) ? 10 : 0),
               Row(
                 children: [
                   Flexible(
@@ -194,13 +271,24 @@ class _Header extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (when.isNotEmpty)
+                  if (badge != null) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    RoleBadge(label: badge!),
+                  ],
+                  if (when.isNotEmpty && !timeBelow)
                     Text(
                       ' · $when',
                       style: AppTypography.footnote.copyWith(color: c.ink3),
                     ),
                 ],
               ),
+              if (when.isNotEmpty && timeBelow)
+                Text(
+                  when,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.footnote.copyWith(color: c.ink3),
+                ),
               if (place != null) ...[
                 const SizedBox(height: AppSpacing.xxs),
                 LocationPill(place: place!),
@@ -545,6 +633,7 @@ class _Actions extends StatelessWidget {
     this.onLike,
     this.onComment,
     this.onShare,
+    this.showShare = true,
   });
 
   final bool liked;
@@ -553,6 +642,7 @@ class _Actions extends StatelessWidget {
   final VoidCallback? onLike;
   final VoidCallback? onComment;
   final ValueChanged<Rect?>? onShare;
+  final bool showShare;
 
   @override
   Widget build(BuildContext context) {
@@ -590,6 +680,7 @@ class _Actions extends StatelessWidget {
           onTap: onComment,
         ),
         const Spacer(),
+        if (showShare)
         Builder(
           // Its own context, so the share sheet can be anchored to this button.
           builder: (button) => _Action(

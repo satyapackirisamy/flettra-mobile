@@ -15,6 +15,8 @@ import '../services/auth_service.dart';
 import '../services/live_ride_session.dart';
 import '../services/live_socket.dart';
 import '../services/nearby_poi_service.dart';
+import '../services/offline_outbox.dart';
+import '../services/offline_rides.dart';
 import '../services/ride_hazards.dart';
 import '../services/ride_talk.dart';
 import '../services/signal_feed.dart';
@@ -35,6 +37,7 @@ import '../widgets/live/signal_banner.dart';
 import '../widgets/live/signal_sheet.dart';
 import '../widgets/live/sos_sheet.dart';
 import '../widgets/live/talk_ring_pin.dart';
+import '../widgets/offline/offline_notices.dart';
 import '../widgets/ride_talk/ride_talk_pill.dart';
 import '../widgets/ride_talk/talking_ring.dart';
 import '../utils/car_ride.dart';
@@ -466,11 +469,16 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
       return;
     }
     final merged = result.reported?.merged ?? false;
+    final waiting = result.reported?.hazard.id
+            .startsWith(OfflineOutbox.waitingPrefix) ??
+        false;
     showSuccess(
         context,
-        merged
-            ? 'Already reported nearby. Your confirmation was added.'
-            : 'Reported. Riders on this road can see it now.');
+        waiting
+            ? "Saved on your phone. It goes out when you're back online."
+            : merged
+                ? 'Already reported nearby. Your confirmation was added.'
+                : 'Reported. Riders on this road can see it now.');
     _syncHazards();
   }
 
@@ -611,6 +619,19 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
   /// read-only the moment the host pauses and live again on resume.
   LiveSocket? _statusSocket;
   bool _rereading = false;
+
+  /// The live room cannot be reached: what the map shows of other riders
+  /// is where they were, not where they are.
+  bool get _noSignal =>
+      _session.sharing == LiveSharing.offline ||
+      OfflineRides.instance.serving.value != null;
+
+  /// A position older than this is shown with its age when there is no signal.
+  static const Duration _staleAfter = Duration(minutes: 2);
+
+  void _onOffline() {
+    if (mounted) setState(() {});
+  }
 
   Map<String, LiveMember> get _members =>
       _mine ? _session.members : const <String, LiveMember>{};
@@ -1160,6 +1181,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     // Only one map at a time: the floating window stays away while this is up.
     _session.blockFloat(this);
     _session.addListener(_onSession);
+    OfflineRides.instance.serving.addListener(_onOffline);
     _talk.addListener(_onTalk);
     _focusPending = widget.focusUserId;
     if (!GroupLiveMapScreen.showGoogleMap) _mapReady = true;
@@ -1312,6 +1334,7 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
     _tick?.cancel();
     GroupLiveMapScreen._open.remove(this);
     _session.removeListener(_onSession);
+    OfflineRides.instance.serving.removeListener(_onOffline);
     _session.unblockFloat(this);
     // Closing the full map brings back a floating window closed earlier.
     _session.restoreFloat(widget.rideId);
@@ -1577,6 +1600,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                           rideId: widget.rideId, ride: _ride, talk: widget.talk),
                     ),
                   ],
+                  // No signal, or what waited on the phone just went out.
+                  if (_isMember)
+                    const OfflineNotices(
+                        padding: EdgeInsets.only(top: AppSpacing.xs)),
                   if (sos.isNotEmpty) ...[
                     const SizedBox(height: AppSpacing.xs),
                     LiveSosBanner(
@@ -2362,12 +2389,24 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
               if (hasLoc && me != null && !isMe) {
                 dist = kmBetweenPoints(me.lat, me.lng, loc.lat, loc.lng);
               }
+              // With no signal a rider's dot is where they were last heard
+              // from, and so is the distance: say how long ago that was.
+              final seenNow = (widget.signalClock ?? DateTime.now)();
+              final seen = !isMe &&
+                      hasLoc &&
+                      _noSignal &&
+                      seenNow.difference(loc.at) >= _staleAfter
+                  ? liveAgo(loc.at, seenNow)
+                  : null;
 
               return Semantics(
                 button: hasLoc,
                 label: [
                   talking ?? (isMe ? 'You' : name),
-                  if (dist != null) '${_formatDist(dist)} away',
+                  if (seen != null)
+                    'last seen ${seen.toLowerCase()}'
+                  else if (dist != null)
+                    '${_formatDist(dist)} away',
                   if (stopped)
                     'stopped'
                   else if (!hasLoc && !_routeOnly)
@@ -2434,7 +2473,9 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                             ),
                           ),
                         ),
-                        if (hasLoc)
+                        // The green dot says "here now": not for a rider
+                        // last heard from before the signal went.
+                        if (hasLoc && seen == null)
                           Positioned(
                             top: -2,
                             right: -2,
@@ -2456,6 +2497,10 @@ class _GroupLiveMapScreenState extends State<GroupLiveMapScreen>
                       if (stopped)
                         Text('Stopped',
                             key: const Key('live-me-stopped'),
+                            style: AppTypography.caption.copyWith(color: c.ink2))
+                      else if (seen != null)
+                        Text(seen,
+                            key: ValueKey('live-seen-$uid'),
                             style: AppTypography.caption.copyWith(color: c.ink2))
                       else if (dist != null)
                         Text(_formatDist(dist),
