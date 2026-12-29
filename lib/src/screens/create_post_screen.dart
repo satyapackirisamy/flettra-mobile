@@ -12,7 +12,15 @@ import '../services/usage_data.dart';
 
 class CreatePostScreen extends StatefulWidget {
   final Map<String, dynamic>? currentUser;
-  const CreatePostScreen({super.key, this.currentUser});
+
+  /// Set when writing on a club's page: the post is saved against the club
+  /// and shows there only.
+  final String? clubId;
+
+  /// The club's name, for the line that says where the post goes.
+  final String? clubName;
+
+  const CreatePostScreen({super.key, this.currentUser, this.clubId, this.clubName});
 
   @override
   State<CreatePostScreen> createState() => _CreatePostScreenState();
@@ -80,6 +88,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         'content': _contentController.text.trim(),
         if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
         if (_location != null) 'locationName': _location,
+        if (widget.clubId != null) 'groupId': widget.clubId,
       });
       Haptic.success();
       if (mounted) Navigator.pop(context, true);
@@ -118,7 +127,11 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           ),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text('New Post',
+        title: Text(
+          // On a club's page the title says where the post goes.
+          (widget.clubName ?? '').trim().isEmpty ? 'New Post' : 'Post to ${widget.clubName!.trim()}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: AppTypography.dmSans(fontWeight: FontWeight.w800, fontSize: 17, color: context.c.ink),
         ),
         centerTitle: true,

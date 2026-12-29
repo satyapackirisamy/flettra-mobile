@@ -80,7 +80,7 @@ void main() {
     expect(label(NotificationDestination.ride), 'Open ride');
     expect(label(NotificationDestination.rideChat), 'Open chat');
     expect(label(NotificationDestination.post), 'Open post');
-    expect(label(NotificationDestination.circle), 'Open circle');
+    expect(label(NotificationDestination.circle), 'Open club');
     expect(label(NotificationDestination.settleUp), 'Settle up');
     expect(label(NotificationDestination.buddies), 'View buddies');
     expect(label(NotificationDestination.liveMap), 'Open live map');

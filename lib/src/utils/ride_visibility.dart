@@ -1,9 +1,10 @@
 /// Who can see a ride, as its host chose when posting it.
 ///
 /// The server keeps a ride to these people: an "Anyone" ride is listed to
-/// everyone, a "My circle" ride to the host's buddies, its riders and the
-/// ride's group, and a "Just me" ride to its host alone (nobody else can find
-/// it, open it or ask to join).
+/// everyone, a "Buddies and clubs" ride (stored as `circle`, its name from
+/// before clubs) to the host's buddies, its riders and the members of the club
+/// it was planned for, and a "Just me" ride to its host alone (nobody else can
+/// find it, open it or ask to join).
 library;
 
 import 'package:flutter/material.dart';
@@ -19,14 +20,14 @@ enum RideVisibility {
   /// For the choice and the summary row.
   String get label => switch (this) {
         anyone => 'Anyone',
-        circle => 'My circle',
+        circle => 'Buddies and clubs',
         solo => 'Just me',
       };
 
   /// One line under the choice.
   String get explanation => switch (this) {
         anyone => 'All riders on Flettra can find it and ask to join.',
-        circle => 'Only your buddies and groups can find it and ask to join.',
+        circle => 'Your buddies, and the club it is planned for, can find it and ask to join.',
         solo => 'Only you can see this ride. Nobody can find it or ask to join.',
       };
 

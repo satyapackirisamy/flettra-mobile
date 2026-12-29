@@ -440,6 +440,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                                 onComment: _inputFocus.requestFocus,
                                 onShare: (origin) =>
                                     sharePost(context, post, origin),
+                                // A club's posts stay inside the club.
+                                showShare: post['groupId'] == null,
                                 onAuthorTap: () => _openAuthor(post['author']),
                                 onPhotoTap: _openPhotos,
                                 onMore: () => showPostOptions(

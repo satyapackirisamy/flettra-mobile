@@ -8,21 +8,23 @@ import '../services/push_service.dart';
 import '../services/ride_talk.dart';
 import '../services/ride_tracker.dart';
 import '../theme/flettra_colors.dart';
+import '../services/chat_unread.dart';
 import '../services/whats_new.dart';
 import '../widgets/live/live_float_window.dart';
 import '../widgets/main_dock.dart';
 import '../widgets/motion.dart';
-import 'community_screen.dart';
 import 'group_live_map_screen.dart';
+import 'groups_screen.dart';
 import 'profile_screen.dart';
 import 'ride_list_screen.dart';
 import 'timeline_screen.dart';
 import '../services/usage_data.dart';
 
-/// Tab order is Rides → Feed → Community → You.
+/// Tab order is Rides → Feed → Clubs → You.
 ///
-/// Circles and Chats were two tabs; they are one page now, split by tabs
-/// across its top (see CommunityScreen).
+/// Clubs and Chats shared the third tab as "Community". That tab is the
+/// clubs list now, and the chats with buddies open from the message button at
+/// the top of Rides, Feed and Clubs (see MessagesButton).
 ///
 /// This replaces Home → Feed → Rides → Groups → Profile. "Home" and "Rides"
 /// were two entries into the same content, which cost a slot and made neither
@@ -85,18 +87,15 @@ class _MainScreenState extends State<MainScreen> {
     _pages = [
       RideListScreen(key: _rideListKey),
       TimelineScreen(key: _timelineKey),
-      // Its Chats tab is still the buddy list: the backend has no
-      // conversations endpoint yet — chat can only be fetched per
-      // ride/buddy/group — and the buddy list is where a conversation is
-      // started today. Swap it for a real conversation list once
-      // GET /chat/conversations exists.
-      const CommunityScreen(),
+      const GroupsScreen(),
       const ProfileScreen(),
     ];
     // Reaching this screen means a rider is signed in, which is the moment to
     // ask for notification permission and register this phone for pushes.
     unawaited(PushService.instance.start());
     _presence.start();
+    // The count on the message button, for as long as a rider is signed in.
+    unawaited(ChatUnread.instance.start());
     _live = this;
     // The live ride runs for as long as a rider is signed in and the app is
     // open: this screen is the signed-in app's root.
@@ -124,6 +123,7 @@ class _MainScreenState extends State<MainScreen> {
   void dispose() {
     if (_live == this) _live = null;
     _presence.stop();
+    ChatUnread.instance.stop();
     _trackerTaps?.cancel();
     RideTracker.instance.stop();
     RideTalk.instance.stop();
@@ -161,7 +161,7 @@ class _MainScreenState extends State<MainScreen> {
   static const List<UsageScreen> _tabScreens = [
     UsageScreen.rides,
     UsageScreen.feed,
-    UsageScreen.community,
+    UsageScreen.clubs,
     UsageScreen.you,
   ];
 

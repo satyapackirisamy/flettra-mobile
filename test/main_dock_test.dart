@@ -63,7 +63,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     await pump(tester, current: 3);
 
-    for (final label in ['Rides', 'Feed', 'Community', 'You']) {
+    for (final label in ['Rides', 'Feed', 'Clubs', 'You']) {
       expect(find.text(label), findsOneWidget);
       expect(
         tester.getSemantics(find.bySemanticsLabel(label)),
@@ -82,10 +82,10 @@ void main() {
       matchesSemantics(label: 'Create', isButton: true, hasTapAction: true),
     );
 
-    // Rides and Feed left of Create, Community and You right of it.
+    // Rides and Feed left of Create, Clubs and You right of it.
     final create = tester.getCenter(find.byType(CommonFab)).dx;
     expect(tester.getCenter(find.text('Feed')).dx, lessThan(create));
-    expect(tester.getCenter(find.text('Community')).dx, greaterThan(create));
+    expect(tester.getCenter(find.text('Clubs')).dx, greaterThan(create));
 
     await tester.tap(find.text('Feed'));
     expect(taps, [1]);
@@ -97,7 +97,7 @@ void main() {
     await tester.tap(find.byType(CommonFab));
     await tester.pumpAndSettle();
     expect(find.text('Create'), findsOneWidget);
-    for (final option in ['Post', 'Ride', 'Buddy', 'Group']) {
+    for (final option in ['Post', 'Ride', 'Buddy', 'Club']) {
       expect(find.text(option), findsOneWidget);
     }
   });
@@ -129,14 +129,13 @@ void main() {
             textScale: 1.3,
             theme: theme);
         expect(tester.takeException(), isNull);
-        // "Community" is drawn at full size, not scaled down to fit.
-        final community = tester.getSize(find.text('Community'));
-        expect(community.width, greaterThan(80));
-        expect(tester.getRect(find.text('Community')).width,
-            closeTo(community.width, 0.5));
-        // And it stays inside the screen.
-        final rect = tester.getRect(find.text('Community'));
-        expect(rect.right, lessThanOrEqualTo(360));
+        // Every label is drawn whole and stays inside the screen.
+        for (final label in ['Rides', 'Feed', 'Clubs', 'You']) {
+          final drawn = tester.getRect(find.text(label));
+          expect(drawn.width, greaterThan(20), reason: label);
+          expect(drawn.left, greaterThanOrEqualTo(0), reason: label);
+          expect(drawn.right, lessThanOrEqualTo(360), reason: label);
+        }
       }
     }
   });

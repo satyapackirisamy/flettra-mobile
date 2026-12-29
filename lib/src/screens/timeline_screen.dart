@@ -8,6 +8,7 @@ import '../theme/flettra_colors.dart';
 import '../utils/post_format.dart';
 import '../utils/share_sheet.dart';
 import '../utils/user_display.dart';
+import '../widgets/messages_button.dart';
 import '../widgets/motion.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
@@ -336,6 +337,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
               ],
             ),
           ),
+          const SizedBox(width: AppSpacing.xxs),
+          const MessagesButton(),
         ],
       ),
     );

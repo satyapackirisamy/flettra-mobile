@@ -29,12 +29,12 @@ class MainDock extends StatelessWidget {
     this.onRideCreated,
   });
 
-  /// Tab order is Rides, Feed, Community, You. The first two sit left of the
+  /// Tab order is Rides, Feed, Clubs, You. The first two sit left of the
   /// create button, the last two right of it.
   static const tabs = <DockTab>[
     DockTab(Icons.two_wheeler_outlined, Icons.two_wheeler_rounded, 'Rides'),
     DockTab(Icons.article_outlined, Icons.article_rounded, 'Feed'),
-    DockTab(Icons.forum_outlined, Icons.forum_rounded, 'Community'),
+    DockTab(Icons.groups_outlined, Icons.groups_rounded, 'Clubs'),
     DockTab(Icons.person_outline_rounded, Icons.person_rounded, 'You'),
   ];
 
@@ -392,8 +392,8 @@ class DockTab {
 /// How the dock's four tabs share the width a phone gives them.
 ///
 /// Equal slots look best and are used whenever every label fits its half of a
-/// side. "Community" at a large text size does not fit half a side on a
-/// 360-wide phone, so then each tab on that side gets its label's width and
+/// side. When a long label at a large text size does not fit half a side on a
+/// 360-wide phone, each tab on that side gets its label's width and
 /// the room left over is split between the two. If that still does not fit,
 /// the gaps around the pill shrink, and only after the tightest gaps does the
 /// text itself scale down.

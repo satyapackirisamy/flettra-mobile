@@ -22,6 +22,7 @@ import '../utils/user_display.dart';
 import '../widgets/avatar.dart';
 import '../widgets/gender_ask_card.dart';
 import '../widgets/menu/side_menu.dart';
+import '../widgets/messages_button.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/on_road_pill.dart';
@@ -495,6 +496,8 @@ class RideListScreenState extends State<RideListScreen> {
               ],
             ),
           ),
+          const MessagesButton(raised: true),
+          const SizedBox(width: AppSpacing.xs),
           _roundBtn(
             Icons.notifications_none_rounded,
             _openNotifications,
@@ -603,6 +606,8 @@ class RideListScreenState extends State<RideListScreen> {
                     style: AppTypography.display.copyWith(color: c.ink)),
               ),
               _roundBtn(Icons.search_rounded, _openSearch, tooltip: 'Search'),
+              const SizedBox(width: AppSpacing.xs),
+              const MessagesButton(raised: true),
               const SizedBox(width: AppSpacing.xs),
               _roundBtn(
                 Icons.notifications_none_rounded,

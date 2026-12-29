@@ -8,6 +8,7 @@ import '../utils/live_route.dart';
 import '../utils/polyline.dart';
 import '../utils/road_hazard.dart';
 import 'api_hazards.dart';
+import 'offline_outbox.dart';
 
 /// How a tap on a report's card ended.
 enum HazardResult {
@@ -126,10 +127,25 @@ class RideHazards extends ChangeNotifier {
       // A tap or the room changed something while the list was on its way:
       // the list may be older than that. Read again.
       if (edits != _edits && attempt < 2) continue;
+      // Reports of mine still waiting on the phone for a connection stay
+      // pinned: the server has not heard of them yet.
+      final waiting = <RoadHazard>[
+        for (final h in _byId.values)
+          if (h.id.startsWith(OfflineOutbox.waitingPrefix)) h,
+      ];
+      if (waiting.isNotEmpty) {
+        final held = {
+          for (final e in await OfflineOutbox.instance.waitingFor(rideId))
+            '${OfflineOutbox.waitingPrefix}${e.id}',
+        };
+        waiting.removeWhere((h) => !held.contains(h.id));
+        if (_disposed) return;
+      }
       _loaded = true;
       _byId
         ..clear()
-        ..addEntries([for (final h in list) MapEntry(h.id, h)]);
+        ..addEntries([for (final h in list) MapEntry(h.id, h)])
+        ..addEntries([for (final h in waiting) MapEntry(h.id, h)]);
       _dismissed.removeWhere((id) => !_byId.containsKey(id));
       _changed();
       return;

@@ -98,8 +98,8 @@ class _CommonFabState extends State<CommonFab> {
                 const SizedBox(height: AppSpacing.sm),
                 _buildOptionTile(
                   context,
-                  'Group',
-                  'Start a new group',
+                  'Club',
+                  'Start a new club',
                   Icons.groups_rounded,
                   c.warn,
                   c.warnWash,
@@ -127,14 +127,14 @@ class _CommonFabState extends State<CommonFab> {
         bool isPrivate = false;
         return StatefulBuilder(
           builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('Create group'),
+            title: const Text('Create club'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: nameController,
                   style: AppTypography.body.copyWith(color: ctx.c.ink),
-                  decoration: const InputDecoration(hintText: 'Group name', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(hintText: 'Club name', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextField(
@@ -145,7 +145,7 @@ class _CommonFabState extends State<CommonFab> {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 SwitchListTile(
-                  title: Text('Private group', style: AppTypography.bodyStrong.copyWith(color: ctx.c.ink)),
+                  title: Text('Private club', style: AppTypography.bodyStrong.copyWith(color: ctx.c.ink)),
                   value: isPrivate,
                   onChanged: (v) => setDialogState(() => isPrivate = v),
                   contentPadding: EdgeInsets.zero,
@@ -165,11 +165,11 @@ class _CommonFabState extends State<CommonFab> {
                     });
                     if (ctx.mounted) Navigator.pop(ctx);
                     if (context.mounted) {
-                      showSuccess(context, 'Group created');
+                      showSuccess(context, 'Club created');
                     }
                   } catch (e) {
                     if (ctx.mounted) {
-                      showError(ctx, 'Could not create the group');
+                      showError(ctx, "Couldn't create the club. Try again.");
                     }
                   }
                 },

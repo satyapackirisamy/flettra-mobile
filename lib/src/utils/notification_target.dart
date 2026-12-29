@@ -12,6 +12,9 @@ enum NotificationDestination {
   rideChat,
   buddies,
   circle,
+
+  /// A chat group's chat: for "You were added to a group".
+  chatGroup,
   garage,
   passport,
 }
@@ -44,7 +47,9 @@ class NotificationTarget {
       case NotificationDestination.buddies:
         return 'View buddies';
       case NotificationDestination.circle:
-        return 'Open circle';
+        return 'Open club';
+      case NotificationDestination.chatGroup:
+        return 'Open group';
       case NotificationDestination.garage:
         return 'Open garage';
       case NotificationDestination.passport:
@@ -149,10 +154,19 @@ NotificationTarget? notificationTarget(Map<dynamic, dynamic> n) {
   // Determine if this is a group notification by checking title/message
   final isGroupNotification = title.contains('group') || message.contains('group') ||
       title.contains('circle') ||
+      // A club's own news ("A club is now yours", "You are now an admin")
+      // is a `system` notification carrying the club's id.
+      title.contains('club') ||
+      (type == 'system' && title.contains('admin')) ||
       title.contains('join') && !title.contains('ride');
 
   if (type == 'buddy_request' || type == 'buddy_accepted') {
     return const NotificationTarget(NotificationDestination.buddies);
+  }
+  // A chat group's one notification. Its id is the group's, and the group
+  // has a chat and no club page.
+  if (type == 'system' && title == 'you were added to a group') {
+    return NotificationTarget(NotificationDestination.chatGroup, id);
   }
   if (isGroupNotification) {
     return NotificationTarget(NotificationDestination.circle, id);

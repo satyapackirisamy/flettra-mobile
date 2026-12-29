@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../config.dart';
+import 'offline_outbox.dart';
+import 'offline_rides.dart';
 import 'session.dart';
 import 'usage_data.dart';
 import '../utils/api_errors.dart';
@@ -35,6 +39,16 @@ class ApiService {
 
   static const String _retriedKey = 'flettra.retried';
   static const String _wakeRetriedKey = 'flettra.wakeRetried';
+
+  /// On an answer that came from the phone's saved copy, not the server:
+  /// when the server last gave it (a [DateTime]).
+  static const String savedAtKey = 'flettra.savedAt';
+
+  /// How long a read waits for the server when the phone holds a saved copy
+  /// of the answer. Out on the road a weak signal would otherwise keep the
+  /// rider looking at a spinner for a minute before the saved ride shows.
+  @visibleForTesting
+  static Duration savedCopyPatience = const Duration(seconds: 8);
 
   /// How long to wait before the one automatic retry of a request the server
   /// did not answer. Long enough for a host that is starting up to get a
@@ -73,6 +87,25 @@ class ApiService {
   @visibleForTesting
   static void debugResetWarmUp() => _lastWarmUp = null;
 
+  /// Asks the server whether it is there, while a saved ride is on screen
+  /// or something waits on the phone to be sent. When it answers, the saved
+  /// copy steps aside and what waited goes out. Never throws.
+  static Future<void> askIfReachable() async {
+    try {
+      final dio = Dio(_baseOptions.copyWith(
+        connectTimeout: savedCopyPatience,
+        receiveTimeout: savedCopyPatience,
+      ));
+      final adapter = debugAdapter;
+      if (adapter != null) dio.httpClientAdapter = adapter;
+      await dio.get('/health');
+    } catch (_) {
+      return;
+    }
+    OfflineRides.instance.reached();
+    OfflineOutbox.instance.serverReached();
+  }
+
   /// The renewal in flight, shared by every ApiService. Each screen builds its
   /// own instance, and they all load at once behind the tab bar.
   static Future<_Renewal>? _renewing;
@@ -85,6 +118,7 @@ class ApiService {
       );
 
   ApiService() {
+    OfflineRides.probe ??= askIfReachable;
     _dio = Dio(_baseOptions);
     final adapter = debugAdapter;
     if (adapter != null) _dio.httpClientAdapter = adapter;
@@ -95,10 +129,24 @@ class ApiService {
         if (token != null) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // A saved copy is waiting: give the server a short while, not a minute.
+        if (options.method.toUpperCase() == 'GET' &&
+            await OfflineRides.instance.saved(options.path) != null) {
+          options.connectTimeout = savedCopyPatience;
+          options.receiveTimeout = savedCopyPatience;
+        }
         return handler.next(options);
       },
       onResponse: (response, handler) {
         response.data = _unwrap(response.data);
+        // Offline rides: keep what the server said about a saved ride, and
+        // send what waited for a connection.
+        if (response.requestOptions.method.toUpperCase() == 'GET') {
+          unawaited(OfflineRides.instance
+              .noteAnswer(response.requestOptions.path, response.data));
+        }
+        OfflineRides.instance.reached();
+        OfflineOutbox.instance.serverReached();
         // Usage data: counts the action this call stands for, if it is one.
         final asked = response.requestOptions;
         UsageData.instance.requestDone(asked.method, asked.path, asked.data);
@@ -106,6 +154,21 @@ class ApiService {
       },
       onError: (DioException e, handler) async {
         final opts = e.requestOptions;
+
+        // No answer, and the phone holds a saved copy of it (a ride kept for
+        // offline): show that. No second try first; the next read is one.
+        if (isServerUnreachable(e) && opts.method.toUpperCase() == 'GET') {
+          final saved = await OfflineRides.instance.saved(opts.path);
+          if (saved != null) {
+            OfflineRides.instance.servedSaved(e);
+            return handler.resolve(Response(
+              requestOptions: opts,
+              data: saved.data,
+              statusCode: 200,
+              extra: {savedAtKey: saved.at},
+            ));
+          }
+        }
 
         // The server did not answer. Most often it was asleep and is now
         // starting, so one more try a moment later usually goes through.

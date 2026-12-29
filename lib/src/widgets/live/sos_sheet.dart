@@ -229,8 +229,11 @@ class _SosSheetState extends State<SosSheet> with SingleTickerProviderStateMixin
       setState(() {
         _stage = _Stage.failed;
         _hold.value = 0;
-        _error = serverMessage(e,
-            fallback: "Couldn't send the SOS. Check your connection.");
+        // An SOS never waits for a signal: by then it would mislead.
+        _error = isServerUnreachable(e)
+            ? 'No signal, so the SOS did not go out. Call 112.'
+            : serverMessage(e,
+                fallback: "Couldn't send the SOS. Check your connection.");
       });
     }
   }

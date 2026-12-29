@@ -67,7 +67,8 @@ enum UsageDetail {
 enum UsageScreen {
   rides('rides'),
   feed('feed'),
-  community('community'),
+  clubs('clubs'),
+  messages('messages'),
   you('you'),
   rideDetails('ride_details'),
   createRide('create_ride'),

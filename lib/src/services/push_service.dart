@@ -270,7 +270,8 @@ class PushService {
       return;
     }
     if (target.destination == PushDestination.groupChat) {
-      _openGroupChat(navigator, id);
+      _openGroupChat(navigator, id,
+          chatGroup: '${message.data['groupKind'] ?? ''}' == 'group');
       return;
     }
     final Widget screen = switch (target.destination) {
@@ -298,9 +299,18 @@ class PushService {
 
   /// The circle's page with its chat on top, so Back leads to the circle.
   /// The chat does not wait for the circle's page to load.
-  void _openGroupChat(NavigatorState navigator, String groupId) {
+  ///
+  /// A chat group ([chatGroup], said by the push itself) has no page of its
+  /// own to put underneath: its chat opens alone.
+  void _openGroupChat(NavigatorState navigator, String groupId,
+      {bool chatGroup = false}) {
     // Already reading this circle's chat: a second copy would only stack.
     if (_topRouteName(navigator) == GroupChatPage.routeNameFor(groupId)) return;
+    if (chatGroup) {
+      navigator.push(
+          GroupChatPage.route(groupId, circleBelow: false, chatGroup: true));
+      return;
+    }
     navigator.push(fadeThroughRoute(GroupDetailsScreen(groupId: groupId)));
     navigator.push(GroupChatPage.route(groupId));
   }
