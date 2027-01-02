@@ -19,6 +19,7 @@ import '../widgets/garage/garage_source.dart';
 import '../widgets/garage/garage_tab.dart';
 import '../widgets/moderation_sheet.dart';
 import '../widgets/motion.dart';
+import '../widgets/test_ride_mark.dart';
 import '../widgets/passport/passport_entry.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_options.dart';
@@ -1482,7 +1483,12 @@ class _RideRow extends StatelessWidget {
       button: true,
       container: true,
       excludeSemantics: true,
-      label: [title, detail, if (dayLabel.isNotEmpty) dayLabel].join(', '),
+      label: [
+        title,
+        if (rideIsTest(ride)) 'Test ride',
+        detail,
+        if (dayLabel.isNotEmpty) dayLabel,
+      ].join(', '),
       child: Pressable(
         onTap: onTap,
         scale: 0.985,
@@ -1524,11 +1530,14 @@ class _RideRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                    WithTestMark(
+                      ride: ride,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(

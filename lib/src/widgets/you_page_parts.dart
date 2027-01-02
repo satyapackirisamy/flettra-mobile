@@ -8,6 +8,7 @@ import '../utils/rider_stats.dart' show formatCount;
 import '../utils/user_display.dart' show looksEncrypted;
 import 'motion.dart';
 import 'ride_cover.dart';
+import 'test_ride_mark.dart';
 
 /// Pieces of the signed-in rider's own page (You), kept apart from the
 /// screen's state so each can be pumped and checked on its own.
@@ -365,10 +366,13 @@ class YouRideRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                WithTestMark(
+                  ride: ride,
+                  child: Text(name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyStrong.copyWith(color: c.ink)),
+                ),
                 if (line.isNotEmpty)
                   Text(line,
                       maxLines: 1,

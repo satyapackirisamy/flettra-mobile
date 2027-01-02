@@ -14,6 +14,7 @@ import '../widgets/network_image_widget.dart';
 import '../widgets/on_road_pill.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
+import '../widgets/test_ride_mark.dart';
 import 'destination_detail_screen.dart';
 import 'ride_details_screen.dart';
 import '../services/rides_changed.dart';
@@ -608,7 +609,7 @@ class _BestMatch extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Best match, $title, ${rideRoute(ride)}, $facts',
+      label: 'Best match, $title, ${rideIsTest(ride) ? 'Test ride, ' : ''}${rideRoute(ride)}, $facts',
       child: Pressable(
         onTap: onTap,
         scale: 0.98,
@@ -652,10 +653,14 @@ class _BestMatch extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text.rich(
-                            marked(title, AppTypography.title.copyWith(color: c.onStrong)),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                          WithTestMark(
+                            ride: ride,
+                            onDark: true,
+                            child: Text.rich(
+                              marked(title, AppTypography.title.copyWith(color: c.onStrong)),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           if (origin.isNotEmpty && dest.isNotEmpty) ...[
                             const SizedBox(height: AppSpacing.xs),
