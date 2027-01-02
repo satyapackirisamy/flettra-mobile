@@ -1,7 +1,1 @@
-Clubs, private groups, and rides that open with no signal.
-
-• Clubs: circles are now clubs, each with its own posts, rides, chat and members.
-• Offline rides: your ride opens with no signal. Chat, hazards and packing ticks send when signal returns.
-• Messages: one button on top of Rides, Feed and Clubs opens all your chats.
-• Groups: make a private chat group with your buddies.
-• A short tour shows you what is new.
+Small improvements and fixes.
