@@ -7,7 +7,7 @@ import '../theme/flettra_colors.dart';
 /// portal). Riders still see the ride, with a small "Test" by its name.
 bool rideIsTest(Object? ride) => ride is Map && ride['isTest'] == true;
 
-/// The small "TEST" word shown beside a test ride's name.
+/// The small "Test" word shown beside a test ride's name.
 ///
 /// [onDark] is for a name that sits on a dark ground in both themes, such as
 /// the best-match card: the mark then takes the Nightshift colour.
@@ -23,13 +23,12 @@ class TestRideMark extends StatelessWidget {
       label: 'Test ride',
       child: ExcludeSemantics(
         child: Text(
-          'TEST',
+          'Test',
           maxLines: 1,
           softWrap: false,
           style: AppTypography.caption.copyWith(
             color: color,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.9,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ),
@@ -37,7 +36,7 @@ class TestRideMark extends StatelessWidget {
   }
 }
 
-/// Puts the "TEST" mark after a ride's name when the ride is a test ride,
+/// Puts the "Test" mark after a ride's name when the ride is a test ride,
 /// and is just [child] when it is not.
 ///
 /// The name keeps its own line count and ellipsis; the mark never shrinks or

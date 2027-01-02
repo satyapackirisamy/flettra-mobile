@@ -6,7 +6,7 @@ import 'package:flettra_mobile/src/widgets/you_page_parts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// The small "TEST" word beside the name of a ride Flettra marked as a test
+/// The small "Test" word beside the name of a ride Flettra marked as a test
 /// ride from the admin portal.
 void main() {
   final ride = <String, dynamic>{
@@ -29,7 +29,7 @@ void main() {
       ));
 
   Color markColor(WidgetTester tester) =>
-      tester.widget<Text>(find.text('TEST')).style!.color!;
+      tester.widget<Text>(find.text('Test')).style!.color!;
 
   test('only a ride the server marks is a test ride', () {
     expect(rideIsTest({'isTest': true}), isTrue);
@@ -43,21 +43,21 @@ void main() {
   testWidgets('a ride that is not a test ride gets the name alone', (tester) async {
     await show(tester, WithTestMark(ride: ride, child: const Text('Coast road loop')));
     expect(find.text('Coast road loop'), findsOneWidget);
-    expect(find.text('TEST'), findsNothing);
+    expect(find.text('Test'), findsNothing);
     expect(find.byType(Row), findsNothing);
   });
 
   testWidgets('the ride row shows the mark only on a test ride', (tester) async {
     await show(tester, RideRow(ride: ride, onTap: () {}));
-    expect(find.text('TEST'), findsNothing);
+    expect(find.text('Test'), findsNothing);
 
     await show(tester, RideRow(ride: {...ride, 'isTest': true}, onTap: () {}));
     expect(tester.takeException(), isNull);
-    expect(find.text('TEST'), findsOneWidget);
+    expect(find.text('Test'), findsOneWidget);
     expect(find.text('Coast road loop'), findsOneWidget);
     // The mark sits after the name, on the same line.
     final name = tester.getRect(find.text('Coast road loop'));
-    final mark = tester.getRect(find.text('TEST'));
+    final mark = tester.getRect(find.text('Test'));
     expect(mark.left, greaterThan(name.right));
     expect(mark.center.dy, closeTo(name.center.dy, 6));
   });
@@ -77,7 +77,7 @@ void main() {
     };
     await show(tester, RideRow(ride: long, onTap: () {}), width: 300);
     expect(tester.takeException(), isNull);
-    final mark = tester.getRect(find.text('TEST'));
+    final mark = tester.getRect(find.text('Test'));
     final row = tester.getRect(find.byType(RideRow));
     expect(mark.right, lessThanOrEqualTo(row.right));
     expect(mark.width, greaterThan(20));
@@ -86,9 +86,9 @@ void main() {
   testWidgets('the You page row shows the mark too', (tester) async {
     await show(tester, YouRideRow(ride: {...ride, 'isTest': true}));
     expect(tester.takeException(), isNull);
-    expect(find.text('TEST'), findsOneWidget);
+    expect(find.text('Test'), findsOneWidget);
     await show(tester, YouRideRow(ride: ride));
-    expect(find.text('TEST'), findsNothing);
+    expect(find.text('Test'), findsNothing);
   });
 
   testWidgets('the mark takes the theme colour, and the night colour on dark cards',
