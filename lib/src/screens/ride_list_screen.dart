@@ -29,6 +29,7 @@ import '../widgets/on_road_pill.dart';
 import '../widgets/place_nudge.dart';
 import '../widgets/ride_cover.dart';
 import '../widgets/ride_row.dart';
+import '../widgets/test_ride_mark.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/sliding_segments.dart';
 import '../widgets/update_card.dart';
@@ -1332,11 +1333,14 @@ class _HeroRideCard extends StatelessWidget {
                               spacing: AppSpacing.sm,
                               runSpacing: 2,
                               children: [
-                                Text(_rideTitle(ride),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.title
-                                        .copyWith(color: c.ink)),
+                                WithTestMark(
+                                  ride: ride,
+                                  child: Text(_rideTitle(ride),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.title
+                                          .copyWith(color: c.ink)),
+                                ),
                                 _PriceInline(ride: ride),
                               ],
                             ),
@@ -1751,11 +1755,14 @@ class _NextRideTicket extends StatelessWidget {
                                     style: AppTypography.caption.copyWith(
                                         color: c.brand, letterSpacing: 0.9)),
                                 const SizedBox(height: 2),
-                                Text(title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.heading
-                                        .copyWith(color: c.ink)),
+                                WithTestMark(
+                                  ride: ride,
+                                  child: Text(title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.heading
+                                          .copyWith(color: c.ink)),
+                                ),
                                 Text(
                                     showRoute
                                         ? '$route · ${_modeLabel(ride)}'

@@ -32,6 +32,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     required this.okWash,
     required this.warn,
     required this.warnWash,
+    required this.testMark,
     required this.bad,
     required this.badWash,
     required this.scrim,
@@ -103,6 +104,11 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
   final Color okWash;
   final Color warn;
   final Color warnWash;
+
+  /// The small "Test" word beside the name of a ride Flettra marked as a
+  /// test ride. Brighter than [warn] so it is not missed, still readable as
+  /// small text on the theme's surfaces.
+  final Color testMark;
   final Color bad;
   final Color badWash;
 
@@ -168,6 +174,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     okWash: Color(0xFFE4F3E9),
     warn: Color(0xFF8A5B0A),
     warnWash: Color(0xFFFBF1DC),
+    testMark: Color(0xFFB45309),
     bad: Color(0xFFB3271A),
     badWash: Color(0xFFFCE9E7),
     scrim: Color(0x8C12140F),
@@ -207,6 +214,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     okWash: Color(0xFF122A1C),
     warn: Color(0xFFE8B33D),
     warnWash: Color(0xFF2C2210),
+    testMark: Color(0xFFFFC83D),
     bad: Color(0xFFFF7A6B),
     badWash: Color(0xFF2E1815),
     scrim: Color(0xB3000000),
@@ -241,6 +249,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
     Color? okWash,
     Color? warn,
     Color? warnWash,
+    Color? testMark,
     Color? bad,
     Color? badWash,
     Color? scrim,
@@ -273,6 +282,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       okWash: okWash ?? this.okWash,
       warn: warn ?? this.warn,
       warnWash: warnWash ?? this.warnWash,
+      testMark: testMark ?? this.testMark,
       bad: bad ?? this.bad,
       badWash: badWash ?? this.badWash,
       scrim: scrim ?? this.scrim,
@@ -311,6 +321,7 @@ class FlettraColors extends ThemeExtension<FlettraColors> {
       okWash: l(okWash, other.okWash),
       warn: l(warn, other.warn),
       warnWash: l(warnWash, other.warnWash),
+      testMark: l(testMark, other.testMark),
       bad: l(bad, other.bad),
       badWash: l(badWash, other.badWash),
       scrim: l(scrim, other.scrim),

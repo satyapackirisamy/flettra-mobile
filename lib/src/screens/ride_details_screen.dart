@@ -29,6 +29,7 @@ import '../services/auth_service.dart';
 import '../widgets/rating_dialog.dart';
 import '../widgets/network_image_widget.dart';
 import '../widgets/ride_cover.dart';
+import '../widgets/test_ride_mark.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/api_errors.dart';
 import 'edit_ride_screen.dart';
@@ -1641,9 +1642,12 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            rideTitle(ride),
-            style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+          WithTestMark(
+            ride: ride,
+            child: Text(
+              rideTitle(ride),
+              style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+            ),
           ),
           const SizedBox(height: AppSpacing.xxs),
           _hostRow(isMember: isMember && !isHost),
@@ -2697,9 +2701,12 @@ class _RideDetailsScreenState extends State<RideDetailsScreen>
               // No signal, or what waited on the phone just went out.
               const OfflineNotices(
                   padding: EdgeInsets.only(bottom: AppSpacing.sm)),
-              Text(
-                rideTitle(ride),
-                style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+              WithTestMark(
+                ride: ride,
+                child: Text(
+                  rideTitle(ride),
+                  style: AppTypography.title.copyWith(color: c.ink, fontSize: 20),
+                ),
               ),
               const SizedBox(height: AppSpacing.xxs),
               Text(

@@ -12,6 +12,7 @@ import '../utils/user_display.dart';
 import 'motion.dart';
 import 'on_road_pill.dart';
 import 'ride_cover.dart';
+import 'test_ride_mark.dart';
 
 IconData rideModeIcon(Object? ride) => switch (rideMode(ride)) {
       'bike' => Icons.two_wheeler_rounded,
@@ -84,6 +85,7 @@ class RideRow extends StatelessWidget {
       button: true,
       label: [
         title,
+        if (rideIsTest(ride)) 'Test ride',
         if (!namedAfterRoute) route,
         if (distance != null) distance,
         facts,
@@ -136,11 +138,14 @@ class RideRow extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                MatchText(
-                                  title,
-                                  query: query,
-                                  maxLines: namedAfterRoute ? 2 : 1,
-                                  style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                                WithTestMark(
+                                  ride: ride,
+                                  child: MatchText(
+                                    title,
+                                    query: query,
+                                    maxLines: namedAfterRoute ? 2 : 1,
+                                    style: AppTypography.bodyStrong.copyWith(color: c.ink),
+                                  ),
                                 ),
                                 // A long route takes a second line rather than
                                 // losing its destination to an ellipsis.
